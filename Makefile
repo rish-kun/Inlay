@@ -3,7 +3,7 @@ B := $(HOME)/Library/Caches/Snapline-build
 APP := $(B)/Snapline.app
 SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot
+.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert
 
 app:
 	bash scripts/build-app.sh
@@ -18,7 +18,7 @@ test:
 run:
 	open "$(APP)"
 
-install:
+install: app
 	rm -rf /Applications/Snapline.app
 	ditto --noextattr --norsrc "$(APP)" /Applications/Snapline.app
 
@@ -29,20 +29,26 @@ clean:
 	rm -rf "$(B)"
 
 # Launched through LaunchServices so macOS checks the app's permission, not the terminal's.
-perm:
-	open -W --stdout "$(B)/perm.txt" "$(APP)" --args --print-permissions; cat "$(B)/perm.txt"
+perm: app
+	rm -f "$(B)/perm.txt"; open -n -W --stdout "$(B)/perm.txt" "$(APP)" --args --print-permissions; cat "$(B)/perm.txt"
 
 bench: selftest-app
-	open -W --stdout "$(B)/bench.txt" "$(SAPP)" --args --bench-capture; cat "$(B)/bench.txt"
+	rm -f "$(B)/bench.txt"; open -n -W --stdout "$(B)/bench.txt" "$(SAPP)" --args --bench-capture; cat "$(B)/bench.txt"
 
 overlaytest: selftest-app
-	open -W --stdout "$(B)/overlay.txt" "$(SAPP)" --args --overlay-selftest; cat "$(B)/overlay.txt"
+	rm -f "$(B)/overlay.txt"; open -n -W --stdout "$(B)/overlay.txt" "$(SAPP)" --args --overlay-selftest; cat "$(B)/overlay.txt"
 
 editortest: selftest-app
-	open -W --stdout "$(B)/editor.txt" "$(SAPP)" --args --editor-selftest; cat "$(B)/editor.txt"
+	rm -f "$(B)/editor.txt"; open -n -W --stdout "$(B)/editor.txt" "$(SAPP)" --args --editor-selftest; cat "$(B)/editor.txt"
 
 snapshot: selftest-app
-	open -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"
+	rm -f "$(B)/snap.txt"; open -n -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"
 
 settingsshot: selftest-app
-	open -W --stdout "$(B)/settings.txt" "$(SAPP)" --args --settings-snapshot; cat "$(B)/settings.txt"
+	rm -f "$(B)/settings.txt"; open -n -W --stdout "$(B)/settings.txt" "$(SAPP)" --args --settings-snapshot; cat "$(B)/settings.txt"
+
+perf:
+	bash scripts/perf-check.sh
+
+cert:
+	bash scripts/make-cert.sh
