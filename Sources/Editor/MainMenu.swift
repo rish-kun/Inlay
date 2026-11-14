@@ -1,0 +1,61 @@
+import AppKit
+
+/// The app's main menu, built in code (a SwiftPM app has no nib). Editor items are
+/// nil-targeted, so the key editor window's controller handles them.
+@MainActor
+public enum MainMenu {
+    public static func install() {
+        let main = NSMenu()
+        main.addItem(submenu("Snapline", [
+            item("About Snapline", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", Selector(("showSettings:")), ","),
+            .separator(),
+            item("Quit Snapline", #selector(NSApplication.terminate(_:)), "q"),
+        ]))
+        main.addItem(submenu("File", [
+            item("Copy Image", #selector(EditorWindowController.copyImage(_:)), "c", [.command, .shift]),
+            item("Save", #selector(EditorWindowController.saveImage(_:)), "s"),
+            item("Save As…", #selector(EditorWindowController.saveImageAs(_:)), "s", [.command, .shift]),
+            .separator(),
+            item("Open File…", Selector(("openImageFile:")), "o", [.command, .shift]),
+            item("Open From Clipboard", Selector(("openFromClipboard:")), "v", [.command, .shift]),
+            .separator(),
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        ]))
+        main.addItem(submenu("Edit", [
+            item("Undo", #selector(EditorWindowController.editorUndo(_:)), "z"),
+            item("Redo", #selector(EditorWindowController.editorRedo(_:)), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Delete", #selector(NSText.delete(_:)), "\u{8}", []),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Reset Crop", #selector(EditorWindowController.resetCrop(_:)), ""),
+        ]))
+        main.addItem(submenu("View", [
+            item("Zoom In", #selector(EditorWindowController.zoomIn(_:)), "+"),
+            item("Zoom Out", #selector(EditorWindowController.zoomOut(_:)), "-"),
+            item("Fit", #selector(EditorWindowController.zoomToFit(_:)), "1"),
+            item("100%", #selector(EditorWindowController.zoomToActualSize(_:)), "0"),
+            item("Zoom to Selection", #selector(EditorWindowController.zoomToSelection(_:)), "2"),
+        ]))
+        NSApp.mainMenu = main
+    }
+
+    private static func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let menu = NSMenu(title: title)
+        items.forEach(menu.addItem)
+        let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        top.submenu = menu
+        return top
+    }
+
+    private static func item(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.keyEquivalentModifierMask = mods
+        return i
+    }
+}

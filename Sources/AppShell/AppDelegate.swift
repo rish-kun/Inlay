@@ -1,5 +1,6 @@
 import AppKit
 import Capture
+import Editor
 import Overlay
 import os
 
@@ -12,12 +13,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     let capture = CaptureService()
     private(set) var overlay: OverlayController?
     private var wakeObserver: NSObjectProtocol?
+    private var editors: [ObjectIdentifier: EditorWindowController] = [:]
 
     override public init() {
         super.init()
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        MainMenu.install()
         overlay = OverlayController(capture: capture)
         warmUpCapture()
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -29,6 +32,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             runOverlaySelfTest()
             return
         }
+        if CommandLine.arguments.contains("--editor-selftest") {
+            runEditorSelfTest()
+            return
+        }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Snapline")
@@ -37,6 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Debug: Area", action: #selector(debugArea), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Debug: Window", action: #selector(debugWindow), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Debug: Editor", action: #selector(debugEditor), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Snapline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for i in menu.items where i.action != #selector(NSApplication.terminate(_:)) { i.target = self }
@@ -56,6 +64,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await capture.warmUp() }
     }
 
+    @objc private func debugEditor() {
+        Task {
+            let display = DisplayInfo.containingMouse()
+            guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { return }
+            openEditor(cap.image, scale: display.scale)
+        }
+    }
+
+    /// Temporary editor wiring until Task 12/13 provide real output actions.
+    @discardableResult
+    private func openEditor(_ image: CGImage, scale: CGFloat) -> EditorWindowController {
+        let actions = EditorActions(
+            copy: { img in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([NSImage(cgImage: img, size: .zero)])
+            },
+            save: { _ in }, saveAs: { _ in }, pin: { _ in })
+        let editor = EditorWindowController(image: image, scale: scale, escCopies: true, actions: actions)
+        let key = ObjectIdentifier(editor)
+        editor.onClose = { [weak self] in self?.editors[key] = nil }
+        editors[key] = editor
+        editor.show()
+        return editor
+    }
+
     @objc private func debugArea() { debugRun(.area) }
     @objc private func debugWindow() { debugRun(.window) }
 
@@ -71,6 +104,52 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .failed(let e): log.error("debug failed \(String(describing: e), privacy: .public)")
             }
         }
+    }
+
+    /// `--editor-selftest`: opens and closes an editor on a full-display capture 3 times and
+    /// prints open time plus memory footprint before and after, then exits.
+    private func runEditorSelfTest() {
+        Task {
+            await capture.warmUp()
+            try? await Task.sleep(for: .seconds(1))
+            var lines = [String(format: "footprint-idle-mb=%.1f", Self.footprintMB())]
+            for _ in 0..<3 {
+                if let line = await openAndCloseEditorOnce() { lines.append(line) }
+                try? await Task.sleep(for: .milliseconds(800))
+                lines.append(String(format: "footprint-closed-mb=%.1f", Self.footprintMB()))
+            }
+            print(lines.joined(separator: "\n"))
+            if ProcessInfo.processInfo.environment["SNAPLINE_STAY"] == nil { exit(0) }
+        }
+    }
+
+    /// Kept in its own scope so the capture and editor are released before memory is measured.
+    private func openAndCloseEditorOnce() async -> String? {
+        let display = DisplayInfo.containingMouse()
+        guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { return nil }
+        let start = ContinuousClock.now
+        weak var weakEditor: EditorWindowController?
+        do {
+            let editor = openEditor(cap.image, scale: display.scale)
+            weakEditor = editor
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        let d = ContinuousClock.now - start
+        let line = String(format: "editor-open-ms<=%.1f footprint-open-mb=%.1f",
+                          Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000, Self.footprintMB())
+        try? await Task.sleep(for: .milliseconds(800))
+        weakEditor?.close()
+        try? await Task.sleep(for: .milliseconds(300))
+        return line + (weakEditor == nil ? " released=yes" : " released=NO")
+    }
+
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
     }
 
     /// `--overlay-selftest`: opens and cancels the overlay 5 times, prints latencies, exits.
