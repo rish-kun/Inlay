@@ -1,0 +1,101 @@
+import AppKit
+import Editor
+import Imaging
+
+public enum AreaPresentation: String, Sendable, CaseIterable { case editor, thumbnail }
+public enum CaptureCursor: String, Sendable, CaseIterable { case auto, include, exclude }
+/// Wallpaper and Solid arrive in phase 2 with the backdrop renderer.
+public enum WindowBackground: String, Sendable, CaseIterable { case transparent, trimShadow }
+
+public struct StoredArea: Codable, Equatable, Sendable {
+    public var cgRect: CGRect
+    public var displayID: UInt32
+    public init(cgRect: CGRect, displayID: UInt32) {
+        self.cgRect = cgRect
+        self.displayID = displayID
+    }
+}
+
+/// App preferences backed by `UserDefaults`. Every setter posts `Settings.didChange`.
+@MainActor
+public final class Settings {
+    public static let didChange = Notification.Name("SnaplineSettingsDidChange")
+    public static let shared = Settings(defaults: .standard)
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// Registration failures from the last hotkey sync (in memory only).
+    public var hotkeyErrors: [HotkeyAction: HotkeyError] = [:]
+
+    public var afterCaptureShow: Bool { get { bool("afterCaptureShow", true) } set { set(newValue, "afterCaptureShow") } }
+    public var afterCaptureCopy: Bool { get { bool("afterCaptureCopy", true) } set { set(newValue, "afterCaptureCopy") } }
+    public var afterCaptureSave: Bool { get { bool("afterCaptureSave", false) } set { set(newValue, "afterCaptureSave") } }
+    public var downscaleRetina: Bool { get { bool("downscaleRetina", false) } set { set(newValue, "downscaleRetina") } }
+    public var escCopies: Bool { get { bool("escCopies", true) } set { set(newValue, "escCopies") } }
+    public var launchAtLogin: Bool { get { bool("launchAtLogin", false) } set { set(newValue, "launchAtLogin") } }
+    public var hideMenuBarIcon: Bool { get { bool("hideMenuBarIcon", false) } set { set(newValue, "hideMenuBarIcon") } }
+
+    public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .editor) } set { set(newValue.rawValue, "areaPresentation") } }
+    public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }
+    public var saveFormat: SaveFormat { get { raw("saveFormat", .auto) } set { set(newValue.rawValue, "saveFormat") } }
+    public var captureCursor: CaptureCursor { get { raw("captureCursor", .exclude) } set { set(newValue.rawValue, "captureCursor") } }
+    public var windowBackground: WindowBackground { get { raw("windowBackground", .transparent) } set { set(newValue.rawValue, "windowBackground") } }
+
+    public var fileNameTemplate: String {
+        get { defaults.string(forKey: "fileNameTemplate") ?? "SCR-%Y%m%d-%T" }
+        set { set(newValue, "fileNameTemplate") }
+    }
+
+    public var saveFolder: URL {
+        get {
+            if let path = defaults.string(forKey: "saveFolder") { return URL(fileURLWithPath: path) }
+            return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appending(path: "Desktop")
+        }
+        set { set(newValue.path, "saveFolder") }
+    }
+
+    public static let defaultHotkeys: [HotkeyAction: Hotkey] = [
+        .fullscreen: Hotkey(keyCode: 0x12, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+        .area: Hotkey(keyCode: 0x13, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+    ]
+
+    public var hotkeys: [HotkeyAction: Hotkey] {
+        get { decode("hotkeys") ?? Self.defaultHotkeys }
+        set { encode(newValue, "hotkeys") }
+    }
+
+    public var lastArea: StoredArea? {
+        get { decode("lastArea") }
+        set { encode(newValue, "lastArea") }
+    }
+
+    // MARK: - Storage helpers
+
+    private func bool(_ key: String, _ fallback: Bool) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? fallback
+    }
+
+    private func raw<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
+        guard let s = defaults.string(forKey: key) else { return fallback }
+        return T(rawValue: s) ?? fallback
+    }
+
+    private func set(_ value: (any Sendable)?, _ key: String) {
+        defaults.set(value, forKey: key)
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    private func decode<T: Decodable>(_ key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func encode<T: Encodable>(_ value: T?, _ key: String) {
+        set(value.flatMap { try? JSONEncoder().encode($0) }, key)
+    }
+}

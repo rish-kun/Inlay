@@ -1,0 +1,106 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Registers global hotkeys with Carbon's `RegisterEventHotKey` (no permissions needed).
+///
+/// Carbon only reports duplicates within this process; another app can hold the
+/// same combo. We register with `kEventHotKeyExclusive` so later apps can't take it.
+@MainActor
+public final class HotkeyCenter {
+    public var onTrigger: ((HotkeyAction) -> Void)?
+
+    private struct Entry {
+        var hotkey: Hotkey
+        var ref: EventHotKeyRef?
+    }
+
+    private static let signature: OSType = 0x534E_504C // "SNPL"
+    private var entries: [HotkeyAction: Entry] = [:]
+    private var handler: EventHandlerRef?
+    private var paused = false
+
+    public init() {}
+
+    nonisolated public static func mapStatus(_ s: OSStatus) -> HotkeyError? {
+        switch s {
+        case noErr: nil
+        case OSStatus(eventHotKeyExistsErr): .alreadyTaken
+        default: .registrationFailed(s)
+        }
+    }
+
+    /// Returns `nil` on success.
+    public func register(_ hk: Hotkey, for action: HotkeyAction) -> HotkeyError? {
+        if entries.contains(where: { $0.key != action && $0.value.hotkey == hk }) { return .alreadyTaken }
+        unregister(action)
+        installHandlerIfNeeded()
+        var entry = Entry(hotkey: hk, ref: nil)
+        if !paused {
+            switch carbonRegister(hk, action: action) {
+            case .success(let ref): entry.ref = ref
+            case .failure(let error): return error
+            }
+        }
+        entries[action] = entry
+        return nil
+    }
+
+    public func unregister(_ action: HotkeyAction) {
+        if let ref = entries[action]?.ref { UnregisterEventHotKey(ref) }
+        entries[action] = nil
+    }
+
+    /// Releases every hotkey (e.g. while a shortcut recorder is listening).
+    public func pauseAll() {
+        guard !paused else { return }
+        paused = true
+        for (action, entry) in entries {
+            if let ref = entry.ref { UnregisterEventHotKey(ref) }
+            entries[action]?.ref = nil
+        }
+    }
+
+    public func resumeAll() {
+        guard paused else { return }
+        paused = false
+        for (action, entry) in entries {
+            if case .success(let ref) = carbonRegister(entry.hotkey, action: action) {
+                entries[action]?.ref = ref
+            }
+        }
+    }
+
+    private func carbonRegister(_ hk: Hotkey, action: HotkeyAction) -> Result<EventHotKeyRef, HotkeyError> {
+        let id = EventHotKeyID(signature: Self.signature, id: Self.index(of: action))
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(hk.keyCode, hk.carbonModifiers, id, GetApplicationEventTarget(),
+                                         OptionBits(kEventHotKeyExclusive), &ref)
+        if let error = Self.mapStatus(status) { return .failure(error) }
+        guard let ref else { return .failure(.registrationFailed(status)) }
+        return .success(ref)
+    }
+
+    private static func index(of action: HotkeyAction) -> UInt32 {
+        UInt32(HotkeyAction.allCases.firstIndex(of: action)!)
+    }
+
+    private func installHandlerIfNeeded() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            guard let event, let userData else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                           nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard status == noErr, id.signature == HotkeyCenter.signature,
+                  Int(id.id) < HotkeyAction.allCases.count else { return OSStatus(eventNotHandledErr) }
+            let action = HotkeyAction.allCases[Int(id.id)]
+            // Carbon delivers application events on the main thread.
+            MainActor.assumeIsolated {
+                Unmanaged<HotkeyCenter>.fromOpaque(userData).takeUnretainedValue().onTrigger?(action)
+            }
+            return noErr
+        }, 1, &spec, me, &handler)
+    }
+}
