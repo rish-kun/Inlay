@@ -1,0 +1,142 @@
+import CoreGraphics
+import Foundation
+import Annotations
+
+/// What the canvas should show while a tool gesture is in progress.
+enum ToolFeedback {
+    case preview(Annotation)
+    case cropPreview(CGRect)
+    case moving(Annotation)
+    case none
+}
+
+/// Turns one mouse gesture (down → drags → up) into an edit. Points are image pixels.
+/// A drag that starts on an existing annotation moves it; otherwise it draws a new shape.
+@MainActor
+final class ToolController {
+    let tool: Tool
+    let style: AnnotationStyle
+    /// The crop rect left by a crop-tool drag, committed with Return.
+    private(set) var pendingCrop: CGRect?
+
+    private enum Gesture {
+        case creating(start: CGPoint, current: CGPoint, points: [CGPoint], shift: Bool)
+        case moving(original: Annotation, start: CGPoint, current: CGPoint)
+    }
+    private var gesture: Gesture?
+    private static let minimumSize: CGFloat = 2
+
+    init(tool: Tool, style: AnnotationStyle) {
+        self.tool = tool
+        self.style = style
+    }
+
+    func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?) -> ToolFeedback {
+        if tool != .crop, let hit {
+            gesture = .moving(original: hit, start: p, current: p)
+            return .moving(hit)
+        }
+        gesture = .creating(start: p, current: p, points: [p], shift: shift)
+        return .none
+    }
+
+    func mouseDragged(_ p: CGPoint, shift: Bool) -> ToolFeedback {
+        switch gesture {
+        case .creating(let start, _, var points, _):
+            if let last = points.last, hypot(p.x - last.x, p.y - last.y) >= 1.5 { points.append(p) }
+            gesture = .creating(start: start, current: p, points: points, shift: shift)
+            if tool == .crop {
+                let r = rect(start, p, square: false)
+                pendingCrop = r
+                return .cropPreview(r)
+            }
+            return annotation().map(ToolFeedback.preview) ?? .none
+        case .moving(let original, let start, _):
+            gesture = .moving(original: original, start: start, current: p)
+            return .moving(moved(original, dx: p.x - start.x, dy: p.y - start.y))
+        case nil:
+            return .none
+        }
+    }
+
+    func mouseUp(_ p: CGPoint) -> EditOp? {
+        defer { gesture = nil }
+        switch gesture {
+        case .creating(let start, _, let points, let shift):
+            gesture = .creating(start: start, current: p, points: points, shift: shift)
+            if tool == .crop {
+                let r = rect(start, p, square: false)
+                pendingCrop = r.width >= Self.minimumSize && r.height >= Self.minimumSize ? r : nil
+                return nil
+            }
+            return annotation().map(EditOp.add)
+        case .moving(let original, let start, _):
+            let dx = p.x - start.x, dy = p.y - start.y
+            guard dx != 0 || dy != 0 else { return nil }
+            return .update(old: original, new: moved(original, dx: dx, dy: dy))
+        case nil:
+            return nil
+        }
+    }
+
+    // MARK: - Shapes
+
+    /// The shape for the current gesture, or nil while it's too small to be intentional.
+    private func annotation() -> Annotation? {
+        guard case .creating(let start, let end, let points, let shift) = gesture else { return nil }
+        let shape: Shape
+        switch tool {
+        case .arrow, .line:
+            let to = shift ? snapped45(from: start, to: end) : end
+            guard hypot(to.x - start.x, to.y - start.y) >= Self.minimumSize else { return nil }
+            shape = tool == .arrow ? .arrow(from: start, to: to) : .line(from: start, to: to)
+        case .rectangle, .oval:
+            let r = rect(start, end, square: shift)
+            guard r.width >= Self.minimumSize || r.height >= Self.minimumSize else { return nil }
+            shape = tool == .rectangle ? .rect(r) : .oval(r)
+        case .freehand:
+            var pts = points
+            if pts.last != end { pts.append(end) }
+            let box = pts.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            guard box.width >= Self.minimumSize || box.height >= Self.minimumSize else { return nil }
+            shape = .freehand(pts)
+        case .text, .crop:
+            return nil
+        }
+        return Annotation(id: UUID(), shape: shape, style: style)
+    }
+
+    private func rect(_ a: CGPoint, _ b: CGPoint, square: Bool) -> CGRect {
+        var dx = b.x - a.x, dy = b.y - a.y
+        if square {
+            let side = max(abs(dx), abs(dy))
+            dx = dx < 0 ? -side : side
+            dy = dy < 0 ? -side : side
+        }
+        return CGRect(x: a.x, y: a.y, width: dx, height: dy).standardized
+    }
+
+    private func snapped45(from a: CGPoint, to b: CGPoint) -> CGPoint {
+        let len = hypot(b.x - a.x, b.y - a.y)
+        let angle = (atan2(b.y - a.y, b.x - a.x) / (.pi / 4)).rounded() * (.pi / 4)
+        var p = CGPoint(x: a.x + len * cos(angle), y: a.y + len * sin(angle))
+        // Remove floating-point noise on the axis we snapped to.
+        if abs(p.x - a.x) < 0.0001 { p.x = a.x }
+        if abs(p.y - a.y) < 0.0001 { p.y = a.y }
+        return p
+    }
+
+    private func moved(_ a: Annotation, dx: CGFloat, dy: CGFloat) -> Annotation {
+        func m(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
+        var out = a
+        switch a.shape {
+        case .arrow(let f, let t): out.shape = .arrow(from: m(f), to: m(t))
+        case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
+        case .rect(let r): out.shape = .rect(r.offsetBy(dx: dx, dy: dy))
+        case .oval(let r): out.shape = .oval(r.offsetBy(dx: dx, dy: dy))
+        case .freehand(let pts): out.shape = .freehand(pts.map(m))
+        case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
+        }
+        return out
+    }
+}

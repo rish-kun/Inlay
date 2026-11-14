@@ -25,7 +25,8 @@ public struct EditorActions {
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
     public private(set) var editorDocument: EditorDocument
     public var currentTool: Tool = .arrow { didSet { toolChanged() } }
-    public var currentStyle: AnnotationStyle = .default
+    /// The style for new annotations; changing it restyles the selected annotation.
+    public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
     public var onClose: (() -> Void)?
 
     let baseImage: CGImage
@@ -37,6 +38,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let optionsBar = OptionsBar()
     let topBar = EditorToolbar()
     private var hoverColor: RGBA8?
+    private var gesture: ToolController?
+    private var selectedID: UUID?
+    private var pendingCrop: CGRect?
+    private var textEditor: TextEditingController?
+    private var suppressRestyle = false
     private let openedAt = ContinuousClock.now
     private static let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private static var openCount = 0
@@ -109,6 +115,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         optionsBar.onStyleChange = { [weak self] style in self?.currentStyle = style }
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
+        canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
         NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.magnificationChanged() }
         }
@@ -160,7 +167,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     public func apply(_ op: EditOp) {
         editorDocument.apply(op)
+        documentChanged()
+    }
+
+    private func documentChanged() {
         canvas.sync(with: editorDocument)
+        if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
+        refreshSelection()
         updateInfo()
     }
 
@@ -170,8 +183,107 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     private func toolChanged() {
+        finishTextEditing()
+        if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
         optionsBar.configure(tool: currentTool, style: currentStyle)
+    }
+
+    // MARK: - Gestures
+
+    private var selected: Annotation? {
+        selectedID.flatMap { id in editorDocument.annotations.first { $0.id == id } }
+    }
+
+    private func handleMouse(_ m: CanvasMouse) {
+        switch m {
+        case .down(let p, let shift, let clicks):
+            if textEditor != nil { finishTextEditing(); return }
+            let hit = currentTool == .crop ? nil : editorDocument.annotation(at: p, tolerance: 4 * scale)
+            // Double-clicking a text annotation (any tool) or clicking one with the Text tool edits it.
+            if let hit, case .text(let origin, _) = hit.shape, clicks > 1 || currentTool == .text {
+                beginText(at: origin, existing: hit)
+                return
+            }
+            if currentTool == .text, hit == nil {
+                beginText(at: p, existing: nil)
+                return
+            }
+            select(hit)
+            if currentTool == .crop { setPendingCrop(nil) }
+            let g = ToolController(tool: currentTool, style: currentStyle)
+            _ = g.mouseDown(p, shift: shift, hit: hit)
+            gesture = g
+        case .dragged(let p, let shift):
+            guard let g = gesture else { return }
+            switch g.mouseDragged(p, shift: shift) {
+            case .preview(let a): canvas.setPreview(a)
+            case .moving(let a):
+                canvas.layer(for: a.id)?.update(a)
+                canvas.setSelection(AnnotationGeometry.bounds(a, scale: scale))
+            case .cropPreview(let r): canvas.setCropOverlay(r.intersection(CGRect(origin: .zero, size: editorDocument.imageSize)))
+            case .none: break
+            }
+        case .up(let p):
+            guard let g = gesture else { return }
+            gesture = nil
+            let op = g.mouseUp(p)
+            canvas.setPreview(nil)
+            if currentTool == .crop { setPendingCrop(g.pendingCrop) }
+            if let op { apply(op) } else { canvas.sync(with: editorDocument); refreshSelection() }
+        }
+    }
+
+    private func select(_ a: Annotation?) {
+        selectedID = a?.id
+        if let a {
+            suppressRestyle = true
+            currentStyle = a.style
+            suppressRestyle = false
+            optionsBar.configure(tool: currentTool, style: a.style)
+        }
+        refreshSelection()
+    }
+
+    private func refreshSelection() {
+        canvas.setSelection(selected.map { AnnotationGeometry.bounds($0, scale: scale) })
+    }
+
+    private func restyleSelection() {
+        guard !suppressRestyle, let a = selected, a.style != currentStyle else { return }
+        var b = a
+        b.style = currentStyle
+        apply(.update(old: a, new: b))
+    }
+
+    private func setPendingCrop(_ r: CGRect?) {
+        let clamped = r?.intersection(CGRect(origin: .zero, size: editorDocument.imageSize))
+        pendingCrop = (clamped?.isNull ?? true) ? nil : clamped?.integral
+        canvas.setCropOverlay(pendingCrop)
+    }
+
+    private func commitCrop() {
+        guard let r = pendingCrop else { return }
+        setPendingCrop(nil)
+        if r != editorDocument.cropRect { apply(.crop(old: editorDocument.cropRect, new: r)) }
+        zoomToFit(nil)
+    }
+
+    private func beginText(at origin: CGPoint, existing: Annotation?) {
+        finishTextEditing()
+        select(nil)
+        let editor = TextEditingController(canvas: canvas, origin: origin, style: currentStyle, existing: existing)
+        editor.onFinish = { [weak self] op in
+            guard let self else { return }
+            textEditor = nil
+            if let op { apply(op) }
+            window?.makeFirstResponder(canvas)
+        }
+        textEditor = editor
+    }
+
+    private func finishTextEditing() {
+        textEditor?.finish()
     }
 
     private func hover(_ p: CGPoint) {
@@ -192,14 +304,38 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     // MARK: - Keyboard
 
-    /// Tab copies the hex colour under the cursor.
+    /// Canvas keys: Tab copies the hex colour under the cursor; Shottr's tool letters;
+    /// Delete removes the selection; Return applies a pending crop; Esc clears crop/selection.
     func handleKey(_ event: NSEvent) -> Bool {
-        if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty, let c = hoverColor {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        switch event.keyCode {
+        case 48 where mods.isEmpty:
+            guard let c = hoverColor else { return true }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(ColorFormat.hex.string(c), forType: .string)
             return true
+        case 51, 117:
+            delete(nil)
+            return true
+        case 36, 76:
+            commitCrop()
+            return true
+        case 53:
+            if pendingCrop != nil { setPendingCrop(nil); return true }
+            if selectedID != nil { select(nil); return true }
+            return false
+        default:
+            break
+        }
+        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch) {
+            currentTool = tool
+            return true
         }
         return false
+    }
+
+    @objc func delete(_ sender: Any?) {
+        if let a = selected { apply(.remove(a)) }
     }
 
     // MARK: - Menu actions
@@ -213,15 +349,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func copy(_ sender: Any?) { copyImage(sender) }
 
     @objc func editorUndo(_ sender: Any?) {
+        if let tv = textEditor?.textView { tv.undoManager?.undo(); return }
         editorDocument.undo()
-        canvas.sync(with: editorDocument)
-        updateInfo()
+        documentChanged()
     }
 
     @objc func editorRedo(_ sender: Any?) {
+        if let tv = textEditor?.textView { tv.undoManager?.redo(); return }
         editorDocument.redo()
-        canvas.sync(with: editorDocument)
-        updateInfo()
+        documentChanged()
     }
 
     @objc func resetCrop(_ sender: Any?) {
@@ -248,8 +384,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     @objc func zoomToSelection(_ sender: Any?) { zoom(toImageRect: selectionRect()) }
 
-    /// Overridden by the tool layer (Task 11): the selected annotation or pending crop.
-    func selectionRect() -> CGRect? { nil }
+    /// The selected annotation's bounds, or the pending crop.
+    func selectionRect() -> CGRect? {
+        selected.map { AnnotationGeometry.bounds($0, scale: scale) } ?? pendingCrop
+    }
 
     private func setZoom(_ m: CGFloat) {
         let clamped = min(max(m, scrollView.minMagnification), scrollView.maxMagnification)
@@ -259,8 +397,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(editorUndo(_:)): editorDocument.canUndo
-        case #selector(editorRedo(_:)): editorDocument.canRedo
+        case #selector(editorUndo(_:)): textEditor != nil || editorDocument.canUndo
+        case #selector(editorRedo(_:)): textEditor != nil || editorDocument.canRedo
+        case #selector(delete(_:)): selectedID != nil
         case #selector(pinImage(_:)): false   // phase 2
         default: true
         }

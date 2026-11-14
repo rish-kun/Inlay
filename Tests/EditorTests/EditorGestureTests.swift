@@ -1,0 +1,78 @@
+import AppKit
+import Testing
+import TestSupport
+import Annotations
+@testable import Editor
+
+@MainActor private func makeEditor() -> EditorWindowController {
+    _ = NSApplication.shared
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    return EditorWindowController(image: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), scale: 1,
+                                  escCopies: true, actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+}
+
+@MainActor private func drag(_ e: EditorWindowController, _ a: CGPoint, _ b: CGPoint, clicks: Int = 1) {
+    e.canvas.onMouse?(.down(a, shift: false, clicks: clicks))
+    e.canvas.onMouse?(.dragged(b, shift: false))
+    e.canvas.onMouse?(.up(b))
+}
+
+@MainActor private func key(_ e: EditorWindowController, _ code: UInt16, _ chars: String = "") -> Bool {
+    let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                              characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    return e.handleKey(ev)
+}
+
+@Test @MainActor func drawSelectDeleteUndo() {
+    let e = makeEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    #expect(e.editorDocument.annotations.count == 1)
+    drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 10, y: 30))          // click its edge → select
+    #expect(key(e, 51))                                              // Delete
+    #expect(e.editorDocument.annotations.isEmpty)
+    e.editorUndo(nil)
+    #expect(e.editorDocument.annotations.count == 1)
+}
+
+@Test @MainActor func moveExistingShape() {
+    let e = makeEditor()
+    e.currentTool = .oval
+    var style = AnnotationStyle.default; style.fill = .opaque
+    e.currentStyle = style
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 60))
+    drag(e, CGPoint(x: 35, y: 35), CGPoint(x: 135, y: 85))
+    guard case .oval(let r) = e.editorDocument.annotations.first?.shape else { Issue.record(); return }
+    #expect(r.origin == CGPoint(x: 110, y: 60) && e.editorDocument.annotations.count == 1)
+}
+
+@Test @MainActor func cropWithReturnAndEscCancels() {
+    let e = makeEditor()
+    #expect(key(e, 9, "v"))                                          // V → crop tool
+    #expect(e.currentTool == .crop)
+    drag(e, CGPoint(x: 20, y: 20), CGPoint(x: 220, y: 120))
+    #expect(key(e, 53))                                              // Esc clears the pending crop
+    #expect(key(e, 36))                                              // Return: nothing pending → no crop
+    #expect(e.editorDocument.cropRect.width == 400)
+    drag(e, CGPoint(x: 20, y: 20), CGPoint(x: 220, y: 120))
+    #expect(key(e, 36))
+    #expect(e.editorDocument.cropRect == CGRect(x: 20, y: 20, width: 200, height: 100))
+}
+
+@Test @MainActor func styleChangeRestylesSelection() {
+    let e = makeEditor()
+    e.currentTool = .line
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 200, y: 10))
+    drag(e, CGPoint(x: 100, y: 10), CGPoint(x: 100, y: 10))        // select it
+    var s = e.currentStyle; s.color = .palette[1]
+    e.currentStyle = s
+    #expect(e.editorDocument.annotations.first?.style.color == .palette[1])
+    #expect(e.editorDocument.canUndo)
+}
+
+@Test @MainActor func toolKeysSwitchTools() {
+    let e = makeEditor()
+    #expect(key(e, 15, "r") && e.currentTool == .rectangle)
+    #expect(key(e, 37, "l") && e.currentTool == .line)
+    #expect(!key(e, 7, "x"))
+}

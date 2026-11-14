@@ -5,6 +5,13 @@ import Annotations
 ///
 /// View coordinates are AppKit points (y-up); one view point is `scale` image pixels at
 /// 100% zoom. `contentLayer` holds everything in image-pixel space with a top-left origin.
+/// Mouse input on the canvas, in image pixels.
+enum CanvasMouse {
+    case down(CGPoint, shift: Bool, clicks: Int)
+    case dragged(CGPoint, shift: Bool)
+    case up(CGPoint)
+}
+
 @MainActor
 final class CanvasView: NSView {
     let image: CGImage
@@ -15,6 +22,10 @@ final class CanvasView: NSView {
     private var order: [UUID] = []
     private var cropRect: CGRect
     private var previewLayer: AnnotationLayer?
+    private let selectionLayer = CAShapeLayer()
+    private let cropDim = CAShapeLayer()
+    private let cropBorder = CAShapeLayer()
+    var onMouse: ((CanvasMouse) -> Void)?
 
     var onHover: ((CGPoint) -> Void)?
     private var tracking: NSTrackingArea?
@@ -40,7 +51,58 @@ final class CanvasView: NSView {
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         contentLayer.addSublayer(imageLayer)
         root.addSublayer(contentLayer)
+
+        let noActions: [String: any CAAction] = ["path": NSNull(), "hidden": NSNull(), "lineWidth": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        selectionLayer.fillColor = nil
+        selectionLayer.strokeColor = NSColor(srgbRed: 1, green: 0.047, blue: 0.004, alpha: 1).cgColor
+        cropDim.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
+        cropDim.fillRule = .evenOdd
+        cropBorder.fillColor = nil
+        cropBorder.strokeColor = NSColor.white.cgColor
+        for l in [selectionLayer, cropDim, cropBorder] {
+            l.actions = noActions
+            l.frame = contentLayer.bounds
+            l.isHidden = true
+        }
+        addOverlays()
         layoutContent()
+    }
+
+    /// Selection and crop overlays always sit above the annotations.
+    private func addOverlays() {
+        for l in [cropDim, cropBorder, selectionLayer] { contentLayer.addSublayer(l) }
+    }
+
+    /// Dashed outline around the selected annotation (image pixels), or nil to hide it.
+    func setSelection(_ rect: CGRect?) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let rect else { selectionLayer.isHidden = true; return }
+        let w = 1.5 * scale
+        selectionLayer.path = CGPath(rect: rect.insetBy(dx: -3 * scale, dy: -3 * scale), transform: nil)
+        selectionLayer.lineWidth = w
+        selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * scale)), NSNumber(value: Double(3 * scale))]
+        selectionLayer.isHidden = false
+    }
+
+    /// Dims everything outside a pending crop (image pixels), or nil to hide it.
+    func setCropOverlay(_ rect: CGRect?) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let rect else { cropDim.isHidden = true; cropBorder.isHidden = true; return }
+        let dim = CGMutablePath()
+        dim.addRect(contentLayer.bounds)
+        dim.addRect(rect)
+        cropDim.path = dim
+        cropBorder.path = CGPath(rect: rect, transform: nil)
+        cropBorder.lineWidth = 1.5 * scale
+        cropDim.isHidden = false
+        cropBorder.isHidden = false
+    }
+
+    /// Canvas view point for an image pixel.
+    func viewPoint(fromImage p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - cropRect.minX) / scale, y: bounds.height - (p.y - cropRect.minY) / scale)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -74,6 +136,7 @@ final class CanvasView: NSView {
         if ids != order {
             for id in ids { contentLayer.addSublayer(layers[id]!.container) }   // re-adding moves to the top, in order
             if let previewLayer { contentLayer.addSublayer(previewLayer.container) }
+            addOverlays()
             order = ids
         }
         if doc.cropRect != cropRect {
@@ -98,6 +161,7 @@ final class CanvasView: NSView {
             let l = AnnotationLayer(a, scale: scale)
             l.container.frame = contentLayer.bounds
             contentLayer.addSublayer(l.container)
+            addOverlays()
             previewLayer = l
         }
     }
@@ -143,6 +207,21 @@ final class CanvasView: NSView {
     override func mouseMoved(with event: NSEvent) {
         onHover?(imagePoint(from: event))
     }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        onMouse?(.down(imagePoint(from: event), shift: event.modifierFlags.contains(.shift), clicks: event.clickCount))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onMouse?(.dragged(imagePoint(from: event), shift: event.modifierFlags.contains(.shift)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onMouse?(.up(imagePoint(from: event)))
+    }
+
+    override func resetCursorRects() { addCursorRect(visibleRect, cursor: .crosshair) }
 
     var onKey: ((NSEvent) -> Bool)?
 
