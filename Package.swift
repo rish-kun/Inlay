@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "Snapline", targets: ["Snapline"]),
     ],
     targets: [
-        .executableTarget(name: "Snapline", dependencies: ["AppShell"], swiftSettings: settings),
+        .executableTarget(name: "Snapline", dependencies: ["AppShell", "Capture"], swiftSettings: settings),
         .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging"], swiftSettings: settings),
         .target(name: "Editor", dependencies: ["Annotations", "Imaging"], swiftSettings: settings),
         .target(name: "Overlay", dependencies: ["Capture", "Imaging"], swiftSettings: settings),
