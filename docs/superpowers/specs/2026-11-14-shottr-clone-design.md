@@ -118,7 +118,7 @@ Rules that follow from the macshot review:
   - Ruler units: px or pt
 - **Palette:** #FF0C01 (default), #00A490, #00AFEE, #1C2B41, #F7F4E7, #7758EF, #FFDC2C, #FA3C63. Custom colors are allowed (free here).
 - **Highlighter palette:** #FFF68D, #F2FE01, #D8FF55, #DDF5C6, #ADF6FF, #C2EAFE, #E6E6FF, #FFDAEF.
-- **Icons:** SF Symbols wherever a fitting one exists (crisp, zero bundle size, native). A few custom vector icons are drawn in code where none fits. No Shottr assets.
+- **Icons:** vector icons drawn in code by the `SnaplineUI` kit (crisp at any scale, zero bundle size). No SF Symbols in the app's own UI and no Shottr assets.
 - **Menus and shortcuts:**
   - Copy ⌘⇧C (Esc and ⌘C copy too, per setting), Save ⌘S, Save As ⌘⇧S, Upload ⌘E, Pin ⌘P, Open ⌘⇧O, Open from Clipboard ⌘⇧V.
   - Undo ⌘Z, Redo ⌘⇧Z.
@@ -155,6 +155,14 @@ Rules that follow from the macshot review:
   - Solid colour, gradient (vertical, diagonal, radial or mesh, with randomize and reverse) or image (with blur).
   - Sliders: padding, shadow, inset, outer radius and inner radius.
   - Aspect presets: 1:1, 4:3, 3:2, 16:9 and social sizes.
+
+### 6.4a SnaplineUI kit (user request, 2026-11-14)
+- All of the app's UI is built from a separate module, `SnaplineUI`, of custom-drawn controls styled after Shottr. Default macOS controls are not used for the app's UI: no NSSegmentedControl, NSSlider, NSButton, NSPopUpButton, NSPopover, NSToolbar or NSTextField chrome.
+- **Contents:**
+  - `SLTheme`: colour and metric tokens, light and dark. Accent #FF0C01, label #282828/#D0D0D0, info #747474/#A2A2A2; 24 pt control height, 30 pt segments, 48 pt bottom bar.
+  - `SLIcon`: vector icons as CGPaths.
+  - Controls: `SLIconButton`, `SLSegmentedBar`, `SLStepSlider`, `SLSwatch`, `SLPopover`, `SLCheckbox`, `SLDropdown`, `SLTextField`, `SLLabel`, `SLSeparator`, `SLTitleBar` (custom title bar, transparent system titlebar with traffic lights kept) and `SLTabBar` (Settings).
+- **Implementation:** AppKit views drawing with Core Graphics/CALayer, not SwiftUI, because of SwiftUI's runtime memory cost. Text entry uses AppKit's text system underneath, inside kit-drawn chrome. Window frames and traffic lights stay system ones, and HUD blur may use NSVisualEffectView as a material.
 
 ### 6.5 Thumbnail, pin, OCR, library, upload, URL scheme
 - **Thumbnail:**

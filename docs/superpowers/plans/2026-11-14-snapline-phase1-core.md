@@ -1084,6 +1084,69 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 ---
 
+### Task 10b: SnaplineUI kit and editor migration (added 2026-11-14 at the user's request)
+
+**Files:**
+- Create: `Sources/SnaplineUI/` with:
+  - `SLTheme.swift`
+  - `SLIcon.swift`
+  - `SLControl.swift` (base view: hover, press, enabled, tooltip)
+  - `SLIconButton.swift`
+  - `SLSegmentedBar.swift`
+  - `SLStepSlider.swift`
+  - `SLSwatch.swift`
+  - `SLPopover.swift`
+  - `SLCheckbox.swift`
+  - `SLDropdown.swift`
+  - `SLTextField.swift`
+  - `SLLabel.swift`
+  - `SLSeparator.swift`
+  - `SLTitleBar.swift`
+  - `SLTabBar.swift`
+- Create: `Tests/SnaplineUITests/`
+- Modify:
+  - `Package.swift`: the `SnaplineUI` target, which depends on AppKit only; `Editor` and `AppShell` depend on it.
+  - `Sources/Editor/EditorToolbar.swift`, `OptionsBar.swift`, `EditorWindowController.swift`: replace NSToolbar with `SLTitleBar`, and NSSegmentedControl, NSSlider, NSButton and NSPopover with kit controls.
+
+**Interfaces (produces):**
+- `public enum SLTheme`: static dynamic colours `accent`, `label`, `info`, `barBackground`, `controlFill`, `controlHover`, `controlPressed`, `selectionFill`, `separator`, `popoverBackground`; and metrics `controlHeight = 24`, `segmentWidth = 30`, `bottomBarHeight = 48`, `titleBarHeight = 38`, `cornerRadius = 6`.
+- `public enum SLIcon: CaseIterable`:
+  - Cases: arrow, text, rectangle, freehand, oval, line, crop, copy, save, pin, drag, close, edit, gear, keyboard, upload, lineSolid, lineDashed, fillNone, fillTranslucent, fillOpaque, chevronDown, check, menuBar.
+  - `func path(in rect: CGRect) -> CGPath`, drawn on a 20×20 design grid and scaled.
+  - `func image(pointSize: CGFloat, color: NSColor) -> NSImage`
+- `@MainActor open class SLControl: NSView`: `isEnabled`, `toolTip`, `onPress: (() -> Void)?`; hover and pressed state redraw.
+- `SLSegmentedBar`:
+  - `init(items: [SLSegmentedBar.Item], mode: .selectOne | .momentary)`
+  - `selectedIndex: Int?`, `onChange: ((Int) -> Void)?`
+  - `func index(at point: CGPoint) -> Int?`
+  - `setEnabled(_:at:)`
+- `SLStepSlider`: `init(steps: Int)`, `step: Int`, `onChange`, `func step(at x: CGFloat) -> Int`.
+- `SLCheckbox`: `title`, `isOn`, `onChange(Bool)`.
+- `SLDropdown`: `init(options: [String])`, `selectedIndex`, `onChange(Int)`. It opens an `SLPopover` list.
+- `SLTextField`: `stringValue`, `onChange(String)`. It wraps a borderless field inside kit-drawn chrome.
+- `SLPopover`: `show(content: NSView, relativeTo: NSView, edge: .below | .above)`, `close()`. It is a borderless child panel; outside-click monitors exist only while it is shown.
+- `SLTitleBar`: `init(leading: [NSView], center: [NSView], trailing: [NSView])`. Leading inset clears the traffic lights. `static func install(in window: NSWindow) -> SLTitleBar` sets `fullSizeContentView` and a transparent titlebar.
+- `SLTabBar`: `init(items: [(SLIcon, String)])`, `selectedIndex`, `onChange`.
+
+**Tests (SnaplineUITests):**
+- Theme hex values: accent #FF0C01, label light #282828 / dark #D0D0D0.
+- Every `SLIcon` path is non-empty and inside its rect.
+- `SLSegmentedBar.index(at:)` maps x to the segment, with 30 pt segments.
+- `.selectOne` keeps one selection; `.momentary` reports the index but keeps no selection.
+- A disabled segment is ignored.
+- `SLStepSlider.step(at:)` clamps to 0…steps−1 and snaps to the nearest tick.
+- `SLCheckbox` toggles on press and reports the change.
+- `SLDropdown` selection reports its index.
+
+**Steps:**
+1. Write the tests and watch them fail.
+2. Implement the kit until they pass.
+3. Migrate the editor to the kit; the EditorTests canvas tests must still pass.
+4. Run `make app && make editortest`, and re-measure the closed footprint (the open item from Task 10).
+5. Commit.
+
+Tasks 11–14 build every new UI piece from kit controls: thumbnail buttons, toast, onboarding, settings tabs, checkboxes, dropdowns, text fields and the shortcut recorder chrome.
+
 ### Task 11: Drawing tools, selection, text, crop, undo
 
 **Files:**
