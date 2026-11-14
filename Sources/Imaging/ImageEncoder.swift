@@ -45,7 +45,7 @@ public enum ImageEncoder {
     private static func downscale(_ image: CGImage, by scale: CGFloat) throws -> CGImage {
         let w = max(1, Int((CGFloat(image.width) / scale).rounded()))
         let h = max(1, Int((CGFloat(image.height) / scale).rounded()))
-        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let space = rgbColorSpace(for: image)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw ImageEncoderError.encodeFailed

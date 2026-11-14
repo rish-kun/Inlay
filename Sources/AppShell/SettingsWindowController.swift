@@ -75,6 +75,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     #endif
 
     func windowWillClose(_ notification: Notification) {
+        hotkeys?.resumeAll()
         Self.current = nil
     }
 

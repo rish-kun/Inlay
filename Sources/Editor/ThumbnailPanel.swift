@@ -38,6 +38,11 @@ public final class ThumbnailPanel {
         current = ThumbnailPanel(image: image, hide: hide, fileName: fileName, actions: actions)
     }
 
+    public static var isShowing: Bool { current != nil }
+
+    /// The current thumbnail's content view (for tests).
+    static var currentView: NSView? { current?.panel.contentView }
+
     public static func dismiss() {
         current?.tearDown()
         current = nil
@@ -57,7 +62,10 @@ public final class ThumbnailPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let view = ThumbnailView(image: image, size: NSSize(width: w, height: h))
-        view.onDragOut = { event in DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event) }
+        view.onDragOut = { [weak view] event in
+            guard let view else { return }
+            DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
+        }
         view.onAction = { [weak self] action in self?.perform(action) }
         panel.contentView = view
 
@@ -86,6 +94,10 @@ public final class ThumbnailPanel {
     private func tearDown() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let view = panel.contentView as? ThumbnailView {
+            view.onAction = nil
+            view.onDragOut = nil
+        }
         panel.orderOut(nil)
         panel.contentView = nil
     }

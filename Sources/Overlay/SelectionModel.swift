@@ -42,11 +42,9 @@ public struct SelectionModel: Sendable {
     }
 
     public mutating func mouseUp(at p: CGPoint) {
-        if case .creating(let anchor) = drag {
-            let q = clamp(p)
-            if abs(q.x - anchor.x) < Self.minimumDrag && abs(q.y - anchor.y) < Self.minimumDrag {
-                rect = nil
-            }
+        if case .creating = drag, let r = rect, r.width < Self.minimumDrag || r.height < Self.minimumDrag {
+            // Too thin in either direction to be intentional (e.g. a jiggle): no selection.
+            rect = nil
         }
         drag = nil
     }

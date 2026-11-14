@@ -36,7 +36,10 @@ public final class CaptureCoordinator {
         guard Permissions.screenCaptureGranted else { OnboardingWindow.show(); return }
         busy = true
         defer { busy = false }
+        // Our own toast/thumbnail must not end up in the screenshot.
+        let hadHUD = Toast.hideNow() || ThumbnailPanel.isShowing
         ThumbnailPanel.dismiss()
+        if hadHUD { try? await Task.sleep(for: .milliseconds(80)) }
         let cursor = Self.showsCursor(settings.captureCursor, kind: kind)
         do {
             switch kind {
@@ -113,11 +116,24 @@ public final class CaptureCoordinator {
         FileNameTemplate.render(settings.fileNameTemplate, date: .now, timeZone: .current)
     }
 
-    private func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind) async {
-        let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
-                                            save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
+    /// Copy/save work for a capture; replaceable in tests.
+    lazy var runOutputs: (CGImage, CGFloat, AfterCapturePlan) async -> Void = { [weak self] image, scale, plan in
+        guard let self else { return }
         if plan.copy { await Output.copy(image) }
         if plan.save { await Output.save(image, scale: scale, config: outputConfig) }
+        if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
+    }
+
+    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind) async {
+        let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
+                                            save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
+        // Present first; encoding for copy/save runs afterwards so it never delays the editor.
+        defer {
+            if plan.copy || plan.save {
+                let run = runOutputs
+                Task { await run(image, scale, plan) }
+            }
+        }
         switch plan.present {
         case .editor:
             openEditor(image, scale: scale)
@@ -133,7 +149,7 @@ public final class CaptureCoordinator {
                                     },
                                     close: {}))
         case .none:
-            if plan.copy && !plan.save { Toast.show("Copied") }
+            break
         }
     }
 

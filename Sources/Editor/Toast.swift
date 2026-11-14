@@ -7,6 +7,20 @@ public enum Toast {
     private static var panel: NSPanel?
     private static var hideWork: DispatchWorkItem?
 
+    public static var isVisible: Bool { panel?.isVisible ?? false }
+
+    /// Hides any toast immediately. Returns true if one was showing.
+    @discardableResult
+    public static func hideNow() -> Bool {
+        hideWork?.cancel()
+        hideWork = nil
+        guard let p = panel else { return false }
+        let wasVisible = p.isVisible
+        p.orderOut(nil)
+        panel = nil
+        return wasVisible
+    }
+
     public static func show(_ text: String) {
         hideWork?.cancel()
         let size = NSSize(width: 360, height: 54)

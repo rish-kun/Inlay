@@ -6,7 +6,8 @@ public enum Exporter {
         let crop = document.cropRect.integral
         let w = Int(crop.width), h = Int(crop.height)
         guard w > 0, h > 0 else { return nil }
-        let space = base.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        // RGB only: an 8-bit BGRA context can't use grayscale/indexed/CMYK spaces.
+        let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }

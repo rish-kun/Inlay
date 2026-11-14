@@ -8,7 +8,8 @@ SAPP := $(B)/Snapline-selftest.app
 app:
 	bash scripts/build-app.sh
 
-# The self-test hooks below exist only in this separate build.
+# The self-test hooks below exist only in this separate build. It shares the real app's
+# Screen Recording grant, so every target deletes it again right after running.
 selftest-app:
 	SELFTEST=1 bash scripts/build-app.sh
 
@@ -33,19 +34,19 @@ perm: app
 	rm -f "$(B)/perm.txt"; open -n -W --stdout "$(B)/perm.txt" "$(APP)" --args --print-permissions; cat "$(B)/perm.txt"
 
 bench: selftest-app
-	rm -f "$(B)/bench.txt"; open -n -W --stdout "$(B)/bench.txt" "$(SAPP)" --args --bench-capture; cat "$(B)/bench.txt"
+	rm -f "$(B)/bench.txt"; open -n -W --stdout "$(B)/bench.txt" "$(SAPP)" --args --bench-capture; cat "$(B)/bench.txt"; rm -rf "$(SAPP)"
 
 overlaytest: selftest-app
-	rm -f "$(B)/overlay.txt"; open -n -W --stdout "$(B)/overlay.txt" "$(SAPP)" --args --overlay-selftest; cat "$(B)/overlay.txt"
+	rm -f "$(B)/overlay.txt"; open -n -W --stdout "$(B)/overlay.txt" "$(SAPP)" --args --overlay-selftest; cat "$(B)/overlay.txt"; rm -rf "$(SAPP)"
 
 editortest: selftest-app
-	rm -f "$(B)/editor.txt"; open -n -W --stdout "$(B)/editor.txt" "$(SAPP)" --args --editor-selftest; cat "$(B)/editor.txt"
+	rm -f "$(B)/editor.txt"; open -n -W --stdout "$(B)/editor.txt" "$(SAPP)" --args --editor-selftest; cat "$(B)/editor.txt"; rm -rf "$(SAPP)"
 
 snapshot: selftest-app
-	rm -f "$(B)/snap.txt"; open -n -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"
+	rm -f "$(B)/snap.txt"; open -n -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"; rm -rf "$(SAPP)"
 
 settingsshot: selftest-app
-	rm -f "$(B)/settings.txt"; open -n -W --stdout "$(B)/settings.txt" "$(SAPP)" --args --settings-snapshot; cat "$(B)/settings.txt"
+	rm -f "$(B)/settings.txt"; open -n -W --stdout "$(B)/settings.txt" "$(SAPP)" --args --settings-snapshot; cat "$(B)/settings.txt"; rm -rf "$(SAPP)"
 
 perf:
 	bash scripts/perf-check.sh

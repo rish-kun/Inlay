@@ -51,3 +51,12 @@ private func dragged(_ m: inout SelectionModel, _ a: CGPoint, _ b: CGPoint, shif
     m.nudge(dx: 1, dy: 0, resize: false); #expect(m.rect?.minX == 11)
     m.nudge(dx: 1, dy: 0, resize: true);  #expect(m.rect?.width == 101)
 }
+
+// Final review, Important 5: a near-straight drag must not commit a sliver.
+@Test func sliverDragIsNotASelection() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 1280, height: 832))
+    dragged(&m, CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 101))
+    #expect(m.rect == nil)
+    dragged(&m, CGPoint(x: 100, y: 100), CGPoint(x: 101, y: 300))
+    #expect(m.rect == nil)
+}

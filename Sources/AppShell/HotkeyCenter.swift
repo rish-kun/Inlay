@@ -21,6 +21,8 @@ public final class HotkeyCenter {
 
     public init() {}
 
+    public var isPaused: Bool { paused }
+
     nonisolated public static func mapStatus(_ s: OSStatus) -> HotkeyError? {
         switch s {
         case noErr: nil

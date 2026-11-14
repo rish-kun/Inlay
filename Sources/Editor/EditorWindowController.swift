@@ -351,10 +351,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     // MARK: - Menu actions
 
-    @objc func copyImage(_ sender: Any?) { if let img = exportImage() { actions.copy(img) } }
-    @objc func saveImage(_ sender: Any?) { if let img = exportImage() { actions.save(img) } }
-    @objc func saveImageAs(_ sender: Any?) { if let img = exportImage() { actions.saveAs(img) } }
-    @objc func pinImage(_ sender: Any?) { if let img = exportImage() { actions.pin(img) } }
+    @objc func copyImage(_ sender: Any?) { exported(actions.copy) }
+    @objc func saveImage(_ sender: Any?) { exported(actions.save) }
+    @objc func saveImageAs(_ sender: Any?) { exported(actions.saveAs) }
+    @objc func pinImage(_ sender: Any?) { exported(actions.pin) }
+
+    private func exported(_ action: @MainActor (CGImage) -> Void) {
+        guard let img = exportImage() else { Toast.show("Couldn't export the image"); return }
+        action(img)
+    }
 
     /// ⌘C copies the image (text views handle their own ⌘C first).
     @objc func copy(_ sender: Any?) { copyImage(sender) }

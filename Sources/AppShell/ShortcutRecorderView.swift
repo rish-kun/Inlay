@@ -35,6 +35,29 @@ public final class ShortcutRecorderView: NSControl {
         return super.resignFirstResponder()
     }
 
+    func beginRecording() { start() }
+
+    private var windowObservers: [NSObjectProtocol] = []
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        stop()
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        // Closing the window or switching apps doesn't resign first responder, so stop
+        // recording explicitly; otherwise global hotkeys would stay paused.
+        for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
+            windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stop() }
+            })
+        }
+    }
+
     private func start() {
         guard window?.makeFirstResponder(self) == true else { return }
         isRecording = true

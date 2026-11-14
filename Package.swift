@@ -28,6 +28,6 @@ let package = Package(
         .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "EditorTests", dependencies: ["Editor", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
-        .testTarget(name: "AppShellTests", dependencies: ["AppShell"], swiftSettings: settings),
+        .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport"], swiftSettings: settings),
     ]
 )
