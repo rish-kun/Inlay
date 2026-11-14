@@ -1,0 +1,273 @@
+import AppKit
+import Capture
+import Imaging
+import os
+
+public enum OverlayMode: Sendable { case area, window }
+
+public enum OverlayResult: Sendable {
+    /// The selected region, copied out of the frozen capture (no second capture).
+    case area(CGImage, DisplayInfo, localRect: CGRect)
+    case window(CGWindowID)
+    case cancelled
+    case failed(CaptureError)
+}
+
+/// Runs the frozen-screen selection overlay across all displays.
+@MainActor
+public final class OverlayController {
+    private let capture: CaptureService
+    private let pool = OverlayPanelPool()
+    private let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
+    private var session: Session?
+
+    /// Latency of the most recent run, hotkey → frozen overlay committed (ms).
+    public private(set) var lastLatencyMs: Double?
+
+    private final class Session {
+        var mode: OverlayMode
+        let showsCursor: Bool
+        var continuation: CheckedContinuation<OverlayResult, Never>?
+        var screens: [CGDirectDisplayID: Screen] = [:]
+        var activeID: CGDirectDisplayID?
+        var windowList: [WindowCandidate] = []
+        var hovered: WindowCandidate?
+        var windowDownPoint: CGPoint?
+        let primaryHeight: CGFloat
+
+        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat) {
+            self.mode = mode
+            self.showsCursor = showsCursor
+            self.primaryHeight = primaryHeight
+        }
+    }
+
+    private struct Screen {
+        let display: DisplayInfo
+        let image: CGImage
+        var selection: SelectionModel
+        var bounds: CGRect { CGRect(origin: .zero, size: display.appKitFrame.size) }
+    }
+
+    public init(capture: CaptureService) {
+        self.capture = capture
+        pool.onRebuild = { [weak self] in self?.finish(.cancelled) }
+        pool.rebuild()
+    }
+
+    public func rebuildPool() { pool.rebuild() }
+
+    public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant) async -> OverlayResult {
+        guard session == nil else { return .cancelled }
+        if pool.panels.isEmpty { pool.rebuild() }
+        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight)
+        if mode == .window { s.windowList = WindowHitTester.candidates() }
+        session = s
+        return await withCheckedContinuation { continuation in
+            s.continuation = continuation
+            Task { await self.present(s, triggeredAt: triggeredAt) }
+        }
+    }
+
+    /// Ends the current run, if any, as cancelled.
+    public func cancel() { finish(.cancelled) }
+
+    // MARK: - Presenting
+
+    private func present(_ s: Session, triggeredAt: ContinuousClock.Instant) async {
+        let first = DisplayInfo.containingMouse()
+        do {
+            let cap = try await capture.captureDisplay(first, showsCursor: s.showsCursor)
+            guard session === s else { return }
+            show(cap, in: s, makeKey: true, triggeredAt: triggeredAt)
+        } catch {
+            if session === s { finish(.failed(error)) }
+            return
+        }
+        // Remaining displays one at a time (parallel requests just queue up in the system).
+        for d in DisplayInfo.all() where d.id != first.id {
+            guard let cap = try? await capture.captureDisplay(d, showsCursor: s.showsCursor), session === s else { continue }
+            show(cap, in: s, makeKey: false, triggeredAt: nil)
+        }
+    }
+
+    private func show(_ cap: CapturedImage, in s: Session, makeKey: Bool, triggeredAt: ContinuousClock.Instant?) {
+        guard let entry = pool.panels[cap.display.id] else { return }
+        let screen = Screen(display: cap.display, image: cap.image, selection: SelectionModel(bounds: CGRect(origin: .zero, size: cap.display.appKitFrame.size)))
+        s.screens[cap.display.id] = screen
+        entry.panel.setFrame(cap.display.appKitFrame, display: false)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let triggeredAt {
+            let log = perfLog
+            CATransaction.setCompletionBlock { [weak self] in
+                let d = ContinuousClock.now - triggeredAt
+                let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+                log.notice("overlay-latency-ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
+                MainActor.assumeIsolated { self?.lastLatencyMs = ms }
+            }
+        }
+        entry.layers.setFrozen(cap.image, bounds: screen.bounds, scale: cap.display.scale)
+        refresh(cap.display.id, in: s)
+        entry.layers.loupe.isHidden = true
+        CATransaction.commit()
+
+        entry.panel.overlayView.onInput = { [weak self] input in self?.handle(input, displayID: cap.display.id) }
+        entry.panel.ignoresMouseEvents = false
+        entry.panel.orderFrontRegardless()
+        if makeKey {
+            entry.panel.makeKey()
+            s.activeID = cap.display.id
+            NSCursor.crosshair.set()
+            let mouse = NSEvent.mouseLocation
+            let local = CGPoint(x: mouse.x - cap.display.appKitFrame.minX, y: mouse.y - cap.display.appKitFrame.minY)
+            handle(.moved(local), displayID: cap.display.id)
+        }
+    }
+
+    // MARK: - Input
+
+    private func handle(_ input: OverlayInput, displayID id: CGDirectDisplayID) {
+        guard let s = session, s.screens[id] != nil else { return }
+        switch input {
+        case .moved(let p):
+            focus(id, in: s)
+            if s.mode == .window { hover(p, on: id, in: s) }
+            moveLoupe(to: p, on: id, in: s)
+        case .down(let p):
+            focus(id, in: s)
+            if s.mode == .window {
+                s.windowDownPoint = p
+            } else {
+                clearOtherSelections(except: id, in: s)
+                s.screens[id]!.selection.mouseDown(at: p)
+            }
+        case .dragged(let p, let shift):
+            if s.mode == .window, let start = s.windowDownPoint, hypot(p.x - start.x, p.y - start.y) > SelectionModel.minimumDrag {
+                // Dragging in window mode starts an area selection instead.
+                s.mode = .area
+                s.hovered = nil
+                s.windowDownPoint = nil
+                clearOtherSelections(except: id, in: s)
+                s.screens[id]!.selection.mouseDown(at: start)
+            }
+            guard s.mode == .area else { return }
+            s.screens[id]!.selection.mouseDragged(to: p, shift: shift)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            refresh(id, in: s)
+            moveLoupe(to: p, on: id, in: s)
+            CATransaction.commit()
+        case .up(let p):
+            if s.mode == .window {
+                s.windowDownPoint = nil
+                if let w = s.hovered { finish(.window(w.id)) }
+                return
+            }
+            s.screens[id]!.selection.mouseUp(at: p)
+            if let rect = s.screens[id]!.selection.rect { finishArea(id, rect: rect, in: s) } else { refresh(id, in: s) }
+        case .key(let code, let flags):
+            key(code, flags: flags, in: s)
+        }
+    }
+
+    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags, in s: Session) {
+        guard let id = s.activeID else { return }
+        switch code {
+        case 53: finish(.cancelled)                                     // Esc
+        case 36, 76:                                                     // Return, Enter
+            if s.mode == .window, let w = s.hovered { finish(.window(w.id)) }
+            else if let rect = s.screens[id]?.selection.rect { finishArea(id, rect: rect, in: s) }
+        case 49:                                                         // Space
+            s.mode = s.mode == .area ? .window : .area
+            s.hovered = nil
+            if s.mode == .window && s.windowList.isEmpty { s.windowList = WindowHitTester.candidates() }
+            for other in s.screens.keys { refresh(other, in: s) }
+        case 123, 124, 125, 126:                                         // ← → ↓ ↑
+            let step: CGFloat = 1
+            let (dx, dy): (CGFloat, CGFloat) = code == 123 ? (-step, 0) : code == 124 ? (step, 0) : code == 125 ? (0, -step) : (0, step)
+            s.screens[id]?.selection.nudge(dx: dx, dy: dy, resize: flags.contains(.shift))
+            refresh(id, in: s)
+        default: break
+        }
+    }
+
+    private func focus(_ id: CGDirectDisplayID, in s: Session) {
+        guard s.activeID != id, let entry = pool.panels[id] else { return }
+        if let old = s.activeID { pool.panels[old]?.layers.loupe.isHidden = true }
+        s.activeID = id
+        entry.panel.makeKey()
+    }
+
+    private func clearOtherSelections(except id: CGDirectDisplayID, in s: Session) {
+        for other in s.screens.keys where other != id && s.screens[other]?.selection.rect != nil {
+            s.screens[other]!.selection = SelectionModel(bounds: s.screens[other]!.bounds)
+            refresh(other, in: s)
+        }
+    }
+
+    private func hover(_ p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
+        guard let screen = s.screens[id] else { return }
+        let frame = screen.display.appKitFrame
+        let cg = CGPoint(x: p.x + frame.minX, y: s.primaryHeight - (p.y + frame.minY))
+        let w = WindowHitTester.window(at: cg, in: s.windowList, excludingPID: getpid())
+        guard w != s.hovered else { return }
+        s.hovered = w
+        for other in s.screens.keys { refresh(other, in: s) }
+    }
+
+    private func moveLoupe(to p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
+        guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
+        let d = screen.display
+        let pixel = CGPoint(x: (p.x * d.scale).rounded(.down), y: ((screen.bounds.height - p.y) * d.scale).rounded(.down))
+        let hex = PixelReader.color(screen.image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        entry.layers.loupe.isHidden = false
+        entry.layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: p, size: LoupeLayer.size, bounds: screen.bounds, safeTop: d.safeTopInset)
+        entry.layers.loupe.show(pixel: pixel, hex: hex)
+        CATransaction.commit()
+    }
+
+    private func refresh(_ id: CGDirectDisplayID, in s: Session) {
+        guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
+        if s.mode == .window {
+            var local: CGRect?
+            if let w = s.hovered {
+                let r = ScreenGeometry.cgToAppKit(w.cgFrame, primaryHeight: s.primaryHeight)
+                    .offsetBy(dx: -screen.display.appKitFrame.minX, dy: -screen.display.appKitFrame.minY)
+                    .intersection(screen.bounds)
+                local = r.isNull ? nil : r
+            }
+            entry.layers.update(bounds: screen.bounds, selection: local, pixelSize: nil, highlight: true)
+        } else {
+            let rect = screen.selection.rect
+            let px = rect.map { ScreenGeometry.pixelRect(forLocal: $0, in: screen.display).size }
+            entry.layers.update(bounds: screen.bounds, selection: rect, pixelSize: px, highlight: false)
+        }
+    }
+
+    // MARK: - Finishing
+
+    private func finishArea(_ id: CGDirectDisplayID, rect: CGRect, in s: Session) {
+        guard let screen = s.screens[id] else { return finish(.cancelled) }
+        let px = ScreenGeometry.pixelRect(forLocal: rect, in: screen.display)
+        guard let copy = ImageCopy.region(screen.image, pixelRect: px) else { return finish(.cancelled) }
+        finish(.area(copy, screen.display, localRect: rect))
+    }
+
+    private func finish(_ result: OverlayResult) {
+        guard let s = session else { return }
+        session = nil
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for entry in pool.panels.values {
+            entry.panel.orderOut(nil)
+            entry.panel.ignoresMouseEvents = true
+            entry.panel.overlayView.onInput = nil
+            entry.layers.setFrozen(nil, bounds: .zero, scale: 1)   // free the frozen images
+        }
+        CATransaction.commit()
+        s.screens = [:]
+        s.continuation?.resume(returning: result)
+        s.continuation = nil
+    }
+}

@@ -22,7 +22,7 @@ let package = Package(
 
         .testTarget(name: "ImagingTests", dependencies: ["Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "CaptureTests", dependencies: ["Capture", "TestSupport"], swiftSettings: settings),
-        .testTarget(name: "OverlayTests", dependencies: ["Overlay"], swiftSettings: settings),
+        .testTarget(name: "OverlayTests", dependencies: ["Overlay", "TestSupport", "Imaging"], swiftSettings: settings),
         .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "EditorTests", dependencies: ["Editor", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell"], swiftSettings: settings),
