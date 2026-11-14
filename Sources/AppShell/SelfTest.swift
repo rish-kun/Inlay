@@ -1,0 +1,111 @@
+#if SNAPLINE_SELFTEST
+import AppKit
+import Annotations
+import Capture
+import Editor
+import Imaging
+import Overlay
+
+/// Self-test hooks for `make bench/overlaytest/editortest/snapshot`. Compiled only into the
+/// separate Snapline-selftest.app; the shipped app has none of this.
+extension AppDelegate {
+    /// Handles the self-test launch flags. Compiled only into the self-test build.
+    func runSelfTestIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        if args.contains("--overlay-selftest") { runOverlaySelfTest(); return true }
+        if args.contains("--editor-snapshot") { runEditorSnapshot(); return true }
+        if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
+        return false
+    }
+
+    /// `--editor-selftest`: opens and closes an editor on a full-display capture 3 times and
+    /// prints open time plus memory footprint before and after, then exits.
+    func runEditorSelfTest() {
+        Task {
+            await capture.warmUp()
+            try? await Task.sleep(for: .seconds(1))
+            var lines = [String(format: "footprint-idle-mb=%.1f", Self.footprintMB())]
+            for _ in 0..<3 {
+                if let line = await openAndCloseEditorOnce() { lines.append(line) }
+                try? await Task.sleep(for: .milliseconds(800))
+                lines.append(String(format: "footprint-closed-mb=%.1f", Self.footprintMB()))
+            }
+            print(lines.joined(separator: "\n"))
+            if ProcessInfo.processInfo.environment["SNAPLINE_STAY"] == nil { exit(0) }
+        }
+    }
+
+    /// Kept in its own scope so the capture and editor are released before memory is measured.
+    func openAndCloseEditorOnce() async -> String? {
+        let display = DisplayInfo.containingMouse()
+        guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { return nil }
+        let start = ContinuousClock.now
+        weak var weakEditor: EditorWindowController?
+        do {
+            let editor = coordinator!.openEditor(cap.image, scale: display.scale)
+            weakEditor = editor
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        let d = ContinuousClock.now - start
+        let line = String(format: "editor-open-ms<=%.1f footprint-open-mb=%.1f",
+                          Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000, Self.footprintMB())
+        try? await Task.sleep(for: .milliseconds(800))
+        weakEditor?.close()
+        try? await Task.sleep(for: .milliseconds(300))
+        return line + (weakEditor == nil ? " released=yes" : " released=NO")
+    }
+
+    /// `--editor-snapshot`: opens an editor on a screen capture, screenshots the editor window
+    /// itself to ~/Library/Caches/Snapline-build/editor-snapshot.png and exits. Checks the UI's look.
+    func runEditorSnapshot() {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/Snapline-build/editor-snapshot.png")
+        Task {
+            await capture.warmUp()
+            let display = DisplayInfo.containingMouse()
+            guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { exit(1) }
+            let editor = coordinator!.openEditor(cap.image, scale: display.scale)
+            if CommandLine.arguments.contains("--rect") {
+                editor.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 200, y: 200, width: 500, height: 300)), style: .default)))
+                editor.apply(.add(Annotation(id: UUID(), shape: .arrow(from: CGPoint(x: 900, y: 700), to: CGPoint(x: 720, y: 520)), style: .default)))
+            }
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let id = editor.window.map({ CGWindowID($0.windowNumber) }),
+                  let shot = try? await capture.captureWindow(id: id, ignoreShadow: true),
+                  let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
+            try? data.write(to: url)
+            print("wrote \(url.path) \(shot.width)x\(shot.height)")
+            exit(0)
+        }
+    }
+
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+    }
+
+    /// `--overlay-selftest`: opens and cancels the overlay 5 times, prints latencies, exits.
+    func runOverlaySelfTest() {
+        Task {
+            await capture.warmUp()
+            try? await Task.sleep(for: .milliseconds(500))
+            var lines: [String] = []
+            for _ in 0..<5 {
+                guard let overlay else { break }
+                let t = ContinuousClock.now
+                let run = Task { await overlay.run(mode: .area, showsCursor: false, triggeredAt: t) }
+                try? await Task.sleep(for: .milliseconds(350))
+                overlay.cancel()
+                _ = await run.value
+                lines.append(String(format: "overlay-latency-ms=%.1f", overlay.lastLatencyMs ?? -1))
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            print(lines.joined(separator: "\n"))
+            exit(0)
+        }
+    }
+}
+#endif

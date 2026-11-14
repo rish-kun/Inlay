@@ -1,0 +1,205 @@
+import AppKit
+import Annotations
+import Capture
+import Editor
+import Imaging
+import Overlay
+import UniformTypeIdentifiers
+import os
+
+/// Runs a capture end to end: permission check → capture → copy/save → editor or thumbnail.
+@MainActor
+public final class CaptureCoordinator {
+    private let settings: Settings
+    private let capture: CaptureService
+    private let overlay: OverlayController
+    private var editors: [ObjectIdentifier: EditorWindowController] = [:]
+    private var busy = false
+    private let log = Logger(subsystem: "dev.snapline.Snapline", category: "capture")
+
+    public init(settings: Settings, capture: CaptureService, overlay: OverlayController) {
+        self.settings = settings
+        self.capture = capture
+        self.overlay = overlay
+    }
+
+    nonisolated static func showsCursor(_ setting: CaptureCursor, kind: CaptureKind) -> Bool {
+        switch setting {
+        case .include: true
+        case .exclude: false
+        case .auto: kind == .delayed
+        }
+    }
+
+    public func perform(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant = .now) async {
+        guard !busy else { return }
+        guard Permissions.screenCaptureGranted else { OnboardingWindow.show(); return }
+        busy = true
+        defer { busy = false }
+        ThumbnailPanel.dismiss()
+        let cursor = Self.showsCursor(settings.captureCursor, kind: kind)
+        do {
+            switch kind {
+            case .fullscreen:
+                let d = DisplayInfo.containingMouse()
+                let cap = try await capture.captureDisplay(d, showsCursor: cursor)
+                await deliver(cap.image, scale: d.scale, kind: kind)
+            case .area, .anyWindow:
+                await runOverlay(kind == .area ? .area : .window, kind: kind, cursor: cursor, triggeredAt: triggeredAt)
+            case .activeWindow:
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                guard let w = WindowHitTester.candidates().first(where: { $0.layer == 0 && $0.ownerPID == pid && $0.alpha > 0 }) else {
+                    Toast.show("No active window to capture")
+                    return
+                }
+                let img = try await capture.captureWindow(id: w.id, ignoreShadow: settings.windowBackground == .trimShadow)
+                await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: kind)
+            case .repeatArea:
+                guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
+                    await runOverlay(.area, kind: .area, cursor: cursor, triggeredAt: triggeredAt)
+                    return
+                }
+                let img = try await capture.captureRect(cgRect: last.cgRect, display: d, showsCursor: cursor)
+                await deliver(img, scale: d.scale, kind: kind)
+            case .delayed:
+                await CountdownHUD.run(seconds: 3)
+                let d = DisplayInfo.containingMouse()
+                let cap = try await capture.captureDisplay(d, showsCursor: cursor)
+                await deliver(cap.image, scale: d.scale, kind: kind)
+            }
+        } catch {
+            handle(error)
+        }
+    }
+
+    private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
+        if mode == .window { await capture.prefetchShareableContent() }
+        switch await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: triggeredAt) {
+        case .area(let img, let d, let localRect):
+            let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
+            settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
+            await deliver(img, scale: d.scale, kind: kind)
+        case .window(let id):
+            do {
+                let img = try await capture.captureWindow(id: id, ignoreShadow: settings.windowBackground == .trimShadow)
+                await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: .anyWindow)
+            } catch {
+                handle(error)
+            }
+        case .cancelled:
+            break
+        case .failed(let e):
+            handle(e)
+        }
+    }
+
+    private func handle(_ error: Error) {
+        if (error as? CaptureError) == .permissionDenied {
+            OnboardingWindow.show()
+        } else {
+            log.error("capture failed: \(String(describing: error), privacy: .public)")
+            Toast.show("Capture failed")
+        }
+    }
+
+    // MARK: - After capture
+
+    var outputConfig: OutputConfig {
+        OutputConfig(folder: settings.saveFolder, template: settings.fileNameTemplate, format: settings.saveFormat,
+                     downscaleTo1x: settings.downscaleRetina)
+    }
+
+    func fileName() -> String {
+        FileNameTemplate.render(settings.fileNameTemplate, date: .now, timeZone: .current)
+    }
+
+    private func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind) async {
+        let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
+                                            save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
+        if plan.copy { await Output.copy(image) }
+        if plan.save { await Output.save(image, scale: scale, config: outputConfig) }
+        switch plan.present {
+        case .editor:
+            openEditor(image, scale: scale)
+        case .thumbnail:
+            ThumbnailPanel.show(image: image, scale: scale, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+                                actions: ThumbnailActions(
+                                    edit: { [weak self] in self?.openEditor(image, scale: scale) },
+                                    copy: { Task { await Output.copy(image); Toast.show("Copied") } },
+                                    save: { [weak self] in
+                                        guard let self else { return }
+                                        let config = outputConfig
+                                        Task { await Output.save(image, scale: scale, config: config) }
+                                    },
+                                    close: {}))
+        case .none:
+            if plan.copy && !plan.save { Toast.show("Copied") }
+        }
+    }
+
+    @discardableResult
+    public func openEditor(_ image: CGImage, scale: CGFloat) -> EditorWindowController {
+        let actions = EditorActions(
+            copy: { img in Task { await Output.copy(img) } },
+            save: { [weak self] img in
+                guard let self else { return }
+                let config = outputConfig
+                Task { await Output.save(img, scale: scale, config: config) }
+            },
+            saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
+            pin: { _ in },
+            fileName: { [weak self] in self?.fileName() ?? "Snapline" })
+        let editor = EditorWindowController(image: image, scale: scale, escCopies: settings.escCopies, actions: actions)
+        let key = ObjectIdentifier(editor)
+        editor.onClose = { [weak self] in self?.editors[key] = nil }
+        editors[key] = editor
+        editor.show()
+        return editor
+    }
+
+    /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.
+    private func saveAs(_ image: CGImage, scale: CGFloat) {
+        let panel = NSSavePanel()
+        let formats: [SaveFormat] = [.png, .jpeg, .heic]
+        let picker = SLDropdownAccessory(options: ["PNG", "JPEG", "HEIC"])
+        panel.accessoryView = picker
+        panel.nameFieldStringValue = fileName() + ".png"
+        panel.allowedContentTypes = [.png]
+        picker.onChange = { i in
+            panel.allowedContentTypes = [formats[i].utType]
+        }
+        let downscale = settings.downscaleRetina
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let format = formats[picker.selectedIndex]
+        Task.detached {
+            do {
+                try ImageEncoder.encode(image, as: format, downscaleTo1x: downscale, scale: scale).write(to: url, options: .atomic)
+                await MainActor.run { Toast.show("Saved") }
+            } catch {
+                await MainActor.run { Toast.show("Couldn't save the image") }
+            }
+        }
+    }
+
+    // MARK: - Open file / clipboard
+
+    public func openFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .gif, .tiff]
+        panel.allowsMultipleSelection = false
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url,
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
+        openEditor(img, scale: 1)
+    }
+
+    public func openFromClipboard() {
+        guard let ns = NSImage(pasteboard: .general),
+              let img = ns.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            Toast.show("No image on the clipboard")
+            return
+        }
+        openEditor(img, scale: 1)
+    }
+}

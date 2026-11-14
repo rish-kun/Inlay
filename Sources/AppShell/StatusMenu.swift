@@ -1,0 +1,71 @@
+import AppKit
+import SnaplineUI
+
+/// The menu-bar item and its kit-drawn dropdown.
+@MainActor
+final class StatusMenu {
+    private let item: NSStatusItem
+    private let popover = SLPopover()
+    private let settings: Settings
+    private let perform: (CaptureKind) -> Void
+    private let commands: Commands
+
+    struct Commands {
+        var openFile: () -> Void
+        var openFromClipboard: () -> Void
+        var showSettings: () -> Void
+    }
+
+    init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
+        self.settings = settings
+        self.perform = perform
+        self.commands = commands
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let image = SLIcon.menuBar.image(pointSize: 18, color: .black)
+        image.isTemplate = true
+        item.button?.image = image
+        item.button?.toolTip = "Snapline"
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+    }
+
+    func remove() {
+        popover.close()
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    @objc private func toggle() {
+        if popover.isShown { popover.close(); return }
+        guard let button = item.button else { return }
+        let hk = settings.hotkeys
+        func capture(_ title: String, _ action: HotkeyAction, _ kind: CaptureKind) -> SLMenuPanel.Row {
+            .item(title: title, shortcut: hk[action]?.displayString, checked: nil) { [weak self] in self?.run(kind) }
+        }
+        let menu = SLMenuPanel(rows: [
+            capture("Fullscreen Screenshot", .fullscreen, .fullscreen),
+            capture("Area Capture", .area, .area),
+            capture("Repeat Area Capture", .repeatArea, .repeatArea),
+            capture("Capture Active Window", .activeWindow, .activeWindow),
+            capture("Capture Any Window", .anyWindow, .anyWindow),
+            capture("Delayed Screenshot (3s)", .delayed, .delayed),
+            .separator,
+            .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
+            .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },
+            .separator,
+            .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },
+            .item(title: "Launch at Login", shortcut: nil, checked: settings.launchAtLogin) { [weak self] in
+                guard let self else { return }
+                let on = !settings.launchAtLogin
+                if LoginItem.set(on) { settings.launchAtLogin = on }
+            },
+            .item(title: "Quit Snapline", shortcut: "⌘Q", checked: nil) { NSApp.terminate(nil) },
+        ])
+        menu.onActivate = { [weak self] in self?.popover.close() }
+        popover.show(content: menu, relativeTo: button, edge: .below)
+    }
+
+    private func run(_ kind: CaptureKind) {
+        // Give the window server a moment to remove the menu so it isn't in the capture.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.perform(kind) }
+    }
+}

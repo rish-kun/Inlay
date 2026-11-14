@@ -86,3 +86,36 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     let l = SLLabel("Hello", style: .info)
     #expect(l.intrinsicContentSize.width > 10 && l.intrinsicContentSize.height > 8)
 }
+
+@Test @MainActor func buttonPressReports() {
+    let b = SLButton(title: "Open System Settings", style: .primary)
+    var pressed = 0
+    b.onPress = { pressed += 1 }
+    b.performPress()
+    b.isEnabled = false
+    b.performPress()
+    #expect(pressed == 1 && b.intrinsicContentSize.width > 100)
+}
+
+@Test @MainActor func menuPanelHitTestingSkipsSeparators() {
+    var fired: [String] = []
+    let menu = SLMenuPanel(rows: [
+        .item(title: "Fullscreen", shortcut: "⇧⌘1", checked: nil) { fired.append("full") },
+        .separator,
+        .item(title: "Quit", shortcut: "⌘Q", checked: nil) { fired.append("quit") },
+    ])
+    menu.frame = CGRect(origin: .zero, size: menu.fittingSize)
+    let h = menu.bounds.height
+    #expect(menu.rowIndex(at: CGPoint(x: 20, y: h - 5)) == 0)          // top row (y-up)
+    #expect(menu.rowIndex(at: CGPoint(x: 20, y: h - SLMenuPanel.rowHeight - 3)) == nil)   // separator
+    #expect(menu.rowIndex(at: CGPoint(x: 20, y: 4)) == 2)
+    menu.activate(row: 2)
+    menu.activate(row: 1)
+    #expect(fired == ["quit"])
+}
+
+@Test @MainActor func multilineLabelWraps() {
+    let l = SLLabel("one two three four five six seven eight nine ten eleven twelve", style: .body)
+    l.maxWidth = 80
+    #expect(l.intrinsicContentSize.width <= 80 && l.intrinsicContentSize.height > 20)
+}
