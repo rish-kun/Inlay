@@ -7,6 +7,9 @@ if CommandLine.arguments.contains("--print-permissions") {
     exit(0)
 }
 
+#if SNAPLINE_SELFTEST
+// Self-test hooks exist only in the separate self-test build (`make bench` etc.), never in
+// the shipped app: they would let any local process use Snapline's screen-recording grant.
 if CommandLine.arguments.contains("--bench-capture") {
     Task { @MainActor in
         print(await CaptureBench.run())
@@ -14,6 +17,7 @@ if CommandLine.arguments.contains("--bench-capture") {
     }
     RunLoop.main.run()
 }
+#endif
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

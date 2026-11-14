@@ -30,18 +30,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.warmUpCapture() }
         }
 
-        if CommandLine.arguments.contains("--overlay-selftest") {
-            runOverlaySelfTest()
-            return
-        }
-        if let i = CommandLine.arguments.firstIndex(of: "--editor-snapshot"), CommandLine.arguments.count > i + 1 {
-            runEditorSnapshot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-            return
-        }
-        if CommandLine.arguments.contains("--editor-selftest") {
-            runEditorSelfTest()
-            return
-        }
+        #if SNAPLINE_SELFTEST
+        if runSelfTestIfRequested() { return }
+        #endif
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Snapline")
@@ -112,6 +103,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    #if SNAPLINE_SELFTEST
+    /// Handles the self-test launch flags. Compiled only into the self-test build.
+    private func runSelfTestIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        if args.contains("--overlay-selftest") { runOverlaySelfTest(); return true }
+        if args.contains("--editor-snapshot") { runEditorSnapshot(); return true }
+        if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
+        return false
+    }
+
     /// `--editor-selftest`: opens and closes an editor on a full-display capture 3 times and
     /// prints open time plus memory footprint before and after, then exits.
     private func runEditorSelfTest() {
@@ -149,9 +150,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return line + (weakEditor == nil ? " released=yes" : " released=NO")
     }
 
-    /// `--editor-snapshot <png>`: opens an editor on a screen capture, screenshots the editor
-    /// window itself, writes it to `<png>` and exits. Used to check the UI's look.
-    private func runEditorSnapshot(to url: URL) {
+    /// `--editor-snapshot`: opens an editor on a screen capture, screenshots the editor window
+    /// itself to ~/Library/Caches/Snapline-build/editor-snapshot.png and exits. Checks the UI's look.
+    private func runEditorSnapshot() {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/Snapline-build/editor-snapshot.png")
         Task {
             await capture.warmUp()
             let display = DisplayInfo.containingMouse()
@@ -200,4 +202,5 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
     }
+    #endif
 }

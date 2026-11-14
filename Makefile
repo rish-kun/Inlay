@@ -1,11 +1,16 @@
 # All build output lives on the internal disk; the repo is on exFAT.
 B := $(HOME)/Library/Caches/Snapline-build
 APP := $(B)/Snapline.app
+SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app test run install tidy clean perm bench overlaytest editortest snapshot
+.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot
 
 app:
 	bash scripts/build-app.sh
+
+# The self-test hooks below exist only in this separate build.
+selftest-app:
+	SELFTEST=1 bash scripts/build-app.sh
 
 test:
 	swift test --scratch-path "$(B)/spm-test" $(if $(FILTER),--filter "$(FILTER)")
@@ -27,14 +32,14 @@ clean:
 perm:
 	open -W --stdout "$(B)/perm.txt" "$(APP)" --args --print-permissions; cat "$(B)/perm.txt"
 
-bench:
-	open -W --stdout "$(B)/bench.txt" "$(APP)" --args --bench-capture; cat "$(B)/bench.txt"
+bench: selftest-app
+	open -W --stdout "$(B)/bench.txt" "$(SAPP)" --args --bench-capture; cat "$(B)/bench.txt"
 
-overlaytest:
-	open -W --stdout "$(B)/overlay.txt" "$(APP)" --args --overlay-selftest; cat "$(B)/overlay.txt"
+overlaytest: selftest-app
+	open -W --stdout "$(B)/overlay.txt" "$(SAPP)" --args --overlay-selftest; cat "$(B)/overlay.txt"
 
-editortest:
-	open -W --stdout "$(B)/editor.txt" "$(APP)" --args --editor-selftest; cat "$(B)/editor.txt"
+editortest: selftest-app
+	open -W --stdout "$(B)/editor.txt" "$(SAPP)" --args --editor-selftest; cat "$(B)/editor.txt"
 
-snapshot:
-	open -W --stdout "$(B)/snap.txt" "$(APP)" --args --editor-snapshot "$(B)/editor-snapshot.png" --rect; cat "$(B)/snap.txt"
+snapshot: selftest-app
+	open -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"
