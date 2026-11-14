@@ -1,0 +1,31 @@
+# All build output lives on the internal disk; the repo is on exFAT.
+B := $(HOME)/Library/Caches/Snapline-build
+APP := $(B)/Snapline.app
+
+.PHONY: app test run install tidy clean perm bench
+
+app:
+	bash scripts/build-app.sh
+
+test:
+	swift test --scratch-path "$(B)/spm-test" $(if $(FILTER),--filter "$(FILTER)")
+
+run:
+	open "$(APP)"
+
+install:
+	rm -rf /Applications/Snapline.app
+	ditto --noextattr --norsrc "$(APP)" /Applications/Snapline.app
+
+tidy:
+	find . -name '._*' -delete
+
+clean:
+	rm -rf "$(B)"
+
+# Launched through LaunchServices so macOS checks the app's permission, not the terminal's.
+perm:
+	open -W --stdout "$(B)/perm.txt" "$(APP)" --args --print-permissions; cat "$(B)/perm.txt"
+
+bench:
+	open -W --stdout "$(B)/bench.txt" "$(APP)" --args --bench-capture; cat "$(B)/bench.txt"

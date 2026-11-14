@@ -1,0 +1,28 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let settings: [SwiftSetting] = [.swiftLanguageMode(.v6)]
+
+let package = Package(
+    name: "Snapline",
+    platforms: [.macOS(.v26)],
+    products: [
+        .executable(name: "Snapline", targets: ["Snapline"]),
+    ],
+    targets: [
+        .executableTarget(name: "Snapline", dependencies: ["AppShell"], swiftSettings: settings),
+        .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging"], swiftSettings: settings),
+        .target(name: "Editor", dependencies: ["Annotations", "Imaging"], swiftSettings: settings),
+        .target(name: "Overlay", dependencies: ["Capture", "Imaging"], swiftSettings: settings),
+        .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
+        .target(name: "Annotations", swiftSettings: settings),
+        .target(name: "Imaging", swiftSettings: settings),
+
+        .testTarget(name: "ImagingTests", dependencies: ["Imaging"], swiftSettings: settings),
+        .testTarget(name: "CaptureTests", dependencies: ["Capture"], swiftSettings: settings),
+        .testTarget(name: "OverlayTests", dependencies: ["Overlay"], swiftSettings: settings),
+        .testTarget(name: "AnnotationsTests", dependencies: ["Annotations"], swiftSettings: settings),
+        .testTarget(name: "EditorTests", dependencies: ["Editor"], swiftSettings: settings),
+        .testTarget(name: "AppShellTests", dependencies: ["AppShell"], swiftSettings: settings),
+    ]
+)
