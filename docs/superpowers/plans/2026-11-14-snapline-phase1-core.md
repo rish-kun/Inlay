@@ -48,6 +48,10 @@
 - Default hotkeys: Fullscreen ⌘⇧1, Area ⌘⇧2. Recognize Text (⌃⌥⌘O) is phase 2, but its hotkey slot is stored now, unbound.
 - File-name template default `SCR-%Y%m%d-%T`.
 - No software installs. Use only the Xcode 27 / Swift 6.4 toolchain and the system tools.
+- **Run SwiftPM only through `make`**, never as plain `swift build` in the repo, which writes `.build/` onto exFAT. Run `make tidy` before every commit. It deletes the `._*` AppleDouble files that exFAT creates, including the ones inside `.git`. Don't open `Package.swift` in Xcode unless needed; that writes `.swiftpm/` on exFAT and DerivedData on the internal disk.
+- Every `public struct` used across modules declares an explicit `public init`.
+- Perf log lines are written with `Logger(subsystem: "dev.snapline.Snapline", category: "perf").notice(…)` at **`.notice`** level, so `log show` includes them without `--info`.
+- **Shottr is installed and also binds ⌘⇧1/⌘⇧2.** Carbon allows the same hotkey in several processes, so both apps would fire. Quit Shottr, or unbind its hotkeys, while testing Snapline.
 
 ## Review Focus
 
@@ -55,7 +59,7 @@
 2. **Screen Recording permission revoked or stale while running:** the capture shows the permission screen and never a wallpaper-only image. Test: Task 5, `declinedErrorMapsToPermissionDenied` and `blankImageIsDetectedAsUnpainted`.
 3. **Save folder missing or unwritable** (OneDrive offline, drive unmounted): saving throws `SaveError.folderUnavailable`, the user gets a toast, and the image is still on the clipboard. Test: Task 3, `saveToMissingFolderThrows`.
 4. **Click without drag in area mode:** a 0–2 px drag never produces a 0×0 or 1×1 capture. In window mode a click captures the hovered window; in area mode it does nothing. Test: Task 6, `tinyDragIsNotASelection`.
-5. **Hotkey already taken by another app, or assigned twice:** registration failure is reported as `HotkeyError.alreadyTaken` and shown in Settings with a warning, never silently ignored. Test: Task 4, `duplicateHotkeyIsRejected` and `osStatusMapsToAlreadyTaken`.
+5. **The same hotkey assigned to two Snapline actions, or a registration failure:** it is reported as `HotkeyError.alreadyTaken` / `.registrationFailed` and shown in Settings, never silently ignored. Carbon cannot detect another *app* using the same combo; it registers with `kEventHotKeyExclusive` so later apps can't take it, and the Hotkeys pane notes the limitation. Test: Task 4, `duplicateHotkeyIsRejected` and `osStatusMapsToAlreadyTaken`.
 
 ---
 
@@ -70,14 +74,14 @@ scripts/perf-check.sh         # idle footprint, CPU, bundle size, latency log
 Sources/Snapline/main.swift                     # entry point only
 Sources/Imaging/        PixelReader.swift  ColorFormat.swift  FileNameTemplate.swift
                         SaveFormat.swift  ImageEncoder.swift  SaveService.swift
-Sources/Capture/        ScreenGeometry.swift  DisplayInfo.swift  TimedCache.swift
+Sources/Capture/        ScreenGeometry.swift  DisplayInfo.swift
                         CaptureService.swift  CaptureError.swift  Permissions.swift
 Sources/Overlay/        SelectionModel.swift  WindowHitTester.swift  OverlayPanel.swift
                         OverlayPanelPool.swift  OverlayLayers.swift  LoupeLayer.swift
                         OverlayController.swift
 Sources/Annotations/    Annotation.swift  AnnotationStyle.swift  EditorDocument.swift
                         AnnotationGeometry.swift  AnnotationRenderer.swift  Exporter.swift
-Sources/Editor/         EditorWindowController.swift  EditorToolbar.swift  OptionsBar.swift
+Sources/Editor/         EditorWindowController.swift  EditorToolbar.swift  OptionsBar.swift  MainMenu.swift
                         CanvasView.swift  AnnotationLayer.swift  Tool.swift  ToolController.swift
                         TextEditingController.swift  PasteboardWriter.swift  DragOutSource.swift
                         ThumbnailPanel.swift  Toast.swift
@@ -104,7 +108,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 ### Task 1: Package skeleton, build and sign pipeline, permission persistence
 
 **Files:**
-- Create: `Package.swift`, `Makefile`, `Support/Info.plist`, `scripts/build-app.sh`, `Sources/Snapline/main.swift`, `Sources/AppShell/AppDelegate.swift`, and one placeholder `Sources/<Target>/<Target>.swift` per library target (an empty `enum <Target>Module {}`) so the package builds.
+- Create: `Package.swift`, `Makefile`, `Support/Info.plist`, `scripts/build-app.sh`, `Sources/Snapline/main.swift`, `Sources/AppShell/AppDelegate.swift`, one placeholder `Sources/<Target>/<Target>.swift` per library target (an empty `enum <Target>Module {}`), and one placeholder `Tests/<Target>Tests/Placeholder.swift` per test target (`import Testing`), so SwiftPM finds sources for every target.
 - Test: `Tests/AppShellTests/SmokeTests.swift`
 
 **Interfaces:**
@@ -112,8 +116,11 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - `make app` builds `$B/Snapline.app`.
   - `make test` runs `swift test`.
   - `make run` opens the app.
+  - `make install` copies the app to `/Applications/Snapline.app` (with `ditto --noextattr --norsrc`), so launch-at-login survives `make clean`.
+  - `make tidy` deletes `._*` files repo-wide, `.git` included.
   - `make clean` deletes `$B`.
-  - `Snapline.app/Contents/MacOS/Snapline --print-permissions` prints `screen-capture: granted|denied` and exits.
+  - `make perm` runs the app through LaunchServices with `--print-permissions` and prints `screen-capture: granted|denied`.
+  - `make bench` runs the app with `--bench-capture` (added in Task 5).
   - `@MainActor final class AppDelegate: NSObject, NSApplicationDelegate`
 
 - [ ] **Step 1: Write `Package.swift`**
@@ -140,10 +147,11 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   ```bash
   set -euo pipefail
   B="$HOME/Library/Caches/Snapline-build"
-  swift build -c release --scratch-path "$B/spm" \
-    -Xswiftc -Osize -Xlinker -dead_strip
+  FLAGS=(-c release --scratch-path "$B/spm" -Xswiftc -Osize -Xlinker -dead_strip)
+  swift build "${FLAGS[@]}"
+  BIN=$(swift build "${FLAGS[@]}" --show-bin-path)   # build-system layout differs between swiftbuild and native
   APP="$B/Snapline.app"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
-  cp -X "$B/spm/release/Snapline" "$APP/Contents/MacOS/Snapline"
+  cp -X "$BIN/Snapline" "$APP/Contents/MacOS/Snapline"
   cp -X Support/Info.plist "$APP/Contents/Info.plist"
   strip -x "$APP/Contents/MacOS/Snapline"
   xattr -cr "$APP"
@@ -158,7 +166,15 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 - [ ] **Step 4: Write the `Makefile`**
 
-  Targets `app` (runs the script), `test` (`swift test --scratch-path $B/spm-test`), `run` (`open $B/Snapline.app`) and `clean` (`rm -rf $B`).
+  Targets:
+  - `app`: runs the script.
+  - `test`: `swift test --scratch-path $B/spm-test`. It passes `FILTER=` through as `--filter`.
+  - `run`: `open $B/Snapline.app`.
+  - `install`: see the interfaces above.
+  - `tidy`: `find . -name '._*' -delete`.
+  - `clean`: `rm -rf $B`.
+  - `perm`: `open -W --stdout $B/perm.txt $B/Snapline.app --args --print-permissions; cat $B/perm.txt`. It runs through LaunchServices so the app, not the terminal, is the process macOS checks the permission for.
+  - `bench`: the same, with `--bench-capture`.
 
 - [ ] **Step 5: Write `main.swift` and `AppDelegate`**
 
@@ -171,7 +187,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   `@Test func packageBuilds() { #expect(true) }`, so `make test` exercises the toolchain.
 
-- [ ] **Step 7: Run `make test`**
+- [ ] **Step 7: Run `make test`** (never plain `swift test` in the repo)
 
   Expected: `Test run with 1 test passed`.
 
@@ -179,7 +195,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   1. Keychain Access → Certificate Assistant → Create a Certificate.
   2. Name `Snapline Dev`, Identity Type "Self Signed Root", Certificate Type "Code Signing", in the login keychain.
-  3. Verify with `security find-certificate -c "Snapline Dev"`, which should print the certificate.
+  3. Verify with `security find-identity -p codesigning | grep "Snapline Dev"`, which should print one identity line. That proves the private key is there too.
 
 - [ ] **Step 9: Run `make app && make run`**
 
@@ -192,7 +208,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   Change the `CFBundleVersion` in `Info.plist` to `2`, then run:
 
-  `make app && "$B/Snapline.app/Contents/MacOS/Snapline" --print-permissions`
+  `make app && make perm`
 
   Expected: `screen-capture: granted`.
 
@@ -202,7 +218,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   `git add -A && git commit -m "build: package skeleton, signed app bundle pipeline"`
 
-  Run `git status` first. No `._*` files may be staged; `.gitignore` already covers them.
+  Run `make tidy && git status` first. No `._*` files may be staged.
 
 ---
 
@@ -219,6 +235,8 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
     - Returns row-major pixels from the top-left, converted to sRGB.
     - Clamps `pixelRect` to the image; returns `[]` for an empty result.
   - `public static func color(_ image: CGImage, at pixel: CGPoint) -> RGBA8?`
+  - `public static func downsample(_ image: CGImage, to size: Int) -> [RGBA8]`
+    - One draw of the whole image into a `size×size` sRGB context with `interpolationQuality = .none`. It is used by Auto format detection.
   - `public enum ColorFormat { case hex, hexNoHash, cssRGBA, rgb; public func string(_ c: RGBA8) -> String }`
 
 - [ ] **Step 1: Write the failing tests**
@@ -236,6 +254,9 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   @Test func topLeftOrigin() {
       let img = TestImages.topRowRed(width: 2, height: 2)   // row 0 red, row 1 white
       #expect(PixelReader.color(img, at: .zero)?.r == 255 && PixelReader.color(img, at: .zero)?.g == 0)
+  }
+  @Test func downsampleReturnsGrid() {
+      #expect(PixelReader.downsample(TestImages.solid(width: 300, height: 200, rgba: (9, 9, 9, 255)), to: 64).count == 64 * 64)
   }
   @Test func formats() {
       let c = RGBA8(r: 255, g: 12, b: 1, a: 255)
@@ -261,7 +282,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-  Same command. Expected: 4 passed.
+  Same command. Expected: 5 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -291,7 +312,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   // Matches Shottr's real file SCR-20261114-qahe.png, created 18:19:16.5 IST.
   @Test func shottrSuffixMatchesObservedFile() {
       let ist = TimeZone(identifier: "Asia/Kolkata")!
-      let d = date(2026, 11, 14, 18, 19, 16.5, ist)
+      let d = date(2026, 11, 14, 18, 19, 16, ist).addingTimeInterval(0.5)
       #expect(FileNameTemplate.render("SCR-%Y%m%d-%T", date: d, timeZone: ist) == "SCR-20261114-qahe")
   }
   @Test func suffixSortsChronologically() {
@@ -346,7 +367,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - **Tokens:** `%Y %m %d %H %M %S %T`. Unknown tokens pass through literally. Replace `/` and `:` with `-` in the output.
   - **`%T` algorithm:** `n = 17576 + Int(secondsSinceLocalMidnight * 4)`. Write `n` as exactly 4 base-26 digits (`a`=0), most significant first.
   - **Auto:**
-    - Sample a grid of at most 64×64 pixels evenly spaced over the image, via `PixelReader.sample` on 1×1 rects or small strips.
+    - Sample `PixelReader.downsample(image, to: 64)`.
     - Count distinct colours after quantising to 5 bits per channel.
     - If there are more than 1,500 distinct colours, choose `.heic`; otherwise `.png`.
     - The 1,500 cutoff is the builder's to tune (spec §9). Keep it a named constant.
@@ -376,17 +397,17 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 **Interfaces:**
 - Produces:
-  - `public enum HotkeyAction: String, CaseIterable, Sendable { case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, ocr }`
+  - `public enum HotkeyAction: String, CaseIterable, Codable, Sendable { case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, ocr }`
   - `public struct Hotkey: Codable, Hashable, Sendable { public var keyCode: UInt32; public var modifiers: NSEvent.ModifierFlags.RawValue; public var carbonModifiers: UInt32 { get }; public var displayString: String { get } }`
   - `public enum HotkeyError: Error, Equatable { case alreadyTaken, registrationFailed(OSStatus) }`
   - `@MainActor public final class HotkeyCenter`:
-    - `func register(_ hk: Hotkey, for action: HotkeyAction) -> Result<Void, HotkeyError>`
+    - `func register(_ hk: Hotkey, for action: HotkeyAction) -> HotkeyError?`, where `nil` means success
     - `func unregister(_ action: HotkeyAction)`
     - `func pauseAll()`, `func resumeAll()`
     - `var onTrigger: ((HotkeyAction) -> Void)?`
-    - `static func mapStatus(_ s: OSStatus) -> HotkeyError?`
+    - `nonisolated static func mapStatus(_ s: OSStatus) -> HotkeyError?`
   - `public enum AreaPresentation: String, Sendable { case editor, thumbnail }`
-  - `public enum ThumbnailHide: String, Sendable { case auto, manual }`
+  - `ThumbnailHide` is defined in `Editor` (Task 12) and imported here.
   - `public enum CaptureCursor: String, Sendable { case auto, include, exclude }`
   - `public enum WindowBackground: String, Sendable { case transparent, trimShadow }`
   - `@MainActor public final class Settings`, built on an injected `UserDefaults`, with `static let shared`. Properties and defaults:
@@ -408,6 +429,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
     | `hotkeys: [HotkeyAction: Hotkey]` | fullscreen ⌘⇧1 (keyCode 0x12), area ⌘⇧2 (0x13) |
     | `lastArea: StoredArea?` | `nil` |
     | `launchAtLogin` | false |
+    | `hideMenuBarIcon` | false |
     | `hotkeyErrors: [HotkeyAction: HotkeyError]` | `[:]` (in memory only, not persisted) |
 
     `public struct StoredArea: Codable, Equatable, Sendable { public var cgRect: CGRect; public var displayID: UInt32 }`
@@ -441,7 +463,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
       let c = HotkeyCenter()
       let hk = Hotkey(keyCode: 0x13, modifiers: NSEvent.ModifierFlags([.command, .shift, .option, .control]).rawValue)
       _ = c.register(hk, for: .area)
-      #expect(c.register(hk, for: .fullscreen) == .failure(.alreadyTaken))
+      #expect(c.register(hk, for: .fullscreen) == .alreadyTaken)
       c.unregister(.area)
   }
   ```
@@ -457,12 +479,12 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - **Settings:**
     - Codable values are stored as JSON `Data`.
     - `saveFolder` is stored as a path string.
-    - Make `Settings` observable with `@Observable`, so panes can bind to it.
+    - `Settings` is a plain class, not `@Observable`; the AppKit panes read and write its properties directly. Post `Settings.didChange`, a `Notification.Name`, from each setter so `AppDelegate` can re-register hotkeys.
   - **Display string:** modifier glyphs in the order ⌃⌥⇧⌘, then the key name. Use a small keyCode→name table for letters, digits, F-keys, arrows, space, return and escape.
   - **`HotkeyCenter`:**
     - Installs one `InstallEventHandler` on `GetApplicationEventTarget()` for `kEventHotKeyPressed`. Map the `EventHotKeyID.id` to an action.
     - Signature: `OSType` `"SNPL"`.
-    - Check for in-app duplicates before calling `RegisterEventHotKey`.
+    - Check for in-app duplicates before calling `RegisterEventHotKey`. Pass `OptionBits(kEventHotKeyExclusive)` as the options.
   - **`ShortcutRecorderView: NSControl`:**
     - Click to record: it calls `HotkeyCenter.pauseAll()` and captures the next keyDown that has at least one of ⌘⌃⌥.
     - Esc cancels and Delete clears.
@@ -481,30 +503,36 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 ### Task 5: Capture service, geometry, permissions
 
 **Files:**
-- Create: `Sources/Capture/ScreenGeometry.swift`, `DisplayInfo.swift`, `TimedCache.swift`, `CaptureError.swift`, `CaptureService.swift`, `Permissions.swift`
+- Create: `Sources/Capture/ScreenGeometry.swift`, `DisplayInfo.swift`, `CaptureError.swift`, `CaptureService.swift`, `Permissions.swift`
+- Modify: `Sources/Snapline/main.swift` (adds `--bench-capture`)
 - Test: `Tests/CaptureTests/ScreenGeometryTests.swift`, `CaptureServiceTests.swift`
 
 **Interfaces:**
 - Consumes: `PixelReader` (Task 2).
 - Produces:
-  - `public struct DisplayInfo: Sendable, Equatable { public var id: CGDirectDisplayID; public var appKitFrame: CGRect; public var scale: CGFloat }`
+  - `public struct DisplayInfo: Sendable, Equatable { public var id: CGDirectDisplayID; public var appKitFrame: CGRect; public var scale: CGFloat; public var safeTopInset: CGFloat; public init(…) }`
     - `appKitFrame` is in global AppKit points (bottom-left origin).
+    - `safeTopInset` comes from `NSScreen.safeAreaInsets.top` and covers the notch.
+    - `@MainActor static func all() -> [DisplayInfo]`, built from `NSScreen.screens`. The ID comes from `deviceDescription["NSScreenNumber"]`.
+    - `@MainActor static func containingMouse() -> DisplayInfo`
+    - `@MainActor static var primaryHeight: CGFloat`, which is `NSScreen.screens[0].frame.height`
   - `public enum ScreenGeometry`:
     - `static func appKitToCG(_ r: CGRect, primaryHeight: CGFloat) -> CGRect`
     - `static func cgToAppKit(_ r: CGRect, primaryHeight: CGFloat) -> CGRect`
     - `static func pixelRect(forLocal r: CGRect, in display: DisplayInfo) -> CGRect`
       - `r` is in display-local points with a bottom-left origin. The result is a top-left pixel rect, rounded outward to whole pixels.
   - `public struct CapturedImage: @unchecked Sendable { public let image: CGImage; public let display: DisplayInfo }`
-  - `public enum CaptureError: Error, Equatable { case permissionDenied, unpainted, windowNotFound, failed(String) }`
-  - `public final class TimedCache<T: Sendable>: @unchecked Sendable { init(ttl: TimeInterval, now: @escaping @Sendable () -> Date); func value(orLoad: () async throws -> T) async rethrows -> T }`
+  - `public enum CaptureError: Error, Equatable { case permissionDenied, windowNotFound, failed(String) }`
   - `public actor CaptureService`:
     - `init()`
     - `func captureDisplay(_ d: DisplayInfo, showsCursor: Bool) async throws(CaptureError) -> CapturedImage`
     - `func captureRect(cgRect: CGRect, display: DisplayInfo, showsCursor: Bool) async throws(CaptureError) -> CGImage`
     - `func captureWindow(id: CGWindowID, ignoreShadow: Bool) async throws(CaptureError) -> CGImage`
     - `func prefetchShareableContent()`
-    - `static func mapError(_ e: Error) -> CaptureError`
-    - `static func isLikelyUnpainted(_ img: CGImage) -> Bool`
+    - `nonisolated static func mapError(_ e: Error) -> CaptureError`
+    - `nonisolated static func isLikelyUnpainted(_ img: CGImage) -> Bool`
+    - `nonisolated static func isFresh(fetchedAt: Date?, now: Date, ttl: TimeInterval) -> Bool`
+    - The `SCShareableContent` cache is plain actor state (`content`, `fetchedAt`) with a 2 s TTL. It is not a generic cache type, because `SCShareableContent` isn't `Sendable`.
   - `public enum Permissions { static var screenCaptureGranted: Bool; static func requestScreenCapture(); static func openScreenCaptureSettings(); static var accessibilityGranted: Bool }`
     - The settings URL is `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture`.
 
@@ -518,7 +546,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
       #expect(ScreenGeometry.cgToAppKit(r, primaryHeight: 832) == CGRect(x: 10, y: 100, width: 50, height: 40))
   }
   @Test func externalDisplayAboveAndLeft() {   // LG 4K at 1920×1080pt, scale 2, placed left of and above the primary
-      let d = DisplayInfo(id: 2, appKitFrame: CGRect(x: -1920, y: 832, width: 1920, height: 1080), scale: 2)
+      let d = DisplayInfo(id: 2, appKitFrame: CGRect(x: -1920, y: 832, width: 1920, height: 1080), scale: 2, safeTopInset: 0)
       #expect(ScreenGeometry.pixelRect(forLocal: CGRect(x: 0, y: 0, width: 10.25, height: 10), in: d)
               == CGRect(x: 0, y: 2140, width: 21, height: 20))
   }
@@ -527,15 +555,15 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
       #expect(CaptureService.mapError(e) == .permissionDenied)
   }
   @Test func blankImageIsDetectedAsUnpainted() {
+      #expect(CaptureService.isLikelyUnpainted(TestImages.solid(width: 50, height: 50, rgba: (0, 0, 0, 255))))
       #expect(CaptureService.isLikelyUnpainted(TestImages.solid(width: 50, height: 50, rgba: (0, 0, 0, 0))))
       #expect(!CaptureService.isLikelyUnpainted(TestImages.solid(width: 50, height: 50, rgba: (30, 30, 30, 255))))
   }
-  @Test func timedCacheReloadsAfterTTL() async throws {
-      nonisolated(unsafe) var t = Date(timeIntervalSince1970: 0); nonisolated(unsafe) var loads = 0
-      let c = TimedCache<Int>(ttl: 2, now: { t })
-      _ = try await c.value { loads += 1; return 1 }; _ = try await c.value { loads += 1; return 1 }
-      t += 3; _ = try await c.value { loads += 1; return 1 }
-      #expect(loads == 2)
+  @Test func shareableContentFreshness() {
+      let t0 = Date(timeIntervalSince1970: 0)
+      #expect(!CaptureService.isFresh(fetchedAt: nil, now: t0, ttl: 2))
+      #expect(CaptureService.isFresh(fetchedAt: t0, now: t0 + 1.9, ttl: 2))
+      #expect(!CaptureService.isFresh(fetchedAt: t0, now: t0 + 2.1, ttl: 2))
   }
   ```
 
@@ -553,10 +581,10 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
     - Calls `SCScreenshotManager.captureScreenshot(rect:configuration:)`, with `rect` = the display's frame converted to CG global points.
     - Config: `width`/`height` = points × scale, `showsCursor`, `dynamicRange = .sdr`, `displayIntent = .canonical`.
     - Use `output.sdrImage`.
-    - If `isLikelyUnpainted` is true, retry once, then throw `.unpainted`.
-  - **`isLikelyUnpainted`:** returns true when the four 1-px corner samples and the centre sample all have alpha 0.
+    - If `isLikelyUnpainted` is true, retry once and return the second result whatever it is; a truly black screen is legitimate.
+  - **`isLikelyUnpainted`:** returns true when the four 1-px corner samples and the centre sample are all alpha 0, or all exactly RGB (0,0,0).
   - **`captureWindow`:**
-    - Looks up the `SCWindow` by ID in `SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)`, cached in a `TimedCache` with `ttl: 2`.
+    - Looks up the `SCWindow` by ID in `SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)`, using the actor's 2 s cache.
     - Uses `SCContentFilter(desktopIndependentWindow:)` and `captureScreenshot(contentFilter:configuration:)` with `ignoreShadows = ignoreShadow`.
   - **`mapError`:** `SCStreamError.userDeclined` and a false `CGPreflightScreenCaptureAccess()` become `.permissionDenied`. Never fall back to any other capture API.
 
@@ -564,9 +592,15 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   Expected: all CaptureTests pass.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Measure raw capture latency, before any overlay work**
 
-  `git commit -m "capture: SCK screenshot service, geometry, permissions"`
+  - `--bench-capture` in `main.swift` captures the display under the mouse 11 times with `captureDisplay`, drops the first, and prints `capture-ms median=<m> max=<x> first=<f>` before exiting.
+  - Run `make app && make bench` with the mouse on the built-in screen, then again with it on the LG 4K.
+  - **Gate:** if the median is above 70 ms on either screen, stop and report to the user before Task 7. That leaves too little of the 100 ms budget, and the overlay design must change, e.g. by showing a live overlay first and swapping the frozen image in.
+
+- [ ] **Step 6: Commit**
+
+  `git commit -m "capture: SCK screenshot service, geometry, permissions, capture bench"`
 
 ---
 
@@ -671,12 +705,13 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 - Produces:
   - `public enum OverlayMode: Sendable { case area, window }`
   - `public enum OverlayResult { case area(CGImage, DisplayInfo, localRect: CGRect), window(CGWindowID), cancelled }`
-    - `.area` carries the image already cropped from the frozen capture, so no second capture happens.
+    - `.area` carries the selected region from the frozen capture, so no second capture happens. It is **redrawn into its own bitmap context** of exactly the crop size, because `cropping(to:)` alone would keep the whole 33–59 MB frame alive.
   - `@MainActor public final class OverlayController`:
     - `init(capture: CaptureService)`
     - `func rebuildPool()`
-    - `func run(mode: OverlayMode, showsCursor: Bool) async -> OverlayResult`
-    - `var onLatency: ((Double) -> Void)?`, reporting hotkey→visible in ms
+    - `func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant) async -> OverlayResult`
+      - `triggeredAt` is taken in the Carbon hotkey handler, or the menu action, by the caller.
+    - It logs `overlay-latency-ms=<n>` at `.notice` itself.
 
 - [ ] **Step 1: Implement the panel and the pool**
 
@@ -696,28 +731,30 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   On the panel's `contentView.layer`, from bottom to top:
   1. `imageLayer`, whose contents is the frozen `CGImage`, with `contentsGravity = .resize` and `magnificationFilter = .nearest`.
-  2. `dimLayer`, a `CAShapeLayer` filled black at 0.35 alpha, using the even-odd rule with the full bounds plus the selection rect.
+  2. `dimLayers`: **four** plain `CALayer`s (top, bottom, left and right of the selection), black at 0.35 alpha. They are only re-framed, never re-rasterised. Before the first drag, one of them covers the whole screen.
   3. `borderLayer`, a 1 pt white stroke.
   4. Eight 7 pt square `handleLayers`.
-  5. `sizeLabel`, a `CATextLayer` showing `"\(pxW)×\(pxH)"` on a dark rounded background, just outside the selection's bottom-right corner and flipped inward near the screen edge.
+  5. `sizeLabel`, a `CATextLayer` showing `"\(pxW)×\(pxH)"` on a dark rounded background, just outside the selection's bottom-right corner, flipped inward near the screen edge, and kept below `display.safeTopInset` (the notch).
   6. `LoupeLayer`:
-     - 120×120 pt, offset from the cursor by +20/−20 pt and flipped near edges.
-     - It shows 15×15 source pixels scaled with nearest-neighbour, using `contents` = `image.cropping(to:)` of that 15×15 pixel rect.
-     - It draws a crosshair and the hex value from `PixelReader.color` underneath.
+     - 120×120 pt, offset from the cursor by +20/−20 pt, flipped near edges, and kept below the notch.
+     - Its `contents` is set **once per run** to the same frozen `CGImage`, with `magnificationFilter = .nearest`.
+     - Each mouse move only updates `contentsRect` to the normalised 15×15-pixel window around the cursor. No cropping or copying happens per move.
+     - It shows a crosshair sublayer and a hex label, from a 1-pixel `PixelReader.color` read.
 
   Every update runs inside `CATransaction.begin(); CATransaction.setDisableActions(true) … commit()`. No view `draw(_:)` overrides.
 
 - [ ] **Step 3: Implement the controller flow**
 
   `run(mode:showsCursor:)`:
-  1. Record `t0 = ContinuousClock.now`.
-  2. Find the display under `NSEvent.mouseLocation`.
-  3. `captureDisplay` it.
-  4. Set its `imageLayer`, show its panel, make it key, and call `onLatency` with t0→now.
-  5. Then capture and show the remaining displays one at a time.
+  1. Find `DisplayInfo.containingMouse()` and `captureDisplay` it.
+  2. Set its `imageLayer`, show its panel, and make it key.
+  3. Measure `triggeredAt`→now inside `CATransaction.setCompletionBlock` of the transaction that shows the image, so the measurement covers the committed frame, then log it.
+  4. Then capture and show the remaining displays one at a time.
 
   Input handling:
-  - Mouse events feed that display's `SelectionModel`. Keyboard events are accepted only by the key panel, and only events whose `cgEvent?.getIntegerValueField(.eventSourceUserData)` is 0 (real user input).
+  - Each panel's content view adds an `NSTrackingArea` with `[.mouseMoved, .activeAlways, .inVisibleRect]`, so non-key panels still get hover for the loupe and window highlighting.
+  - Mouse events feed that display's `SelectionModel`.
+  - Keyboard events are accepted only by the key panel. Ignore synthetic keyboard events (macshot #477): accept an event only if `cgEvent.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue)`. Verify by hand in Step 5(g); if real keys get rejected, fall back to `.eventSourceUnixProcessID == 0`.
   - Keys:
     - Return confirms.
     - Esc cancels.
@@ -739,7 +776,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   Expected: the build succeeds with no warnings in `Sources/Overlay`.
 
-- [ ] **Step 5: Manual verification (user at keyboard), with a temporary menu item "Debug: Area" that calls `run(.area)` and logs the result size**
+- [ ] **Step 5: Manual verification (user at keyboard), with a temporary menu item "Debug: Area" that calls `run(mode: .area, showsCursor: false, triggeredAt: .now)` and logs the result size**
 
   Expected:
   - (a) On both the built-in screen and the LG, the frozen screen appears instantly with the dim, and the loupe follows the cursor with the hex value.
@@ -747,7 +784,9 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - (c) Dragging past the screen edge clamps.
   - (d) Space switches to window highlighting.
   - (e) Esc returns `.cancelled`.
-  - (f) `log stream --predicate 'subsystem == "dev.snapline.Snapline"'` shows the latency of each run. It must be ≤ 100 ms after the first run.
+  - (f) `log stream --level info --predicate 'subsystem == "dev.snapline.Snapline"'` shows `overlay-latency-ms` for each run. It must be ≤ 100 ms on every run, including the first after launch.
+  - (g) Return, Esc and the arrow keys work. A synthetic ⌘C (`osascript -e 'tell application "System Events" to keystroke "c" using command down'`) does not confirm the selection.
+  - (h) Moving between screens updates the loupe on the non-key screen too.
 
 - [ ] **Step 6: Commit**
 
@@ -774,7 +813,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - `public enum Shape: Codable, Hashable, Sendable { case arrow(from: CGPoint, to: CGPoint), line(from: CGPoint, to: CGPoint), rect(CGRect), oval(CGRect), freehand([CGPoint]), text(origin: CGPoint, string: String) }`
   - `public struct Annotation: Codable, Hashable, Identifiable, Sendable { id: UUID; shape: Shape; style: AnnotationStyle }`
     - All coordinates are in image **pixels**, top-left origin.
-  - `public enum EditOp: Sendable { case add(Annotation), remove(Annotation), update(old: Annotation, new: Annotation), crop(old: CGRect, new: CGRect) }`
+  - `public enum EditOp: Equatable, Sendable { case add(Annotation), remove(Annotation), update(old: Annotation, new: Annotation), crop(old: CGRect, new: CGRect) }`
   - `public struct EditorDocument: Sendable`:
     - `init(imageSize: CGSize)`
     - `private(set) var annotations: [Annotation]`
@@ -788,6 +827,9 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
     - `static func bounds(_ a: Annotation) -> CGRect`, which includes the stroke width and arrow head
     - `static func hitTest(_ a: Annotation, _ p: CGPoint, tolerance: CGFloat) -> Bool`
     - `static func arrowPath(from: CGPoint, to: CGPoint, width: CGFloat) -> CGPath`
+    - `static func strokePath(_ a: Annotation) -> CGPath?`: the path to stroke. Arrow: the shaft only. Line, rect, oval: their outline. Freehand: the Catmull-Rom smoothed polyline. Text: nil.
+    - `static func fillPath(_ a: Annotation) -> CGPath?`: the arrow head triangle, or the rect/oval when `fill != .none`; otherwise nil.
+    - These two functions are the **single source of geometry** for both `CAShapeLayer`s on screen (Task 10) and `AnnotationRenderer` (Task 9).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -923,7 +965,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   - **Stroke style:** round caps and joins. Dashed lines use the pattern `[width*3, width*2]`.
   - **Translucent fill:** colour at alpha 0.5. **Opaque fill:** alpha 1. With either fill, the stroke is still drawn.
-  - **Freehand:** a Catmull-Rom smoothed path through the points.
+  - **Geometry:** `AnnotationRenderer` must draw only `AnnotationGeometry.strokePath`/`fillPath`, plus Core Text for text. It has no geometry of its own.
   - **Exporter:** create a context of `cropRect.size`, translate by `-cropRect.origin`, flip to a top-left origin, draw the base, then draw each annotation in order.
 
 - [ ] **Step 4: Run tests to verify they pass**
@@ -939,7 +981,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 ### Task 10: Editor window shell (toolbar, options bar, canvas, zoom)
 
 **Files:**
-- Create: `Sources/Editor/EditorWindowController.swift`, `EditorToolbar.swift`, `OptionsBar.swift`, `CanvasView.swift`, `AnnotationLayer.swift`, `Tool.swift`
+- Create: `Sources/Editor/EditorWindowController.swift`, `EditorToolbar.swift`, `OptionsBar.swift`, `CanvasView.swift`, `AnnotationLayer.swift`, `Tool.swift`, `MainMenu.swift`
 - Test: `Tests/EditorTests/ToolTests.swift`
 
 **Interfaces:**
@@ -952,13 +994,20 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
     - `static func forKey(_ c: Character) -> Tool?`
     - `var showsLineStyle: Bool` and `var showsFill: Bool`
   - `@MainActor public final class EditorWindowController: NSWindowController`:
-    - `init(image: CGImage, scale: CGFloat, actions: EditorActions)`
+    - `init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions)`
     - `var document: EditorDocument`
     - `var currentTool: Tool`
     - `var currentStyle: AnnotationStyle`
     - `func apply(_ op: EditOp)`, which updates the document, layers and undo menu state
-  - `public struct EditorActions { copy, save, saveAs, pin: @MainActor (CGImage) -> Void; dragOutImage: @MainActor () -> CGImage? }`
+  - `public struct EditorActions { copy, save, saveAs, pin: @MainActor (CGImage) -> Void; public init(…) }`
     - Pin is wired in phase 2. In phase 1 the Pin button is visible but disabled.
+  - `@MainActor public enum MainMenu { static func install(target: AnyObject?) }`. It builds `NSApp.mainMenu` in code, since a SwiftPM app has no nib:
+    - **App menu:** About, Settings… ⌘,, Quit ⌘Q.
+    - **File:** Copy Image ⌘⇧C, Save ⌘S, Save As… ⌘⇧S, Open… ⌘⇧O, Open From Clipboard ⌘⇧V, Close ⌘W.
+    - **Edit:** Undo ⌘Z, Redo ⌘⇧Z, Cut/Copy/Paste/Select All (standard selectors for the text editor), Delete, Reset Crop.
+    - **View:** Zoom In ⌘+, Zoom Out ⌘−, Fit ⌘1, 100% ⌘0, Zoom to Selection ⌘2.
+    - Editor items use first-responder `#selector`s handled by `EditorWindowController`.
+  - Activation policy: while at least one editor window is open the app is `.regular` (Dock icon and menu bar visible, as Shottr does), and it returns to `.accessory` when the last one closes. Call `NSApp.activate()` when an editor opens.
   - `@MainActor final class CanvasView: NSView`:
     - `func layer(for id: UUID) -> AnnotationLayer?`
     - `func sync(with doc: EditorDocument)`, which adds, removes or updates only the changed layers
@@ -1009,10 +1058,13 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   - `CanvasView` is the `documentView` of an `NSScrollView` with `allowsMagnification = true`, `minMagnification = 0.1` and `maxMagnification = 16`. It is layer-backed with `layerContentsRedrawPolicy = .never`.
   - The base `CALayer` has the `CGImage` as contents, `contentsRect` set from `cropRect`, and `magnificationFilter = .nearest`.
-  - Each annotation is an `AnnotationLayer: CALayer` whose frame is `AnnotationGeometry.bounds` (converted to view points). Its `draw(in:)` translates and calls `AnnotationRenderer.draw`.
-  - Only changed layers get `setNeedsDisplay()`.
-  - After a magnification ends (`NSScrollView.didEndLiveMagnifyNotification`), set each annotation layer's `contentsScale = backingScale × magnification`, capped at 8, and redraw once.
-  - Zoom menu: ⌘+ / ⌘− step by ×1.25, Fit ⌘1, 100% (1 pt = 1 image px ÷ scale) ⌘0. The zoom label updates.
+  - Each annotation is an `AnnotationLayer: CALayer` container. It is vector-backed, so zoom costs no memory:
+    - It holds up to two `CAShapeLayer`s: `stroke` (`path = strokePath`, `lineWidth`, `lineCap/Join = .round`, `lineDashPattern` for dashed, `fillColor = nil`) and `fill` (`path = fillPath`, `fillColor` = the colour at alpha 1 or 0.5).
+    - Paths are in image-pixel space, so the canvas's sublayer transform maps pixels to view points.
+    - **Text only** uses a drawn sublayer, with `draw(in:)` → `AnnotationRenderer.draw`, sized to the text bounds. Its `contentsScale` is `backingScale × magnification`, capped at **4**, and is updated once on `NSScrollView.didEndLiveMagnifyNotification`.
+  - Only changed layers are touched.
+  - Zoom: ⌘+ / ⌘− step by ×1.25, Fit ⌘1, 100% (1 pt = 1 image px ÷ scale) ⌘0. Zoom to Selection ⌘2 fits the selected annotation's bounds or the pending crop rect, and does nothing if there is neither. The zoom label updates.
+  - Log `editor-open-ms=<n>` (`.notice`), measured from the start of `init` to the window's first `CATransaction` completion.
   - mouseMoved over the canvas updates the info swatch via `PixelReader.color`, and Tab copies `ColorFormat.hex` of it to the pasteboard. The tracking area is active only while the window is key.
 
 - [ ] **Step 7: Build and check manually**
@@ -1021,6 +1073,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
   Expected:
   - the toolbar order shown above
+  - the Dock icon and menu bar appear while the editor is open and disappear after it closes
   - the bottom bar changes with the tool
   - zoom works with ⌘+/⌘−/⌘0/⌘1 and pinch
   - the hex value updates under the cursor and Tab copies it
@@ -1079,8 +1132,6 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   }
   ```
 
-  `EditOp` needs an `Equatable` conformance for `== nil`. Add it in Task 8's file and note that in the commit.
-
 - [ ] **Step 2: Run, verify failure, implement `ToolController`, run, verify pass**
 
   Run: `swift test --scratch-path $B/spm-test --filter EditorTests`
@@ -1126,7 +1177,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 ### Task 12: Copy, save, drag-out, thumbnail, toast
 
 **Files:**
-- Create: `Sources/Editor/PasteboardWriter.swift`, `DragOutSource.swift`, `ThumbnailPanel.swift`, `Toast.swift`
+- Create: `Sources/Editor/PasteboardWriter.swift`, `DragOutSource.swift`, `ThumbnailPanel.swift`, `Toast.swift`, plus `public enum ThumbnailHide: String, Sendable { case auto, manual }` in `ThumbnailPanel.swift`
 - Test: `Tests/EditorTests/PasteboardWriterTests.swift`
 
 **Interfaces:**
@@ -1134,11 +1185,17 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 - Produces:
   - `@MainActor public final class PasteboardWriter`:
     - `static let shared`
-    - `func write(_ image: CGImage, to pb: NSPasteboard = .general)`
-    - It keeps a strong reference to the current provider until `pasteboardFinishedWithDataProvider`.
-  - `@MainActor final class DragOutSource: NSObject, NSFilePromiseProviderDelegate`
-    - `init(image: @escaping @MainActor () -> CGImage?, fileName: @escaping () -> String)`
-    - It writes a PNG on demand to the drop destination.
+    - `func write(_ image: CGImage, to pb: NSPasteboard = .general) async`
+    - It encodes PNG **off the main thread** (`Task.detached`), then on the main actor calls `clearContents()` and writes an `NSPasteboardItem` with `setData(png, forType: .png)` plus `setDataProvider(TIFFProvider(png:), forTypes: [.tiff])`.
+    - The `CGImage` is not retained after encoding, so memory returns to idle while the clipboard holds only the compressed PNG.
+  - `final class TIFFProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable`:
+    - **Not** `@MainActor`, because the protocol methods are `NS_SWIFT_NONISOLATED`.
+    - Holds `let png: Data` and builds the TIFF from it only on request.
+    - `PasteboardWriter` keeps it alive until `pasteboardFinishedWithDataProvider`.
+  - `final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable`:
+    - `init(image: CGImage, fileName: String)`, taken as a snapshot when the drag starts.
+    - `filePromiseProvider(_:writePromiseTo:completionHandler:)` is `nonisolated` and encodes PNG there.
+    - `operationQueue(for:)` returns a private background `OperationQueue`.
   - `@MainActor public final class ThumbnailPanel`:
     - `static func show(image: CGImage, scale: CGFloat, hide: ThumbnailHide, actions: ThumbnailActions)`
     - `static func dismiss()`
@@ -1148,21 +1205,20 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 - [ ] **Step 1: Write the failing tests**
 
   ```swift
-  @Test @MainActor func pasteboardProvidesPNGLazily() throws {
+  @Test @MainActor func pasteboardHasPNGAndLazyTIFF() async throws {
       let pb = NSPasteboard(name: .init("snapline-test-\(UUID())"))
-      PasteboardWriter.shared.write(TestImages.solid(width: 8, height: 8, rgba: (1, 2, 3, 255)), to: pb)
+      await PasteboardWriter.shared.write(TestImages.solid(width: 8, height: 8, rgba: (1, 2, 3, 255)), to: pb)
       #expect(pb.types?.contains(.png) == true && pb.types?.contains(.tiff) == true)
       let data = try #require(pb.data(forType: .png))
       #expect(NSBitmapImageRep(data: data)?.pixelsWide == 8)
+      #expect(NSBitmapImageRep(data: try #require(pb.data(forType: .tiff)))?.pixelsWide == 8)
       pb.releaseGlobally()
   }
   ```
 
-- [ ] **Step 2: Run, verify failure, implement `PasteboardWriter`, run, verify pass**
+  If `NSPasteboard` data providers don't fire inside the `swift test` process, keep the PNG assertion, move the TIFF check to Step 6's manual check, and note it in the commit.
 
-  - `NSPasteboardItem` with `setDataProvider(_:forTypes: [.png, .tiff])`.
-  - The provider encodes PNG via `ImageEncoder`, or TIFF via `NSBitmapImageRep`, only when asked.
-  - `clearContents()` comes first.
+- [ ] **Step 2: Run, verify failure, implement `PasteboardWriter` and `TIFFProvider` as above, run, verify pass**
 
 - [ ] **Step 3: Implement `Toast`**
 
@@ -1270,7 +1326,10 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   9. Load From Clipboard (⌘⇧V)
   10. separator
   11. Settings… (⌘,)
-  12. Quit (⌘Q)
+  12. Launch at Login (a checkmark item bound to `Settings.launchAtLogin`, the same as the General pane)
+  13. Quit (⌘Q)
+
+  If `Settings.hideMenuBarIcon` is true, no status item is created. Reopening the app (`applicationShouldHandleReopen`) then opens Settings, so the app stays reachable.
 
   Each menu item shows its hotkey from settings as its key equivalent display.
 
@@ -1282,7 +1341,10 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 - [ ] **Step 6: Wire `AppDelegate`**
 
-  Settings → `HotkeyCenter` registrations → `coordinator.perform`. Failed registrations are kept in `Settings.hotkeyErrors` for the Settings window.
+  - Install `MainMenu`.
+  - Settings → `HotkeyCenter` registrations → `coordinator.perform`. Pass `ContinuousClock.now`, taken first thing in the hotkey callback, down to `OverlayController.run(triggeredAt:)`.
+  - Failed registrations are kept in `Settings.hotkeyErrors` for the Settings window.
+  - Re-register on `Settings.didChange`.
 
 - [ ] **Step 7: Manual check, every flow on both displays**
 
@@ -1325,6 +1387,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - **Downscale Retina to 1×** checkbox.
   - **File name template:** a text field with a live preview from `FileNameTemplate.render(…, date: .now, timeZone: .current)`.
   - **Esc copies** checkbox.
+  - **Hide menu bar icon** checkbox (`Settings.hideMenuBarIcon`, default false). The status item is removed or re-added immediately.
   - **Launch at login:** `SMAppService.mainApp.register()` / `unregister()`. Show an error alert if it throws.
 
 - [ ] **Step 3: Implement the Hotkeys pane**
@@ -1332,12 +1395,13 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   - One row per `HotkeyAction` except `.ocr` (phase 2): a label plus a `ShortcutRecorderView`.
   - On change: unregister, register, and store. On `.alreadyTaken`, show a red "Already in use" note on that row and keep the old hotkey.
   - A footnote about reassigning macOS's ⌘⇧3/⌘⇧4 in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.
+  - A second footnote saying that macOS can't tell Snapline when another app uses the same shortcut, so if a shortcut does nothing the user should check other screenshot apps.
 
 - [ ] **Step 4: Manual check**
 
   - Changing each setting changes behaviour on the next capture.
   - Recording ⌘⇧1 for Area while Fullscreen holds it shows "Already in use".
-  - Launch at login appears in System Settings → General → Login Items.
+  - After `make install` and launching `/Applications/Snapline.app`, Launch at login appears in System Settings → General → Login Items.
   - After closing Settings, the idle footprint (Task 15 script) is back to the idle level.
 
 - [ ] **Step 5: Commit**
@@ -1352,7 +1416,7 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 - Create: `scripts/perf-check.sh`, `README.md` (build steps, the certificate step, the permissions note, and the "Open Anyway" note), `LICENSE` (MIT)
 
 **Interfaces:**
-- Consumes: the app's `Logger(subsystem: "dev.snapline.Snapline", category: "perf")`, which logs `overlay-latency-ms=<n>` (Task 7) and `editor-open-ms=<n>` (add in Task 10's window init path if it's missing).
+- Consumes: the `.notice` perf log lines `overlay-latency-ms=<n>` (Task 7) and `editor-open-ms=<n>` (Task 10).
 
 - [ ] **Step 1: Write `scripts/perf-check.sh`**
 
@@ -1361,11 +1425,11 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
   2. Read the `Footprint:` line from `footprint -p <pid>`; it must be ≤ 25 MB.
   3. Run `ps -o %cpu= -p <pid>` 5 times, 1 s apart; the average must be ≤ 0.1.
   4. `du -sk $B/Snapline.app` must be ≤ 5120 KB.
-  5. Run `log show --last 10m --predicate 'subsystem == "dev.snapline.Snapline" AND category == "perf"' --style compact`, and report the max and median of `overlay-latency-ms` (≤ 100) and `editor-open-ms` (≤ 200).
+  5. Run `log show --last 10m --predicate 'subsystem == "dev.snapline.Snapline" AND category == "perf"' --style compact`. The lines are `.notice`, so no `--info` is needed. Report the max and median of `overlay-latency-ms` (≤ 100 for every run) and `editor-open-ms` (≤ 200).
 
 - [ ] **Step 2: Run the performance procedure (user at keyboard)**
 
-  1. Run `make app && make run`, then `scripts/perf-check.sh`.
+  1. Quit Shottr, then run `make app && make install`, open `/Applications/Snapline.app`, and run `scripts/perf-check.sh`.
   2. Do 10 area captures across both screens, opening the editor each time on the LG 4K, then close every editor.
   3. Run `scripts/perf-check.sh` again.
 
@@ -1387,4 +1451,4 @@ All commands below use the shell variable `B=$HOME/Library/Caches/Snapline-build
 
 - [ ] **Step 5: Commit**
 
-  `git add scripts/perf-check.sh README.md LICENSE docs && git commit -m "phase 1: perf check script, README, license, review notes"`
+  `make tidy && git add scripts/perf-check.sh README.md LICENSE docs && git commit -m "phase 1: perf check script, README, license, review notes"`

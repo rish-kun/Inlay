@@ -196,7 +196,7 @@ Rules that follow from the macshot review:
   - Also offered: PNG, JPEG and HEIC.
   - Optional: downscale Retina captures to 1× when saving (about 4× smaller).
   - All encoding uses `CGImageDestination`. No WebP and no bundled codecs.
-- **File names:** template default `SCR-%Y%m%d-%T`. Tokens: strftime-style date parts, plus `%T` = 4 lowercase letters encoding the time of day in base 26 (fraction of the day × 26⁴), so names sort chronologically and contain no colons (OneDrive-safe). This matches Shottr's observed names, e.g. `SCR-20261114-ostl`, `…-pvoc`, `…-qahe`.
+- **File names:** template default `SCR-%Y%m%d-%T`. Tokens: strftime-style date parts, plus `%T` = 4 lowercase letters encoding the time of day in base 26 (n = 26³ + quarter-seconds since local midnight, written as 4 letters a–z), so names sort chronologically and contain no colons (OneDrive-safe). This matches Shottr's observed names, e.g. `SCR-20261114-ostl`, `…-pvoc`, `…-qahe`.
 - **Nothing extra on disk:**
   - No temp files when not saving.
   - No raw-plus-composite pairs.
