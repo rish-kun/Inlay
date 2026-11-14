@@ -4,6 +4,8 @@ import CoreGraphics
 /// value-type annotations and a crop rect. Undo stores ops, never images.
 public struct EditorDocument: Sendable {
     public let imageSize: CGSize
+    /// Capture pixels per point; annotation sizes scale by it.
+    public let scale: CGFloat
     public private(set) var annotations: [Annotation] = []
     public private(set) var cropRect: CGRect
 
@@ -15,8 +17,9 @@ public struct EditorDocument: Sendable {
     private var undoStack: [Entry] = []
     private var redoStack: [Entry] = []
 
-    public init(imageSize: CGSize) {
+    public init(imageSize: CGSize, scale: CGFloat = 1) {
         self.imageSize = imageSize
+        self.scale = scale
         self.cropRect = CGRect(origin: .zero, size: imageSize)
     }
 
@@ -50,7 +53,7 @@ public struct EditorDocument: Sendable {
 
     /// Topmost annotation under `p` (image pixels).
     public func annotation(at p: CGPoint, tolerance: CGFloat) -> Annotation? {
-        annotations.last { AnnotationGeometry.hitTest($0, p, tolerance: tolerance) }
+        annotations.last { AnnotationGeometry.hitTest($0, p, tolerance: tolerance, scale: scale) }
     }
 
     private mutating func perform(_ op: EditOp) -> Entry {

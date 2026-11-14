@@ -3,13 +3,16 @@ import CoreText
 import Foundation
 
 /// The single source of annotation geometry, shared by on-screen shape layers and export.
+///
+/// `scale` is the capture's pixels-per-point: style sizes are in points, so a 3 pt
+/// stroke is 6 px on a Retina capture (as in Shottr).
 public enum AnnotationGeometry {
     // MARK: Paths
 
     /// The path to stroke: the arrow's shaft (stopping at the head), a line, a rect/oval
     /// outline or a smoothed freehand stroke. Text has none.
-    public static func strokePath(_ a: Annotation) -> CGPath? {
-        let w = a.style.strokeWidth
+    public static func strokePath(_ a: Annotation, scale: CGFloat = 1) -> CGPath? {
+        let w = a.style.strokeWidth * scale
         switch a.shape {
         case .arrow(let from, let to):
             let len = hypot(to.x - from.x, to.y - from.y)
@@ -27,9 +30,9 @@ public enum AnnotationGeometry {
     }
 
     /// The arrow head, or the rect/oval interior when filled.
-    public static func fillPath(_ a: Annotation) -> CGPath? {
+    public static func fillPath(_ a: Annotation, scale: CGFloat = 1) -> CGPath? {
         switch a.shape {
-        case .arrow(let from, let to): return arrowPath(from: from, to: to, width: a.style.strokeWidth)
+        case .arrow(let from, let to): return arrowPath(from: from, to: to, width: a.style.strokeWidth * scale)
         case .rect(let r) where a.style.fill != .none: return CGPath(rect: r, transform: nil)
         case .oval(let r) where a.style.fill != .none: return CGPath(ellipseIn: r, transform: nil)
         default: return nil
@@ -80,21 +83,22 @@ public enum AnnotationGeometry {
     // MARK: Bounds and hit-testing
 
     /// Everything the annotation paints, including stroke width and arrow head.
-    public static func bounds(_ a: Annotation) -> CGRect {
+    public static func bounds(_ a: Annotation, scale: CGFloat = 1) -> CGRect {
         if case .text(let origin, let string) = a.shape {
-            return CGRect(origin: origin, size: textSize(string, fontSize: a.style.fontSize))
+            return CGRect(origin: origin, size: textSize(string, fontSize: a.style.fontSize * scale))
         }
         var r = CGRect.null
-        if let s = strokePath(a) { r = r.union(s.boundingBoxOfPath.insetBy(dx: -a.style.strokeWidth, dy: -a.style.strokeWidth)) }
-        if let f = fillPath(a) { r = r.union(f.boundingBoxOfPath) }
+        let w = a.style.strokeWidth * scale
+        if let s = strokePath(a, scale: scale) { r = r.union(s.boundingBoxOfPath.insetBy(dx: -w, dy: -w)) }
+        if let f = fillPath(a, scale: scale) { r = r.union(f.boundingBoxOfPath) }
         return r.isNull ? .zero : r
     }
 
-    public static func hitTest(_ a: Annotation, _ p: CGPoint, tolerance t: CGFloat) -> Bool {
-        if case .text = a.shape { return bounds(a).insetBy(dx: -t, dy: -t).contains(p) }
-        if let f = fillPath(a), f.contains(p) { return true }
-        guard let s = strokePath(a) else { return false }
-        let hit = s.copy(strokingWithWidth: a.style.strokeWidth + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)
+    public static func hitTest(_ a: Annotation, _ p: CGPoint, tolerance t: CGFloat, scale: CGFloat = 1) -> Bool {
+        if case .text = a.shape { return bounds(a, scale: scale).insetBy(dx: -t, dy: -t).contains(p) }
+        if let f = fillPath(a, scale: scale), f.contains(p) { return true }
+        guard let s = strokePath(a, scale: scale) else { return false }
+        let hit = s.copy(strokingWithWidth: a.style.strokeWidth * scale + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)
         return hit.contains(p)
     }
 

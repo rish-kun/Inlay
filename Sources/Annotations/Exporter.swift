@@ -1,0 +1,24 @@
+import CoreGraphics
+
+public enum Exporter {
+    /// The crop region of `base` with every annotation drawn on top, at native pixel size.
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat) -> CGImage? {
+        let crop = document.cropRect.integral
+        let w = Int(crop.width), h = Int(crop.height)
+        guard w > 0, h > 0 else { return nil }
+        let space = base.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        // Base image in the context's native y-up space, positioned so the crop fills it.
+        ctx.draw(base, in: CGRect(x: -crop.minX, y: crop.maxY - CGFloat(base.height), width: CGFloat(base.width), height: CGFloat(base.height)))
+        // Annotations: image pixels, top-left origin.
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -crop.minX, y: -crop.minY)
+        for a in document.annotations {
+            AnnotationRenderer.draw(a, in: ctx, scale: scale)
+        }
+        return ctx.makeImage()
+    }
+}
