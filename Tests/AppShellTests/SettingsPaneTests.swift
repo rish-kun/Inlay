@@ -1,0 +1,45 @@
+import AppKit
+import Testing
+@testable import AppShell
+
+@MainActor private func freshSettings() -> Settings { Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!) }
+
+@Test @MainActor func generalPaneWritesSettings() {
+    let s = freshSettings()
+    let pane = GeneralSettingsPane(settings: s)
+    pane.saveAfterCapture.performPress()
+    #expect(s.afterCaptureSave)
+    pane.areaPresentation.select(1, fromUser: true)
+    #expect(s.areaPresentation == .thumbnail)
+    pane.saveFormat.select(2, fromUser: true)
+    #expect(s.saveFormat == .jpeg)
+    pane.templateChanged("Shot-%Y")
+    #expect(s.fileNameTemplate == "Shot-%Y" && pane.templatePreview.text.hasPrefix("Shot-20"))
+}
+
+@Test @MainActor func generalPaneReflectsCurrentSettings() {
+    let s = freshSettings()
+    s.captureCursor = .include
+    s.escCopies = false
+    let pane = GeneralSettingsPane(settings: s)
+    #expect(pane.captureCursor.selectedIndex == CaptureCursor.allCases.firstIndex(of: .include))
+    #expect(!pane.escCopies.isOn)
+}
+
+@Test @MainActor func hotkeysPaneRejectsDuplicates() {
+    let s = freshSettings()
+    let pane = HotkeysSettingsPane(settings: s, hotkeys: nil)
+    let taken = s.hotkeys[.fullscreen]!
+    #expect(pane.assign(taken, to: .area) == .alreadyTaken)
+    #expect(s.hotkeys[.area] == Settings.defaultHotkeys[.area])
+    #expect(pane.errorText(for: .area) == "Already in use")
+}
+
+@Test @MainActor func hotkeysPaneAssignsAndClears() {
+    let s = freshSettings()
+    let pane = HotkeysSettingsPane(settings: s, hotkeys: nil)
+    let hk = Hotkey(keyCode: 0x14, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue)
+    #expect(pane.assign(hk, to: .delayed) == nil && s.hotkeys[.delayed] == hk)
+    #expect(pane.assign(nil, to: .area) == nil && s.hotkeys[.area] == nil)
+    #expect(pane.errorText(for: .delayed) == nil)
+}

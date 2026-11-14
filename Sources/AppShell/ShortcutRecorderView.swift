@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SnaplineUI
 
 /// A click-to-record shortcut field. While recording, global hotkeys are paused
 /// so the combo being typed doesn't trigger a capture.
@@ -70,27 +71,29 @@ public final class ShortcutRecorderView: NSControl {
         onChange?(new)
     }
 
+    public override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+
     public override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-        (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.12) : NSColor.controlBackgroundColor).setFill()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
+        (isRecording ? SLTheme.accent.withAlphaComponent(0.12) : SLTheme.fieldBackground).setFill()
         path.fill()
-        (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        (isRecording ? SLTheme.accent : SLTheme.separator).setStroke()
+        path.lineWidth = isRecording ? 1.5 : 1
         path.stroke()
 
         let text: String
         let color: NSColor
         if isRecording {
             text = "Type shortcut…"
-            color = .secondaryLabelColor
+            color = SLTheme.info
         } else if let hotkey {
             text = hotkey.displayString
-            color = .labelColor
+            color = SLTheme.label
         } else {
             text = "Record Shortcut"
-            color = .tertiaryLabelColor
+            color = SLTheme.info
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: color]
+        let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: color]
         let size = text.size(withAttributes: attrs)
         text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attrs)
     }

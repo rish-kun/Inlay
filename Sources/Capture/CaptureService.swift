@@ -51,7 +51,8 @@ public actor CaptureService {
     public func captureWindow(id: CGWindowID, ignoreShadow: Bool) async throws(CaptureError) -> CGImage {
         let window: SCWindow
         do {
-            let content = try await shareableContent()
+            // Always fresh: a cached list would carry stale frames for a window that was just resized.
+            let content = try await shareableContent(forceRefresh: true)
             guard let w = content.windows.first(where: { $0.windowID == id }) else { throw CaptureError.windowNotFound }
             window = w
         } catch let e as CaptureError {
@@ -93,8 +94,8 @@ public actor CaptureService {
         _ = try? await shareableContent()
     }
 
-    private func shareableContent() async throws -> SCShareableContent {
-        if let content, Self.isFresh(fetchedAt: fetchedAt, now: .now, ttl: Self.contentTTL) { return content }
+    private func shareableContent(forceRefresh: Bool = false) async throws -> SCShareableContent {
+        if !forceRefresh, let content, Self.isFresh(fetchedAt: fetchedAt, now: .now, ttl: Self.contentTTL) { return content }
         let fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         content = fresh
         fetchedAt = .now

@@ -12,7 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     let capture = CaptureService()
     private(set) var overlay: OverlayController?
     private(set) var coordinator: CaptureCoordinator?
-    private let hotkeys = HotkeyCenter()
+    let hotkeys = HotkeyCenter()
     private var statusMenu: StatusMenu?
     private var observers: [NSObjectProtocol] = []
 

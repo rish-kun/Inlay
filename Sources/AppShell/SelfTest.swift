@@ -14,6 +14,7 @@ extension AppDelegate {
         let args = CommandLine.arguments
         if args.contains("--overlay-selftest") { runOverlaySelfTest(); return true }
         if args.contains("--editor-snapshot") { runEditorSnapshot(); return true }
+        if args.contains("--settings-snapshot") { runSettingsSnapshot(); return true }
         if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
         return false
     }
@@ -74,6 +75,25 @@ extension AppDelegate {
                   let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
             try? data.write(to: url)
             print("wrote \(url.path) \(shot.width)x\(shot.height)")
+            exit(0)
+        }
+    }
+
+    /// `--settings-snapshot`: screenshots the Settings window on each tab into the build cache.
+    func runSettingsSnapshot() {
+        Task {
+            await capture.warmUp()
+            SettingsWindowController.show(hotkeys: hotkeys)
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/Snapline-build")
+            for tab in 0..<2 {
+                SettingsWindowController.selectTabForSelfTest(tab)
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let w = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+                      let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: true),
+                      let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
+                try? data.write(to: dir.appending(path: "settings-\(tab).png"))
+            }
+            print("wrote settings-0.png settings-1.png")
             exit(0)
         }
     }

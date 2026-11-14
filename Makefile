@@ -3,7 +3,7 @@ B := $(HOME)/Library/Caches/Snapline-build
 APP := $(B)/Snapline.app
 SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot
+.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot
 
 app:
 	bash scripts/build-app.sh
@@ -43,3 +43,6 @@ editortest: selftest-app
 
 snapshot: selftest-app
 	open -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"
+
+settingsshot: selftest-app
+	open -W --stdout "$(B)/settings.txt" "$(SAPP)" --args --settings-snapshot; cat "$(B)/settings.txt"
