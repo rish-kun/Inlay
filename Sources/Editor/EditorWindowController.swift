@@ -1,6 +1,7 @@
 import AppKit
 import Annotations
 import Imaging
+import SnaplineUI
 import os
 
 /// What the editor's Copy/Save/Save As/Pin buttons do; supplied by the app shell.
@@ -51,7 +52,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                               backing: .buffered, defer: false)
         window.titleVisibility = .hidden
-        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 520, height: 260)
         super.init(window: window)
@@ -65,31 +65,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     // MARK: - Layout
 
     private func buildLayout(in window: NSWindow) {
-        let toolbar = NSToolbar(identifier: "SnaplineEditor")
-        toolbar.delegate = topBar
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        window.toolbar = toolbar
-
         let clip = CenteringClipView()
         scrollView.contentView = clip
         scrollView.documentView = canvas
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
         scrollView.allowsMagnification = true
         scrollView.minMagnification = 0.1
         scrollView.maxMagnification = 16
-        scrollView.backgroundColor = .underPageBackgroundColor
+        scrollView.backgroundColor = SLTheme.canvasBackground
         scrollView.drawsBackground = true
 
         let content = NSView()
+        window.contentView = content
+        let bar = topBar.install(in: window)
         for v in [scrollView, optionsBar] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: content.topAnchor),
+            scrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: optionsBar.topAnchor),
@@ -97,7 +94,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             optionsBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             optionsBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
-        window.contentView = content
     }
 
     private func wire() {
@@ -123,11 +119,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard let window else { return }
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let chrome = window.frameRect(forContentRect: CGRect(x: 0, y: 0, width: 100, height: 100)).height - 100 + OptionsBar.height
+        let chrome = SLTheme.titleBarHeight + OptionsBar.height
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - chrome
         let img = canvas.bounds.size
         let fit = min(1, maxW / img.width, maxH / img.height)
-        let content = CGSize(width: max(520, img.width * fit), height: max(200, img.height * fit) + OptionsBar.height)
+        let content = CGSize(width: max(520, img.width * fit), height: max(200, img.height * fit) + chrome)
         window.setContentSize(content)
         window.setFrameOrigin(CGPoint(x: visible.midX - window.frame.width / 2, y: visible.midY - window.frame.height / 2))
         scrollView.magnification = fit

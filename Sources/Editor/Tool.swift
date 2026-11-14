@@ -26,18 +26,6 @@ public enum Tool: CaseIterable, Sendable {
         }
     }
 
-    public var symbolName: String {
-        switch self {
-        case .arrow: "arrow.up.right"
-        case .text: "textformat"
-        case .rectangle: "rectangle"
-        case .freehand: "scribble"
-        case .oval: "circle"
-        case .line: "line.diagonal"
-        case .crop: "crop"
-        }
-    }
-
     public static func forKey(_ c: Character) -> Tool? {
         allCases.first { $0.key == Character(c.uppercased()) }
     }

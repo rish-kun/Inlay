@@ -1,0 +1,66 @@
+import AppKit
+
+/// Base for Snapline's custom-drawn controls: hover/press tracking, enabled state,
+/// appearance-change redraws and a press callback.
+open class SLControl: NSView {
+    public var isEnabled = true { didSet { needsDisplay = true } }
+    public var onPress: (() -> Void)?
+
+    public private(set) var isHovered = false
+    public private(set) var isPressed = false
+    private var tracking: NSTrackingArea?
+
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    public required init?(coder: NSCoder) { fatalError("not used") }
+
+    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    open override var mouseDownCanMoveWindow: Bool { false }
+
+    open override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+        super.updateTrackingAreas()
+    }
+
+    open override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    open override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+
+    open override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isPressed = true
+        needsDisplay = true
+    }
+
+    open override func mouseUp(with event: NSEvent) {
+        guard isPressed else { return }
+        isPressed = false
+        needsDisplay = true
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { performPress() }
+    }
+
+    /// Activates the control as if clicked.
+    open func performPress() {
+        guard isEnabled else { return }
+        onPress?()
+    }
+
+    open override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    /// Fill colour for the current hover/press state, or nil when idle.
+    public func stateFill(idle: NSColor? = nil) -> NSColor? {
+        guard isEnabled else { return idle }
+        if isPressed { return SLTheme.controlPressed }
+        if isHovered { return SLTheme.controlHover }
+        return idle
+    }
+}

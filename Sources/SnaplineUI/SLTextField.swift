@@ -1,0 +1,56 @@
+import AppKit
+
+/// A single-line text input in Snapline's chrome. Editing uses AppKit's text system
+/// (a borderless inner field); everything visible around it is drawn by the kit.
+public final class SLTextField: NSView, NSTextFieldDelegate {
+    public var onChange: ((String) -> Void)?
+    private let field = NSTextField()
+    private var isEditing = false { didSet { needsDisplay = true } }
+
+    public var stringValue: String {
+        get { field.stringValue }
+        set { field.stringValue = newValue }
+    }
+
+    public init(_ value: String = "", placeholder: String? = nil) {
+        super.init(frame: .zero)
+        field.stringValue = value
+        field.placeholderString = placeholder
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = SLTheme.bodyFont
+        field.textColor = SLTheme.label
+        field.delegate = self
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    public required init?(coder: NSCoder) { fatalError("not used") }
+
+    public override var intrinsicContentSize: NSSize { NSSize(width: 200, height: SLTheme.controlHeight) }
+
+    public func controlTextDidBeginEditing(_ obj: Notification) { isEditing = true }
+    public func controlTextDidEndEditing(_ obj: Notification) { isEditing = false }
+    public func controlTextDidChange(_ obj: Notification) { onChange?(field.stringValue) }
+
+    public override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+    public override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
+        SLTheme.fieldBackground.setFill()
+        path.fill()
+        (isEditing ? SLTheme.accent.withAlphaComponent(0.7) : SLTheme.separator).setStroke()
+        path.lineWidth = isEditing ? 1.5 : 1
+        path.stroke()
+    }
+}

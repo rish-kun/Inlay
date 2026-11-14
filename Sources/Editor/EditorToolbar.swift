@@ -1,139 +1,93 @@
 import AppKit
 import Annotations
+import SnaplineUI
 
-extension NSColor {
-    /// Shottr's toolbar text colours.
-    static let toolbarLabel = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ? NSColor(srgbRed: 0xD0 / 255, green: 0xD0 / 255, blue: 0xD0 / 255, alpha: 1)
-        : NSColor(srgbRed: 0x28 / 255, green: 0x28 / 255, blue: 0x28 / 255, alpha: 1) }
-    static let toolbarInfo = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ? NSColor(srgbRed: 0xA2 / 255, green: 0xA2 / 255, blue: 0xA2 / 255, alpha: 1)
-        : NSColor(srgbRed: 0x74 / 255, green: 0x74 / 255, blue: 0x74 / 255, alpha: 1) }
-}
-
-/// The editor's top bar, left to right: Copy/Save/Pin · drag-out handle · tools · info.
+/// The editor's top bar, left to right: Copy/Save/Pin · drag-out handle · tools … info.
+/// Built from SnaplineUI controls and hosted in an `SLTitleBar`.
 @MainActor
-final class EditorToolbar: NSObject, NSToolbarDelegate {
+final class EditorToolbar {
     enum Action: Int { case copy, save, pin }
 
     var onAction: ((Action) -> Void)?
     var onTool: ((Tool) -> Void)?
 
-    let actions = NSSegmentedControl()
-    let tools = NSSegmentedControl()
+    let actions = SLSegmentedBar(items: [
+        .init(icon: .copy, toolTip: "Copy (Esc or ⌘C)"),
+        .init(icon: .save, toolTip: "Save (⌘S)"),
+        .init(icon: .pin, toolTip: "Pin to Screen (⌘P)"),
+    ], mode: .momentary)
+    let tools = SLSegmentedBar(items: Tool.allCases.map { .init(icon: $0.icon, toolTip: "\($0.title) (\($0.key))") }, mode: .selectOne)
     let dragHandle = DragHandleView()
-    private let swatch = NSView()
-    private let hexLabel = NSTextField(labelWithString: "")
-    private let sizeLabel = NSTextField(labelWithString: "")
-    private let zoomLabel = NSTextField(labelWithString: "")
-    private lazy var infoStack = NSStackView(views: [swatch, hexLabel, sizeLabel, zoomLabel])
+    private let swatch = SLSwatch(color: .clear, side: 14)
+    private let hexLabel = SLLabel("", style: .info)
+    private let sizeLabel = SLLabel("", style: .info)
+    private let zoomLabel = SLLabel("", style: .info)
 
-    private static let actionsID = NSToolbarItem.Identifier("actions")
-    private static let dragID = NSToolbarItem.Identifier("drag")
-    private static let toolsID = NSToolbarItem.Identifier("tools")
-    private static let infoID = NSToolbarItem.Identifier("info")
+    init() {
+        actions.setEnabled(false, at: Action.pin.rawValue)   // pinning arrives in phase 2
+        actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
+        tools.onChange = { [weak self] i in self?.onTool?(Tool.allCases[i]) }
+        swatch.isEnabled = false
+    }
 
-    override init() {
-        super.init()
-        actions.segmentCount = 3
-        actions.trackingMode = .momentary
-        for (i, (symbol, tip)) in [("doc.on.doc", "Copy (Esc or ⌘C)"), ("square.and.arrow.down", "Save (⌘S)"), ("pin", "Pin to Screen (⌘P)")].enumerated() {
-            actions.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: tip), forSegment: i)
-            actions.setToolTip(tip, forSegment: i)
-            actions.setWidth(30, forSegment: i)
-        }
-        actions.setEnabled(false, forSegment: Action.pin.rawValue)   // pinning arrives in phase 2
-        actions.target = self
-        actions.action = #selector(actionClicked)
-
-        tools.segmentCount = Tool.allCases.count
-        tools.trackingMode = .selectOne
-        for (i, t) in Tool.allCases.enumerated() {
-            tools.setImage(NSImage(systemSymbolName: t.symbolName, accessibilityDescription: t.title), forSegment: i)
-            tools.setToolTip("\(t.title) (\(t.key))", forSegment: i)
-            tools.setWidth(30, forSegment: i)
-        }
-        tools.selectedSegment = 0
-        tools.target = self
-        tools.action = #selector(toolClicked)
-
-        swatch.wantsLayer = true
-        swatch.layer?.cornerRadius = 3
-        swatch.layer?.borderWidth = 0.5
-        swatch.layer?.borderColor = NSColor.separatorColor.cgColor
-        swatch.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        swatch.heightAnchor.constraint(equalToConstant: 12).isActive = true
-        for l in [hexLabel, sizeLabel, zoomLabel] {
-            l.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            l.textColor = .toolbarInfo
-        }
-        infoStack.spacing = 8
-        infoStack.setCustomSpacing(4, after: swatch)
+    /// Installs the bar into `window` and returns it (for layout below it).
+    func install(in window: NSWindow) -> SLTitleBar {
+        let info = NSStackView(views: [swatch, hexLabel, sizeLabel, zoomLabel])
+        info.spacing = 8
+        info.setCustomSpacing(4, after: swatch)
+        return SLTitleBar.install(in: window, leading: [actions, dragHandle, tools], center: [], trailing: [info])
     }
 
     func select(_ tool: Tool) {
-        tools.selectedSegment = Tool.allCases.firstIndex(of: tool) ?? 0
+        tools.selectedIndex = Tool.allCases.firstIndex(of: tool) ?? 0
     }
 
     func setInfo(color: RGBAColor?, hex: String?, size: CGSize, zoom: CGFloat) {
-        swatch.layer?.backgroundColor = color?.cgColor
+        swatch.color = color.flatMap { NSColor(cgColor: $0.cgColor) } ?? .clear
         swatch.isHidden = color == nil
-        hexLabel.stringValue = hex.map { "\($0)  Tab to copy" } ?? ""
-        sizeLabel.stringValue = "\(Int(size.width))×\(Int(size.height))px"
-        zoomLabel.stringValue = "\(Int((zoom * 100).rounded()))%"
-    }
-
-    @objc private func actionClicked() {
-        if let a = Action(rawValue: actions.selectedSegment) { onAction?(a) }
-    }
-
-    @objc private func toolClicked() {
-        onTool?(Tool.allCases[tools.selectedSegment])
-    }
-
-    // MARK: NSToolbarDelegate
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.actionsID, Self.dragID, Self.toolsID, .flexibleSpace, Self.infoID]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let item = NSToolbarItem(itemIdentifier: id)
-        switch id {
-        case Self.actionsID: item.view = actions
-        case Self.dragID:
-            item.view = dragHandle
-            item.toolTip = "Drag the image into another app"
-        case Self.toolsID: item.view = tools
-        case Self.infoID: item.view = infoStack
-        default: return nil
-        }
-        return item
+        hexLabel.text = hex.map { "\($0)  Tab to copy" } ?? ""
+        sizeLabel.text = "\(Int(size.width))×\(Int(size.height))px"
+        zoomLabel.text = "\(Int((zoom * 100).rounded()))%"
     }
 }
 
-/// The toolbar's drag-out grip. Task 12 makes it a drag source.
-@MainActor
-final class DragHandleView: NSView {
-    var onDragStart: ((NSEvent) -> Void)?
-    private let icon = NSImageView(image: NSImage(systemSymbolName: "hand.draw", accessibilityDescription: "Drag out")!)
+extension Tool {
+    var icon: SLIcon {
+        switch self {
+        case .arrow: .arrow
+        case .text: .text
+        case .rectangle: .rectangle
+        case .freehand: .freehand
+        case .oval: .oval
+        case .line: .line
+        case .crop: .crop
+        }
+    }
+}
 
-    override init(frame: NSRect) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 22))
-        icon.contentTintColor = .toolbarLabel
-        icon.frame = bounds.insetBy(dx: 3, dy: 2)
-        addSubview(icon)
-        widthAnchor.constraint(equalToConstant: 26).isActive = true
-        heightAnchor.constraint(equalToConstant: 22).isActive = true
+/// The top bar's drag-out grip. Task 12 makes it a drag source.
+@MainActor
+final class DragHandleView: SLControl {
+    var onDragStart: ((NSEvent) -> Void)?
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: SLTheme.controlHeight, height: SLTheme.controlHeight))
+        toolTip = "Drag the image into another app"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func mouseDown(with event: NSEvent) {}
+    override var intrinsicContentSize: NSSize { NSSize(width: SLTheme.controlHeight, height: SLTheme.controlHeight) }
     override func mouseDragged(with event: NSEvent) { onDragStart?(event) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let fill = stateFill() {
+            fill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius).fill()
+        }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let inset = (bounds.width - SLTheme.iconSize) / 2
+        SLIcon.drag.draw(in: bounds.insetBy(dx: inset, dy: inset), color: SLTheme.label, context: ctx)
+    }
 }

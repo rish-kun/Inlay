@@ -2,7 +2,7 @@
 B := $(HOME)/Library/Caches/Snapline-build
 APP := $(B)/Snapline.app
 
-.PHONY: app test run install tidy clean perm bench overlaytest editortest
+.PHONY: app test run install tidy clean perm bench overlaytest editortest snapshot
 
 app:
 	bash scripts/build-app.sh
@@ -35,3 +35,6 @@ overlaytest:
 
 editortest:
 	open -W --stdout "$(B)/editor.txt" "$(APP)" --args --editor-selftest; cat "$(B)/editor.txt"
+
+snapshot:
+	open -W --stdout "$(B)/snap.txt" "$(APP)" --args --editor-snapshot "$(B)/editor-snapshot.png" --rect; cat "$(B)/snap.txt"

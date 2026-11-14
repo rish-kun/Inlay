@@ -1,0 +1,111 @@
+import AppKit
+
+/// A pop-up choice: a kit-drawn button that opens an `SLPopover` list.
+public final class SLDropdown: SLControl {
+    public private(set) var options: [String]
+    public private(set) var selectedIndex: Int = 0
+    public var onChange: ((Int) -> Void)?
+    public var title: String { options.indices.contains(selectedIndex) ? options[selectedIndex] : "" }
+
+    private let popover = SLPopover()
+
+    public init(options: [String], selected: Int = 0) {
+        self.options = options
+        self.selectedIndex = selected
+        super.init(frame: .zero)
+    }
+
+    public required init?(coder: NSCoder) { fatalError("not used") }
+
+    public func select(_ index: Int, fromUser: Bool) {
+        guard options.indices.contains(index) else { return }
+        let changed = index != selectedIndex
+        selectedIndex = index
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+        if fromUser && changed { onChange?(index) }
+    }
+
+    private var attrs: [NSAttributedString.Key: Any] { [.font: SLTheme.bodyFont, .foregroundColor: SLTheme.label] }
+
+    public override var intrinsicContentSize: NSSize {
+        let widest = options.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
+        return NSSize(width: ceil(widest) + 34, height: SLTheme.controlHeight)
+    }
+
+    public override func performPress() {
+        guard isEnabled else { return }
+        if popover.isShown { popover.close(); return }
+        let list = SLMenuList(options: options, selected: selectedIndex, width: max(bounds.width, intrinsicContentSize.width))
+        list.onPick = { [weak self] i in
+            self?.popover.close()
+            self?.select(i, fromUser: true)
+        }
+        popover.show(content: list, relativeTo: self, edge: .below)
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
+        (stateFill(idle: SLTheme.controlFill) ?? SLTheme.controlFill).setFill()
+        path.fill()
+        let size = (title as NSString).size(withAttributes: attrs)
+        (title as NSString).draw(at: NSPoint(x: 9, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            SLIcon.chevronDown.draw(in: CGRect(x: bounds.width - 20, y: bounds.midY - 6, width: 12, height: 12),
+                                    color: SLTheme.info, context: ctx)
+        }
+    }
+}
+
+/// The list shown by `SLDropdown`.
+final class SLMenuList: NSView {
+    var onPick: ((Int) -> Void)?
+    private let options: [String]
+    private let selected: Int
+    private let rowHeight: CGFloat = 22
+    private var hover: Int?
+    private let width: CGFloat
+
+    init(options: [String], selected: Int, width: CGFloat) {
+        self.options = options
+        self.selected = selected
+        self.width = width
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: CGFloat(options.count) * 22))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var fittingSize: NSSize { NSSize(width: width, height: CGFloat(options.count) * rowHeight) }
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private func row(at p: CGPoint) -> Int? {
+        let i = Int(p.y / rowHeight)
+        return options.indices.contains(i) && p.x >= 0 && p.x <= bounds.width ? i : nil
+    }
+
+    override func mouseMoved(with e: NSEvent) { hover = row(at: convert(e.locationInWindow, from: nil)); needsDisplay = true }
+    override func mouseExited(with e: NSEvent) { hover = nil; needsDisplay = true }
+    override func mouseUp(with e: NSEvent) { if let i = row(at: convert(e.locationInWindow, from: nil)) { onPick?(i) } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: SLTheme.label]
+        for (i, o) in options.enumerated() {
+            let r = CGRect(x: 0, y: CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight)
+            if hover == i {
+                SLTheme.controlHover.setFill()
+                NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+            }
+            if i == selected, let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: r.minY * 2 + rowHeight)
+                ctx.scaleBy(x: 1, y: -1)
+                SLIcon.check.draw(in: CGRect(x: 5, y: r.minY + 5, width: 12, height: 12), color: SLTheme.label, context: ctx)
+                ctx.restoreGState()
+            }
+            let s = (o as NSString).size(withAttributes: attrs)
+            (o as NSString).draw(at: NSPoint(x: 22, y: r.minY + (rowHeight - s.height) / 2), withAttributes: attrs)
+        }
+    }
+}

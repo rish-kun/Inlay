@@ -1,53 +1,53 @@
 import AppKit
 import Annotations
+import SnaplineUI
 
-/// Shottr's 48 pt bottom bar: colour, size, and per-tool line/fill options.
+/// Shottr's 48 pt bottom bar: colour, size, and per-tool line/fill options (SnaplineUI controls).
 @MainActor
 final class OptionsBar: NSView {
-    static let height: CGFloat = 48
+    static let height: CGFloat = SLTheme.bottomBarHeight
     var onStyleChange: ((AnnotationStyle) -> Void)?
 
     private(set) var style = AnnotationStyle.default
-    private let colorButton = NSButton()
-    private let sizeSlider = NSSlider(value: 2, minValue: 0, maxValue: 7, target: nil, action: nil)
-    private let lineStyle = NSSegmentedControl()
-    private let fill = NSSegmentedControl()
-    private var popover: NSPopover?
+    private let colorSwatch = SLSwatch(color: .red, side: 24)
+    private let sizeSlider = SLStepSlider(steps: 8)
+    private let lineStyle = SLSegmentedBar(items: [.init(icon: .lineSolid, toolTip: "Solid"), .init(icon: .lineDashed, toolTip: "Dashed")], mode: .selectOne)
+    private let fill = SLSegmentedBar(items: [.init(icon: .fillNone, toolTip: "No fill"), .init(icon: .fillTranslucent, toolTip: "Translucent fill"),
+                                              .init(icon: .fillOpaque, toolTip: "Opaque fill")], mode: .selectOne)
+    private let popover = SLPopover()
+    private static let fills: [FillMode] = [.none, .translucent, .opaque]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let separator = NSBox()
-        separator.boxType = .separator
-
-        colorButton.isBordered = false
-        colorButton.toolTip = "Colour"
-        colorButton.target = self
-        colorButton.action = #selector(showPalette)
-        colorButton.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        colorButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
-
-        sizeSlider.numberOfTickMarks = 8
-        sizeSlider.allowsTickMarkValuesOnly = true
+        colorSwatch.toolTip = "Colour"
+        colorSwatch.onPress = { [weak self] in self?.togglePalette() }
         sizeSlider.toolTip = "Size"
-        sizeSlider.target = self
-        sizeSlider.action = #selector(sizeChanged)
-        sizeSlider.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        sizeSlider.onChange = { [weak self] step in
+            guard let self else { return }
+            var s = style; s.sizeStep = step; changed(s)
+        }
+        lineStyle.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.line = i == 0 ? .solid : .dashed; changed(s)
+        }
+        fill.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.fill = Self.fills[i]; changed(s)
+        }
 
-        configureSegments(lineStyle, symbols: [("line.diagonal", "Solid"), ("ellipsis", "Dashed")], action: #selector(lineChanged))
-        configureSegments(fill, symbols: [("square", "No fill"), ("square.lefthalf.filled", "Translucent fill"), ("square.fill", "Opaque fill")],
-                          action: #selector(fillChanged))
-
-        let stack = NSStackView(views: [colorButton, sizeSlider, lineStyle, fill])
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(separator)
-        addSubview(stack)
+        let separator = SLSeparator()
+        let stack = NSStackView(views: [colorSwatch, sizeSlider, lineStyle, fill])
+        stack.spacing = 16
+        for v in [separator, stack] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -56,76 +56,39 @@ final class OptionsBar: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func configureSegments(_ c: NSSegmentedControl, symbols: [(String, String)], action: Selector) {
-        c.segmentCount = symbols.count
-        c.trackingMode = .selectOne
-        for (i, (s, tip)) in symbols.enumerated() {
-            c.setImage(NSImage(systemSymbolName: s, accessibilityDescription: tip), forSegment: i)
-            c.setToolTip(tip, forSegment: i)
-        }
-        c.target = self
-        c.action = action
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        SLTheme.barBackground.setFill()
+        bounds.fill()
     }
 
     func configure(tool: Tool, style: AnnotationStyle) {
         self.style = style
-        colorButton.image = Self.swatchImage(style.color)
-        sizeSlider.integerValue = style.sizeStep
-        lineStyle.selectedSegment = style.line == .solid ? 0 : 1
-        fill.selectedSegment = [FillMode.none, .translucent, .opaque].firstIndex(of: style.fill) ?? 0
+        colorSwatch.color = NSColor(cgColor: style.color.cgColor) ?? .red
+        sizeSlider.step = style.sizeStep
+        lineStyle.selectedIndex = style.line == .solid ? 0 : 1
+        fill.selectedIndex = Self.fills.firstIndex(of: style.fill) ?? 0
         lineStyle.isHidden = !tool.showsLineStyle
         fill.isHidden = !tool.showsFill
-        let usesStyle = tool != .crop
-        colorButton.isHidden = !usesStyle
-        sizeSlider.isHidden = !usesStyle
+        colorSwatch.isHidden = tool == .crop
+        sizeSlider.isHidden = tool == .crop
     }
 
     private func changed(_ s: AnnotationStyle) {
         style = s
-        colorButton.image = Self.swatchImage(s.color)
+        colorSwatch.color = NSColor(cgColor: s.color.cgColor) ?? .red
         onStyleChange?(s)
     }
 
-    @objc private func sizeChanged() { var s = style; s.sizeStep = sizeSlider.integerValue; changed(s) }
-    @objc private func lineChanged() { var s = style; s.line = lineStyle.selectedSegment == 0 ? .solid : .dashed; changed(s) }
-    @objc private func fillChanged() { var s = style; s.fill = [FillMode.none, .translucent, .opaque][fill.selectedSegment]; changed(s) }
-
-    @objc private func showPalette() {
-        let vc = NSViewController()
-        let buttons = RGBAColor.palette.enumerated().map { i, c -> NSButton in
-            let b = NSButton(image: Self.swatchImage(c), target: self, action: #selector(pickColor(_:)))
-            b.isBordered = false
-            b.tag = i
-            return b
+    private func togglePalette() {
+        if popover.isShown { popover.close(); return }
+        let colors = RGBAColor.palette.map { NSColor(cgColor: $0.cgColor) ?? .black }
+        let palette = SLPaletteView(colors: colors, selected: RGBAColor.palette.firstIndex(of: style.color))
+        palette.onPick = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.color = RGBAColor.palette[i]; changed(s)
+            popover.close()
         }
-        let stack = NSStackView(views: buttons)
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        vc.view = stack
-        let p = NSPopover()
-        p.contentViewController = vc
-        p.behavior = .transient
-        p.show(relativeTo: colorButton.bounds, of: colorButton, preferredEdge: .maxY)
-        popover = p
-    }
-
-    @objc private func pickColor(_ sender: NSButton) {
-        var s = style
-        s.color = RGBAColor.palette[sender.tag]
-        changed(s)
-        popover?.close()
-        popover = nil
-    }
-
-    static func swatchImage(_ c: RGBAColor) -> NSImage {
-        NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
-            NSColor(cgColor: c.cgColor)?.setFill()
-            let path = NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1))
-            path.fill()
-            NSColor.separatorColor.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            return true
-        }
+        popover.show(content: palette, relativeTo: colorSwatch, edge: .above)
     }
 }

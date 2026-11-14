@@ -11,8 +11,10 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "Snapline", dependencies: ["AppShell", "Capture"], swiftSettings: settings),
-        .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging"], swiftSettings: settings),
-        .target(name: "Editor", dependencies: ["Annotations", "Imaging"], swiftSettings: settings),
+        .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI"], swiftSettings: settings),
+        .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI"], swiftSettings: settings),
+        // Shottr-style custom-drawn controls; AppKit only.
+        .target(name: "SnaplineUI", swiftSettings: settings),
         .target(name: "Overlay", dependencies: ["Capture", "Imaging"], swiftSettings: settings),
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Annotations", swiftSettings: settings),
@@ -25,6 +27,7 @@ let package = Package(
         .testTarget(name: "OverlayTests", dependencies: ["Overlay", "TestSupport", "Imaging"], swiftSettings: settings),
         .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "EditorTests", dependencies: ["Editor", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell"], swiftSettings: settings),
     ]
 )

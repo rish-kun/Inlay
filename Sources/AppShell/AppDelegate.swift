@@ -1,6 +1,8 @@
 import AppKit
+import Annotations
 import Capture
 import Editor
+import Imaging
 import Overlay
 import os
 
@@ -30,6 +32,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if CommandLine.arguments.contains("--overlay-selftest") {
             runOverlaySelfTest()
+            return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--editor-snapshot"), CommandLine.arguments.count > i + 1 {
+            runEditorSnapshot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
             return
         }
         if CommandLine.arguments.contains("--editor-selftest") {
@@ -141,6 +147,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         weakEditor?.close()
         try? await Task.sleep(for: .milliseconds(300))
         return line + (weakEditor == nil ? " released=yes" : " released=NO")
+    }
+
+    /// `--editor-snapshot <png>`: opens an editor on a screen capture, screenshots the editor
+    /// window itself, writes it to `<png>` and exits. Used to check the UI's look.
+    private func runEditorSnapshot(to url: URL) {
+        Task {
+            await capture.warmUp()
+            let display = DisplayInfo.containingMouse()
+            guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { exit(1) }
+            let editor = openEditor(cap.image, scale: display.scale)
+            if CommandLine.arguments.contains("--rect") {
+                editor.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 200, y: 200, width: 500, height: 300)), style: .default)))
+                editor.apply(.add(Annotation(id: UUID(), shape: .arrow(from: CGPoint(x: 900, y: 700), to: CGPoint(x: 720, y: 520)), style: .default)))
+            }
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let id = editor.window.map({ CGWindowID($0.windowNumber) }),
+                  let shot = try? await capture.captureWindow(id: id, ignoreShadow: true),
+                  let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
+            try? data.write(to: url)
+            print("wrote \(url.path) \(shot.width)x\(shot.height)")
+            exit(0)
+        }
     }
 
     static func footprintMB() -> Double {
