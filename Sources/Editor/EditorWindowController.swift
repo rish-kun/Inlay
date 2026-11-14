@@ -10,13 +10,17 @@ public struct EditorActions {
     public var save: @MainActor (CGImage) -> Void
     public var saveAs: @MainActor (CGImage) -> Void
     public var pin: @MainActor (CGImage) -> Void
+    /// File name (without extension) for drag-out, from the user's template.
+    public var fileName: @MainActor () -> String
 
     public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
-                saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void) {
+                saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
+                fileName: @escaping @MainActor () -> String = { "Snapline" }) {
         self.copy = copy
         self.save = save
         self.saveAs = saveAs
         self.pin = pin
+        self.fileName = fileName
     }
 }
 
@@ -116,6 +120,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
+        topBar.dragHandle.onDragStart = { [weak self] event in
+            guard let self, let img = exportImage() else { return }
+            DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
+        }
         NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.magnificationChanged() }
         }
@@ -323,7 +331,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case 53:
             if pendingCrop != nil { setPendingCrop(nil); return true }
             if selectedID != nil { select(nil); return true }
-            return false
+            // Shottr: Esc copies (if enabled) and closes.
+            if escCopies { copyImage(nil) }
+            window?.performClose(nil)
+            return true
         default:
             break
         }
