@@ -17,12 +17,14 @@ let package = Package(
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Annotations", swiftSettings: settings),
         .target(name: "Imaging", swiftSettings: settings),
+        // Test-only helpers; not part of any product, never linked into the app.
+        .target(name: "TestSupport", swiftSettings: settings),
 
-        .testTarget(name: "ImagingTests", dependencies: ["Imaging"], swiftSettings: settings),
-        .testTarget(name: "CaptureTests", dependencies: ["Capture"], swiftSettings: settings),
+        .testTarget(name: "ImagingTests", dependencies: ["Imaging", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "CaptureTests", dependencies: ["Capture", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "OverlayTests", dependencies: ["Overlay"], swiftSettings: settings),
-        .testTarget(name: "AnnotationsTests", dependencies: ["Annotations"], swiftSettings: settings),
-        .testTarget(name: "EditorTests", dependencies: ["Editor"], swiftSettings: settings),
+        .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "EditorTests", dependencies: ["Editor", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell"], swiftSettings: settings),
     ]
 )
