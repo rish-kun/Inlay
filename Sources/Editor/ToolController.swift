@@ -23,6 +23,8 @@ final class ToolController {
     private enum Gesture {
         case creating(start: CGPoint, current: CGPoint, points: [CGPoint], shift: Bool)
         case moving(original: Annotation, start: CGPoint, current: CGPoint)
+        /// Dragging a handle; `origin` is where the handle was, so the grab offset is kept.
+        case reshaping(original: Annotation, handle: Handle, origin: CGPoint, start: CGPoint)
     }
     private var gesture: Gesture?
     /// One id per drawing gesture, so the preview and the committed shape match
@@ -35,7 +37,11 @@ final class ToolController {
         self.style = style
     }
 
-    func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?) -> ToolFeedback {
+    func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil) -> ToolFeedback {
+        if let (a, h) = handle, let origin = AnnotationEditing.handles(for: a).first(where: { $0.0 == h })?.1 {
+            gesture = .reshaping(original: a, handle: h, origin: origin, start: p)
+            return .moving(a)
+        }
         if let hit {
             gesture = .moving(original: hit, start: p, current: p)
             return .moving(hit)
@@ -57,10 +63,20 @@ final class ToolController {
             return annotation().map(ToolFeedback.preview) ?? .none
         case .moving(let original, let start, _):
             gesture = .moving(original: original, start: start, current: p)
-            return .moving(moved(original, dx: p.x - start.x, dy: p.y - start.y))
+            return .moving(AnnotationEditing.moved(original, dx: p.x - start.x, dy: p.y - start.y))
+        case .reshaping(let original, let handle, let origin, let start):
+            return .moving(reshaped(original, handle, origin, start, p, shift: shift))
         case nil:
             return .none
         }
+    }
+
+    private var lastShift = false
+
+    private func reshaped(_ a: Annotation, _ h: Handle, _ origin: CGPoint, _ start: CGPoint, _ p: CGPoint, shift: Bool) -> Annotation {
+        lastShift = shift
+        let target = CGPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y)
+        return AnnotationEditing.reshaped(a, handle: h, to: target, constrain: shift)
     }
 
     func mouseUp(_ p: CGPoint) -> EditOp? {
@@ -77,7 +93,10 @@ final class ToolController {
         case .moving(let original, let start, _):
             let dx = p.x - start.x, dy = p.y - start.y
             guard dx != 0 || dy != 0 else { return nil }
-            return .update(old: original, new: moved(original, dx: dx, dy: dy))
+            return .update(old: original, new: AnnotationEditing.moved(original, dx: dx, dy: dy))
+        case .reshaping(let original, let handle, let origin, let start):
+            let new = reshaped(original, handle, origin, start, p, shift: lastShift)
+            return new == original ? nil : .update(old: original, new: new)
         case nil:
             return nil
         }
@@ -91,7 +110,7 @@ final class ToolController {
         let shape: Shape
         switch tool {
         case .arrow, .line:
-            let to = shift ? snapped45(from: start, to: end) : end
+            let to = shift ? AnnotationEditing.snapped45(from: start, to: end) : end
             guard hypot(to.x - start.x, to.y - start.y) >= Self.minimumSize else { return nil }
             // A curved arrow starts straight, with its bend handle at the middle.
             let mid = style.arrow == .curved ? CGPoint(x: (start.x + to.x) / 2, y: (start.y + to.y) / 2) : nil
@@ -120,29 +139,5 @@ final class ToolController {
             dy = dy < 0 ? -side : side
         }
         return CGRect(x: a.x, y: a.y, width: dx, height: dy).standardized
-    }
-
-    private func snapped45(from a: CGPoint, to b: CGPoint) -> CGPoint {
-        let len = hypot(b.x - a.x, b.y - a.y)
-        let angle = (atan2(b.y - a.y, b.x - a.x) / (.pi / 4)).rounded() * (.pi / 4)
-        var p = CGPoint(x: a.x + len * cos(angle), y: a.y + len * sin(angle))
-        // Remove floating-point noise on the axis we snapped to.
-        if abs(p.x - a.x) < 0.0001 { p.x = a.x }
-        if abs(p.y - a.y) < 0.0001 { p.y = a.y }
-        return p
-    }
-
-    private func moved(_ a: Annotation, dx: CGFloat, dy: CGFloat) -> Annotation {
-        func m(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
-        var out = a
-        switch a.shape {
-        case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
-        case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
-        case .rect(let r): out.shape = .rect(r.offsetBy(dx: dx, dy: dy))
-        case .oval(let r): out.shape = .oval(r.offsetBy(dx: dx, dy: dy))
-        case .freehand(let pts): out.shape = .freehand(pts.map(m))
-        case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
-        }
-        return out
     }
 }

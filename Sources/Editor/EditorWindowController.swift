@@ -242,6 +242,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 beginText(at: p, existing: nil)
                 return
             }
+            // A handle of the current selection wins over everything under it.
+            if let sel = selected, let h = handle(of: sel, at: p) {
+                let g = ToolController(tool: currentTool, style: currentStyle)
+                _ = g.mouseDown(p, shift: shift, hit: sel, handle: (sel, h))
+                gesture = g
+                return
+            }
             select(hit)
             if currentTool == .crop { setPendingCrop(nil) }
             let g = ToolController(tool: currentTool, style: currentStyle)
@@ -254,6 +261,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             case .moving(let a):
                 canvas.layer(for: a.id)?.update(a)
                 canvas.setSelection(AnnotationGeometry.bounds(a, scale: scale))
+                canvas.setHandles(AnnotationEditing.handles(for: a).map(\.1))
             case .cropPreview(let r): canvas.setCropOverlay(r.intersection(CGRect(origin: .zero, size: editorDocument.imageSize)))
             case .none: break
             }
@@ -278,8 +286,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         refreshSelection()
     }
 
+    /// The selection's handle within 6 pt of `p`, if any.
+    func handle(of a: Annotation, at p: CGPoint) -> Handle? {
+        let tolerance = 6 * canvas.pixelsPerScreenPoint
+        return AnnotationEditing.handles(for: a)
+            .map { ($0.0, hypot($0.1.x - p.x, $0.1.y - p.y)) }
+            .filter { $0.1 <= tolerance }
+            .min { $0.1 < $1.1 }?.0
+    }
+
     private func refreshSelection() {
         canvas.setSelection(selected.map { AnnotationGeometry.bounds($0, scale: scale) })
+        canvas.setHandles(selected.map { AnnotationEditing.handles(for: $0).map(\.1) } ?? [])
         updateOptionsBarVisibility()
     }
 
@@ -321,6 +339,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     private func hover(_ p: CGPoint) {
+        if let sel = selected, handle(of: sel, at: p) == nil,
+           AnnotationGeometry.hitTest(sel, p, tolerance: 4 * scale, scale: scale) {
+            canvas.hoverCursor = .openHand
+        } else {
+            canvas.hoverCursor = nil
+        }
         hoverColor = PixelReader.color(baseImage, at: p)
         updateInfo()
     }

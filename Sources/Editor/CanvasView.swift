@@ -26,6 +26,11 @@ final class CanvasView: NSView {
     private var cropRect: CGRect
     private var previewLayer: AnnotationLayer?
     private let selectionLayer = CAShapeLayer()
+    /// Reshape handles of the selection: one shape layer for all of them.
+    private let handlesLayer = CAShapeLayer()
+    private var handlePoints: [CGPoint] = []
+    /// The scroll view's magnification, so handles keep a constant on-screen size.
+    private(set) var magnification: CGFloat = 1
     private let cropDim = CAShapeLayer()
     private let cropBorder = CAShapeLayer()
     var onMouse: ((CanvasMouse) -> Void)?
@@ -70,7 +75,9 @@ final class CanvasView: NSView {
         cropDim.fillRule = .evenOdd
         cropBorder.fillColor = nil
         cropBorder.strokeColor = NSColor.white.cgColor
-        for l in [selectionLayer, cropDim, cropBorder] {
+        handlesLayer.fillColor = NSColor.white.cgColor
+        handlesLayer.strokeColor = selectionLayer.strokeColor
+        for l in [selectionLayer, cropDim, cropBorder, handlesLayer] {
             l.actions = noActions
             l.frame = contentLayer.bounds
             l.isHidden = true
@@ -114,7 +121,7 @@ final class CanvasView: NSView {
 
     /// Selection and crop overlays always sit above the annotations.
     private func addOverlays() {
-        for l in [cropDim, cropBorder, selectionLayer] { contentLayer.addSublayer(l) }
+        for l in [cropDim, cropBorder, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
     }
 
     /// Dashed outline around the selected annotation (image pixels), or nil to hide it.
@@ -127,6 +134,23 @@ final class CanvasView: NSView {
         selectionLayer.lineWidth = w
         selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * scale)), NSNumber(value: Double(3 * scale))]
         selectionLayer.isHidden = false
+    }
+
+    /// Image pixels per screen point at the current zoom.
+    var pixelsPerScreenPoint: CGFloat { scale / max(magnification, 0.0001) }
+
+    /// 7 pt white squares with a red border at each point (image pixels); empty hides them.
+    func setHandles(_ points: [CGPoint]) {
+        handlePoints = points
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard !points.isEmpty else { handlesLayer.isHidden = true; return }
+        let side = 7 * pixelsPerScreenPoint
+        let path = CGMutablePath()
+        for p in points { path.addRect(CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side)) }
+        handlesLayer.path = path
+        handlesLayer.lineWidth = pixelsPerScreenPoint
+        handlesLayer.isHidden = false
     }
 
     /// Dims everything outside a pending crop (image pixels), or nil to hide it.
@@ -212,6 +236,8 @@ final class CanvasView: NSView {
 
     /// Text layers re-rasterise for the zoom level; vector shapes need nothing.
     func setMagnification(_ m: CGFloat, backingScale: CGFloat) {
+        magnification = m
+        if !handlePoints.isEmpty { setHandles(handlePoints) }
         let s = min(backingScale * m / scale, 4)
         for l in layers.values { l.setTextContentsScale(s) }
     }
@@ -248,8 +274,12 @@ final class CanvasView: NSView {
         super.updateTrackingAreas()
     }
 
+    /// The cursor to show at the last hover point (nil: crosshair).
+    var hoverCursor: NSCursor?
+
     override func mouseMoved(with event: NSEvent) {
         onHover?(imagePoint(from: event))
+        (hoverCursor ?? .crosshair).set()
     }
 
     override func mouseDown(with event: NSEvent) {

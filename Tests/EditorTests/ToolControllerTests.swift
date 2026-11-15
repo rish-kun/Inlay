@@ -78,3 +78,13 @@ import Annotations
           case .add(let c)? = t.mouseUp(CGPoint(x: 70, y: 70)) else { Issue.record(); return }
     #expect(a.id == b.id && b.id == c.id)
 }
+
+@Test @MainActor func reshapeProducesUpdate() {
+    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 0, y: 0, width: 10, height: 10)), style: .default)
+    let t = ToolController(tool: .crop, style: .default)
+    _ = t.mouseDown(CGPoint(x: 10, y: 10), shift: false, hit: a, handle: (a, .corner(2)))
+    guard case .moving(let live) = t.mouseDragged(CGPoint(x: 30, y: 20), shift: false) else { Issue.record(); return }
+    #expect(live.shape == .rect(CGRect(x: 0, y: 0, width: 30, height: 20)))
+    guard case .update(let old, let new)? = t.mouseUp(CGPoint(x: 30, y: 20)) else { Issue.record(); return }
+    #expect(old == a && new.shape == .rect(CGRect(x: 0, y: 0, width: 30, height: 20)))
+}

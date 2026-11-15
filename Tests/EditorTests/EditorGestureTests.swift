@@ -88,8 +88,18 @@ import Annotations
     #expect(key(e, 9, "v") && e.optionsBar.isHidden)
     drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 10, y: 30))          // click its edge → selected
     #expect(!e.optionsBar.isHidden)
-    drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 30, y: 40))          // drag moves it, no crop
+    drag(e, CGPoint(x: 10, y: 20), CGPoint(x: 30, y: 30))          // drag the body (not a handle) moves it, no crop
     guard case .rect(let r) = e.editorDocument.annotations.first?.shape else { Issue.record(); return }
     #expect(r.origin == CGPoint(x: 30, y: 20) && e.selectionRect() != nil)
     #expect(key(e, 53) && e.optionsBar.isHidden)                     // Esc deselects → bar hides
+}
+
+@Test @MainActor func draggingSelectedCornerResizes() {
+    let e = makeEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 10, y: 30))            // select it
+    e.currentTool = .crop
+    drag(e, CGPoint(x: 111, y: 61), CGPoint(x: 210, y: 160))         // grab the bottom-right handle
+    #expect(e.editorDocument.annotations.first?.shape == .rect(CGRect(x: 10, y: 10, width: 199, height: 149)))
 }

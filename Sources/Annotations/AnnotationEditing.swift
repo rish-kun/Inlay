@@ -1,0 +1,126 @@
+import CoreGraphics
+
+/// A drag handle on a selected annotation. Corners and edges are numbered clockwise:
+/// corners from the top-left (0 TL, 1 TR, 2 BR, 3 BL), edges from the top (0 top, 1 right,
+/// 2 bottom, 3 left).
+public enum Handle: Hashable, Sendable {
+    case corner(Int)
+    case edge(Int)
+    case start
+    case end
+    case control
+}
+
+/// Pure editing of annotation geometry: handles, reshaping and moving. Points are image pixels.
+public enum AnnotationEditing {
+    /// The handles a selected annotation shows, with their positions.
+    public static func handles(for a: Annotation) -> [(Handle, CGPoint)] {
+        switch a.shape {
+        case .rect(let r), .oval(let r):
+            return boxHandles(r)
+        case .line(let from, let to):
+            return [(.start, from), (.end, to)]
+        case .arrow(let from, let to, let control):
+            var h: [(Handle, CGPoint)] = [(.start, from), (.end, to)]
+            if control != nil || a.style.arrow == .curved {
+                h.append((.control, control ?? CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)))
+            }
+            return h
+        case .freehand, .text:
+            return []
+        }
+    }
+
+    /// `a` with `handle` dragged to `p`. `constrain` (Shift) keeps rects square and snaps
+    /// line ends to 45°.
+    public static func reshaped(_ a: Annotation, handle: Handle, to p: CGPoint, constrain: Bool) -> Annotation {
+        var out = a
+        switch a.shape {
+        case .rect(let r): out.shape = .rect(reshapedBox(r, handle: handle, to: p, square: constrain))
+        case .oval(let r): out.shape = .oval(reshapedBox(r, handle: handle, to: p, square: constrain))
+        case .line(let from, let to):
+            switch handle {
+            case .start: out.shape = .line(from: constrain ? snapped45(from: to, to: p) : p, to: to)
+            case .end: out.shape = .line(from: from, to: constrain ? snapped45(from: from, to: p) : p)
+            default: break
+            }
+        case .arrow(let from, let to, let control):
+            switch handle {
+            case .start: out.shape = .arrow(from: constrain ? snapped45(from: to, to: p) : p, to: to, control: control)
+            case .end: out.shape = .arrow(from: from, to: constrain ? snapped45(from: from, to: p) : p, control: control)
+            case .control: out.shape = .arrow(from: from, to: to, control: p)
+            default: break
+            }
+        case .freehand, .text:
+            break
+        }
+        return out
+    }
+
+    /// `a` translated by (dx, dy).
+    public static func moved(_ a: Annotation, dx: CGFloat, dy: CGFloat) -> Annotation {
+        func m(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
+        var out = a
+        switch a.shape {
+        case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
+        case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
+        case .rect(let r): out.shape = .rect(r.offsetBy(dx: dx, dy: dy))
+        case .oval(let r): out.shape = .oval(r.offsetBy(dx: dx, dy: dy))
+        case .freehand(let pts): out.shape = .freehand(pts.map(m))
+        case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
+        }
+        return out
+    }
+
+    /// `b` snapped to the nearest 45° direction from `a`, keeping its distance.
+    public static func snapped45(from a: CGPoint, to b: CGPoint) -> CGPoint {
+        let len = hypot(b.x - a.x, b.y - a.y)
+        let angle = (atan2(b.y - a.y, b.x - a.x) / (.pi / 4)).rounded() * (.pi / 4)
+        var p = CGPoint(x: a.x + len * cos(angle), y: a.y + len * sin(angle))
+        // Remove floating-point noise on the axis we snapped to.
+        if abs(p.x - a.x) < 0.0001 { p.x = a.x }
+        if abs(p.y - a.y) < 0.0001 { p.y = a.y }
+        return p
+    }
+
+    // MARK: Boxes
+
+    static func boxHandles(_ r: CGRect) -> [(Handle, CGPoint)] {
+        [(.corner(0), CGPoint(x: r.minX, y: r.minY)), (.edge(0), CGPoint(x: r.midX, y: r.minY)),
+         (.corner(1), CGPoint(x: r.maxX, y: r.minY)), (.edge(1), CGPoint(x: r.maxX, y: r.midY)),
+         (.corner(2), CGPoint(x: r.maxX, y: r.maxY)), (.edge(2), CGPoint(x: r.midX, y: r.maxY)),
+         (.corner(3), CGPoint(x: r.minX, y: r.maxY)), (.edge(3), CGPoint(x: r.minX, y: r.midY))]
+    }
+
+    /// Moves the dragged corner or edge to `p`, keeping the opposite side fixed.
+    /// `aspect` (width/height) keeps the box's proportions on corner drags.
+    static func reshapedBox(_ r: CGRect, handle: Handle, to p: CGPoint, square: Bool, aspect: CGFloat? = nil) -> CGRect {
+        var minX = r.minX, minY = r.minY, maxX = r.maxX, maxY = r.maxY
+        switch handle {
+        case .corner(let i):
+            // The fixed corner is the opposite one.
+            let fixed = [CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY), CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY)][i & 3]
+            var dx = p.x - fixed.x, dy = p.y - fixed.y
+            if square || aspect != nil {
+                let ratio = square ? 1 : max(aspect!, 0.0001)
+                // Follow whichever axis the pointer moved further along, in proportion.
+                if abs(dx) / ratio >= abs(dy) {
+                    dy = (dy < 0 ? -1 : 1) * abs(dx) / ratio
+                } else {
+                    dx = (dx < 0 ? -1 : 1) * abs(dy) * ratio
+                }
+            }
+            return CGRect(x: fixed.x, y: fixed.y, width: dx, height: dy).standardized
+        case .edge(let i):
+            switch i & 3 {
+            case 0: minY = p.y
+            case 1: maxX = p.x
+            case 2: maxY = p.y
+            default: minX = p.x
+            }
+            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).standardized
+        default:
+            return r
+        }
+    }
+}
