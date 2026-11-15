@@ -141,8 +141,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         FlowTrace.mark("  init: canvas built")
         #endif
 
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                              backing: .buffered, defer: false)
+        // Created with the kit title bar's style (see `SLTitleBar.install`) rather than changed to it
+        // afterwards: changing a built window's style mask rebuilds its frame view (~11 ms). Deferred:
+        // the window server's window is made once, at its real size, when the editor is shown.
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         // No zoom-in animation: the editor should be there the moment the selection ends.

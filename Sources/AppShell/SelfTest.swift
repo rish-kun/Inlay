@@ -413,19 +413,26 @@ extension AppDelegate {
             }
             let cpu1 = cpuMs()
             FlowTrace.mark(String(format: "overlay settled (footprint %.0f MB, cpu so far %.0f ms)", Self.footprintMB(), cpu1 - cpu0))
+            // Main-thread CPU spent handling the injected events themselves (thread CPU clock).
+            func threadMs() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
+            var hoverHandle = 0.0, dragHandle = 0.0
             for i in 0..<120 {   // 1 s of hovering at 120 Hz
+                let t = threadMs()
                 overlay!.injectForSelfTest(kind: 0, at: CGPoint(x: 500 + CGFloat(i) * 3, y: 700 - CGFloat(i) * 2))
+                hoverHandle += threadMs() - t
                 try? await Task.sleep(for: .milliseconds(8))
             }
             let cpu2 = cpuMs()
-            FlowTrace.mark(String(format: "hover done: cpu %.0f ms over ~1 s of moves", cpu2 - cpu1))
+            FlowTrace.mark(String(format: "hover done: cpu %.0f ms over ~1 s of moves (handling %.1f ms)", cpu2 - cpu1, hoverHandle))
             overlay!.injectForSelfTest(kind: 1, at: CGPoint(x: 600, y: 700))
             for i in 1...120 {
+                let t = threadMs()
                 overlay!.injectForSelfTest(kind: 2, at: CGPoint(x: 600 + CGFloat(i) * 5, y: 700 - CGFloat(i) * 3.5))
+                dragHandle += threadMs() - t
                 try? await Task.sleep(for: .milliseconds(8))
             }
             let cpu3 = cpuMs()
-            FlowTrace.mark(String(format: "drag done: cpu %.0f ms over ~1 s of drag", cpu3 - cpu2))
+            FlowTrace.mark(String(format: "drag done: cpu %.0f ms over ~1 s of drag (handling %.1f ms)", cpu3 - cpu2, dragHandle))
             watcher.start()
             overlay!.injectForSelfTest(kind: 3, at: CGPoint(x: 1200, y: 280))
             await flow.value
@@ -435,6 +442,8 @@ extension AppDelegate {
                 FlowTrace.mark(Self.cardKeyCheck(frontmostBefore: frontmost))
                 FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via self-test hook", Self.footprintMB()))
                 ThumbnailPanel.injectKeyForSelfTest(36)
+                // Fires once the run-loop turn that built the editor has laid out, drawn and committed it.
+                CATransaction.setCompletionBlock { FlowTrace.mark("editor first frame committed") }
             }
             try? await Task.sleep(for: .seconds(1))
             let cpu4 = cpuMs()

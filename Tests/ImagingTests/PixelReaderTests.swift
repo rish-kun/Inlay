@@ -32,3 +32,11 @@ import TestSupport
     #expect(ColorFormat.cssRGBA.string(c) == "rgba(255, 12, 1, 1)")
     #expect(ColorFormat.rgb.string(c) == "255, 12, 1")
 }
+
+@Test func hexMatchesPrintf() {
+    for v in [0, 1, 9, 10, 15, 16, 127, 160, 254, 255] {
+        let c = RGBA8(r: UInt8(v), g: UInt8(255 - v), b: UInt8((v * 7) & 255), a: 255)
+        #expect(ColorFormat.hex.string(c) == "#" + String(format: "%02X%02X%02X", c.r, c.g, c.b))
+        #expect(ColorFormat.hexNoHash.string(c) == String(format: "%02X%02X%02X", c.r, c.g, c.b))
+    }
+}

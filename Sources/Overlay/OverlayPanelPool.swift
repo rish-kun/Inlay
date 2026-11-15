@@ -25,7 +25,7 @@ final class OverlayPanelPool {
         for screen in NSScreen.screens {
             let display = DisplayInfo(screen: screen)
             let panel = OverlayPanel(frame: screen.frame)
-            let layers = OverlayLayers(root: panel.overlayView.layer!)
+            let layers = OverlayLayers(root: panel.overlayView.layer!, scale: display.scale)
             // Warm-up: let the window server set up the window once, invisibly.
             panel.alphaValue = 0
             panel.orderFrontRegardless()
