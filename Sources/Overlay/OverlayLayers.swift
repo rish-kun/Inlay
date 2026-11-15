@@ -12,7 +12,7 @@ final class OverlayLayers {
     private let border = CALayer()
     private let handles = (0..<8).map { _ in CALayer() }
     private let sizeLabel = CALayer()
-    private let sizeText = GlyphLabel(characters: "0123456789×", font: OverlayLayers.labelFont, color: SLTheme.hudText)
+    let sizeText = GlyphLabel(characters: "0123456789×", font: OverlayLayers.labelFont, color: SLTheme.hudText)
     let loupe = LoupeLayer()
     private var scale: CGFloat = 1
     /// How the selection is drawn now; restyled only when it changes, not on every drag event.

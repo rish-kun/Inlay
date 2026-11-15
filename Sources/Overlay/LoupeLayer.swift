@@ -14,7 +14,7 @@ final class LoupeLayer {
     private let zoom = CALayer()
     private let centerBox = CALayer()
     private let centerRing = CALayer()
-    private let label = GlyphLabel(characters: "#0123456789ABCDEF", font: .monospacedSystemFont(ofSize: 11, weight: .medium),
+    let label = GlyphLabel(characters: "#0123456789ABCDEF", font: .monospacedSystemFont(ofSize: 11, weight: .medium),
                                    color: SLTheme.hudText)
     private var imageSize: CGSize = .zero
     private var scale: CGFloat = 1

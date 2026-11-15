@@ -21,6 +21,8 @@ public final class OverlayController {
     private let pool = OverlayPanelPool()
     private let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private var session: Session?
+    /// The pool's panels are on screen: a run is up, or has finished and is held for its caller.
+    private var panelsUp = false
     /// Reads the pixel under the pointer for the loupe's hex label.
     private let probe = PixelProbe()
 
@@ -37,11 +39,13 @@ public final class OverlayController {
         var hovered: WindowCandidate?
         var windowDownPoint: CGPoint?
         let primaryHeight: CGFloat
+        let presentsBeneath: Bool
 
-        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat) {
+        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat, presentsBeneath: Bool) {
             self.mode = mode
             self.showsCursor = showsCursor
             self.primaryHeight = primaryHeight
+            self.presentsBeneath = presentsBeneath
         }
     }
 
@@ -60,10 +64,14 @@ public final class OverlayController {
 
     public func rebuildPool() { pool.rebuild() }
 
-    public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant) async -> OverlayResult {
+    /// `presentsBeneath`: after an area result the frozen screen stays up until the caller has shown
+    /// the result (thumbnail or editor) and calls `hidePanels()`, so one gives way to the other in a
+    /// single step. Ordering out the key panel takes 8–14 ms; paid first, it held the card back.
+    public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant,
+                    presentsBeneath: Bool = false) async -> OverlayResult {
         guard session == nil else { return .cancelled }
         if pool.panels.isEmpty { pool.rebuild() }
-        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight)
+        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight, presentsBeneath: presentsBeneath)
         if mode == .window { s.windowList = WindowHitTester.candidates() }
         session = s
         return await withCheckedContinuation { continuation in
@@ -141,6 +149,7 @@ public final class OverlayController {
         entry.panel.overlayView.onInput = { [weak self] input in self?.handle(input, displayID: cap.display.id) }
         entry.panel.ignoresMouseEvents = false
         entry.panel.orderFrontRegardless()
+        panelsUp = true
         if makeKey {
             entry.panel.makeKey()
             s.activeID = cap.display.id
@@ -254,12 +263,17 @@ public final class OverlayController {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
         let d = screen.display
         let pixel = CGPoint(x: (p.x * d.scale).rounded(.down), y: ((screen.bounds.height - p.y) * d.scale).rounded(.down))
-        let hex = probe.color(screen.image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
+        let hex = Self.loupeHex(screen.image, at: pixel, probe: probe)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         entry.layers.loupe.isHidden = false
         entry.layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: p, size: LoupeLayer.size, bounds: screen.bounds, safeTop: d.safeTopInset)
         entry.layers.loupe.show(pixel: pixel, hex: hex)
         CATransaction.commit()
+    }
+
+    /// The loupe's label for `pixel` (top-left image pixels): the real overlay and the self-test's mock both read it here.
+    static func loupeHex(_ image: CGImage, at pixel: CGPoint, probe: PixelProbe) -> String {
+        probe.color(image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
     }
 
     private func refresh(_ id: CGDirectDisplayID, in s: Session) {
@@ -296,24 +310,44 @@ public final class OverlayController {
     private func finish(_ result: OverlayResult) {
         guard let s = session else { return }
         #if SNAPLINE_SELFTEST
-        FlowTrace.mark("overlay finish: \(result)")
+        // One line per result: a CGImage's description runs to several and names the display's colour profile.
+        let summary = switch result {
+        case .area(let img, let d, _, _): "area \(img.width)x\(img.height) on display \(d.id)"
+        case .window(let id): "window \(id)"
+        case .cancelled: "cancelled"
+        case .failed(let e): "failed \(e)"
+        }
+        FlowTrace.mark("overlay finish: \(summary)")
         #endif
         session = nil
         for entry in pool.panels.values {
-            entry.panel.orderOut(nil)
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
         }
         s.screens = [:]
         probe.reset()
+        let held: Bool
+        if case .area = result { held = s.presentsBeneath } else { held = false }
+        if !held { hidePanels() }
         s.continuation?.resume(returning: result)
         s.continuation = nil
         // Dropping the frozen screens from the layers costs a commit of several ms. Pay it
         // once the editor or thumbnail is up, not between mouse-up and showing it.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
+            self?.hidePanels()   // a no-op unless a caller holding them forgot
             self?.releaseFrozenImages()
         }
+    }
+
+    /// Takes the overlay off screen once a run has finished.
+    public func hidePanels() {
+        guard session == nil, panelsUp else { return }   // a new run has put up its own
+        panelsUp = false
+        for entry in pool.panels.values { entry.panel.orderOut(nil) }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("overlay hidden")
+        #endif
     }
 
     private func releaseFrozenImages() {
@@ -344,7 +378,7 @@ extension OverlayController {
         layers.setFrozen(image, bounds: bounds, scale: scale)
         layers.update(bounds: bounds, selection: sel, pixelSize: ScreenGeometry.pixelRect(forLocal: sel, in: display).size, highlight: false)
         layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
-        layers.loupe.show(pixel: pixel, hex: PixelReader.color(image, at: pixel).map { ColorFormat.hex.string($0) } ?? "")
+        layers.loupe.show(pixel: pixel, hex: loupeHex(image, at: pixel, probe: PixelProbe()))
         CATransaction.commit()
         panel.orderFrontRegardless()
         return panel

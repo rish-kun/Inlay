@@ -16,9 +16,9 @@ final class GlyphLabel {
     private let font: NSFont
     private let color: NSColor
     private let characters: [Character]
-    private var scale: CGFloat = 0
-    private var strip: GlyphStrip?
-    private var cells: [CALayer] = []
+    private(set) var scale: CGFloat = 0
+    private(set) var strip: GlyphStrip?
+    private(set) var cells: [CALayer] = []
     private var shown: [(Character, CGFloat)] = []
 
     init(characters: String, font: NSFont, color: NSColor) {
