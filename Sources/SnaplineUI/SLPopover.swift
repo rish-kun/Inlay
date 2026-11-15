@@ -1,17 +1,31 @@
 import AppKit
 
+/// Popover content that takes the keyboard while shown. The popover's panel never becomes
+/// key, so the popover hands it the key-downs meant for its parent window.
+@MainActor
+public protocol SLPopoverKeyHandling: AnyObject {
+    /// Returns true when the key was used (it then goes no further).
+    func popoverKeyDown(_ event: NSEvent) -> Bool
+}
+
 /// A lightweight popover: a borderless child panel with Snapline's rounded chrome.
-/// Outside-click and Esc monitors exist only while it's shown (nothing runs when idle).
+/// Outside-click and key monitors exist only while it's shown (nothing runs when idle); they
+/// go when it closes, when its parent window closes, or when the popover itself is freed.
 @MainActor
 public final class SLPopover {
     public enum Edge: Sendable { case below, above }
 
     private var panel: NSPanel?
     private var monitors: [Any] = []
+    private var parentObserver: NSObjectProtocol?
     public var onClose: (() -> Void)?
     public var isShown: Bool { panel != nil }
+    /// Event monitors and observers currently installed (for tests).
+    var installedHooks: Int { monitors.count + (parentObserver == nil ? 0 : 1) }
 
     public init() {}
+
+    isolated deinit { tearDown() }
 
     /// Shows `content` beside `rect` of `anchor` (its bounds when nil). A click on that rect is
     /// left to the anchor's own handler, so pressing the anchor again can toggle the popover shut.
@@ -48,10 +62,11 @@ public final class SLPopover {
         p.orderFront(nil)
         panel = p
 
-        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self, weak anchor] e in
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self, weak anchor, weak content] e in
             guard let self, let panel = self.panel else { return e }
             if e.type == .keyDown {
                 if e.keyCode == 53 { self.close(); return nil }
+                if let keys = content as? SLPopoverKeyHandling, keys.popoverKeyDown(e) { return nil }
                 return e
             }
             if let anchor, e.window === anchor.window, anchorRect.contains(anchor.convert(e.locationInWindow, from: nil)) { return e }
@@ -61,16 +76,28 @@ public final class SLPopover {
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         } as Any)
+        // ⌘W on the parent must not leave the panel or its monitors behind.
+        parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
     }
 
     public func close() {
+        if tearDown() { onClose?() }
+    }
+
+    /// Removes the monitors, the parent observer and the panel; true if the panel was showing.
+    @discardableResult
+    private func tearDown() -> Bool {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        guard let p = panel else { return }
+        if let parentObserver { NotificationCenter.default.removeObserver(parentObserver) }
+        parentObserver = nil
+        guard let p = panel else { return false }
         panel = nil
         p.parent?.removeChildWindow(p)
         p.orderOut(nil)
-        onClose?()
+        return true
     }
 }
 

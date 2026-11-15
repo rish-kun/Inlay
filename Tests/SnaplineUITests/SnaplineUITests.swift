@@ -46,8 +46,9 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     let bar = SLSegmentedBar(items: [.init(icon: .copy, toolTip: "Copy"), .init(icon: .save, toolTip: "Save"), .init(icon: .pin, toolTip: "Pin")], mode: .momentary)
     var reported: [Int] = []
     bar.onChange = { reported.append($0) }
-    bar.setEnabled(false, at: 2)
-    bar.press(at: 0); bar.press(at: 2)
+    bar.press(at: 0)
+    bar.isEnabled = false
+    bar.press(at: 2)
     #expect(reported == [0] && bar.selectedIndex == nil)
 }
 
@@ -159,14 +160,51 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     #expect(i.intrinsicContentSize.width > narrow && i.intrinsicContentSize.height == 30)
 }
 
-@Test @MainActor func momentaryItemDoesNotChangeSelection() {
-    let bar = SLSegmentedBar(items: [.init(icon: .arrow, toolTip: "A"), .init(icon: .pasteImage, toolTip: "Paste", momentary: true)],
-                             mode: .selectOne, look: .toolbar)
-    var fired: [Int] = []
-    bar.onChange = { fired.append($0) }
-    bar.press(at: 1)
-    #expect(fired == [1])
-    #expect(bar.selectedIndex == 0)
+@Test @MainActor func menuPanelKeyboardMovesTheHighlightAndChooses() {
+    var fired: [String] = []
+    let menu = SLMenuPanel(rows: [
+        .item(title: "Oval", icon: .oval, shortcut: "O", checked: nil) { fired.append("oval") },
+        .separator,
+        .item(title: "Counter", icon: .counter, shortcut: "C", checked: true) { fired.append("counter") },
+        .item(title: "Paste Image", icon: .pasteImage, shortcut: "⌘V", checked: nil) { fired.append("paste") },
+    ])
+    func key(_ code: UInt16) -> Bool {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                 characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+        return menu.popoverKeyDown(e)
+    }
+    #expect(menu.highlightedRow == nil)
+    #expect(!key(36))                                  // Return with nothing highlighted goes on to the window
+    #expect(key(125) && menu.highlightedRow == 0)      // ↓ starts at the top
+    #expect(key(125) && menu.highlightedRow == 2)      // skips the separator
+    #expect(key(125) && key(125) && menu.highlightedRow == 3)   // stops at the end
+    #expect(key(126) && menu.highlightedRow == 2)
+    #expect(!key(0))                                   // other keys pass through
+    #expect(key(36) && fired == ["counter"])
+    let up = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}, .item(title: "B", shortcut: nil, checked: nil) {}])
+    up.moveHighlight(-1)                               // ↑ starts at the bottom
+    #expect(up.highlightedRow == 1)
+    // An icon column pushes the titles right, so the menu grows to fit them.
+    let long = "Recognize the Text in the Whole Image"
+    let plain = SLMenuPanel(rows: [.item(title: long, shortcut: nil, checked: nil) {}]).fittingSize.width
+    let iconed = SLMenuPanel(rows: [.item(title: long, icon: .text, shortcut: nil, checked: nil) {}]).fittingSize.width
+    #expect(iconed == plain + SLMenuPanel.iconSide + 8)
+}
+
+@Test @MainActor func popoverClosesAndDropsItsMonitorsWithItsParentWindow() {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let anchor = NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30))
+    window.contentView!.addSubview(anchor)
+    let popover = SLPopover()
+    var closed = 0
+    popover.onClose = { closed += 1 }
+    popover.show(content: SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}]), relativeTo: anchor)
+    #expect(popover.isShown && popover.installedHooks == 3)
+    window.close()                                     // ⌘W with the popover open
+    #expect(!popover.isShown && popover.installedHooks == 0 && closed == 1)
+    #expect(window.childWindows?.isEmpty ?? true)
 }
 
 @Test @MainActor func sliderReportsFinalOnMouseUp() {

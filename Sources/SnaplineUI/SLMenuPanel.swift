@@ -1,28 +1,35 @@
 import AppKit
 
-/// A kit-drawn menu (used for the menu-bar dropdown): rows with optional checkmark and a
-/// right-aligned shortcut, plus separators. Shown inside an `SLPopover`.
-public final class SLMenuPanel: NSView {
+/// A kit-drawn menu (menu-bar dropdown, the editor's overflow): rows with an optional
+/// checkmark, icon and right-aligned shortcut, plus separators. Shown inside an `SLPopover`,
+/// which hands it the arrow keys (move the highlight), Return and Space (choose).
+public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
     public enum Row {
-        case item(title: String, shortcut: String?, checked: Bool?, action: @MainActor () -> Void)
+        case item(title: String, icon: SLIcon? = nil, shortcut: String?, checked: Bool?, action: @MainActor () -> Void)
         case separator
     }
 
     public static let rowHeight: CGFloat = 24
     static let separatorHeight: CGFloat = 9
+    static let iconSide: CGFloat = 16
     public var onActivate: (() -> Void)?
     private let rows: [Row]
-    private var hover: Int?
+    /// The highlighted row, from the pointer or the arrow keys.
+    public private(set) var highlightedRow: Int?
     private let width: CGFloat
+    /// Where titles start: after the checkmark column, and the icon column when any row has an icon.
+    private let titleX: CGFloat
 
     public init(rows: [Row]) {
         self.rows = rows
+        let hasIcons = rows.contains { if case .item(_, .some, _, _, _) = $0 { true } else { false } }
+        titleX = hasIcons ? 26 + Self.iconSide + 8 : 26
         var w: CGFloat = 160
         for r in rows {
-            if case .item(let title, let shortcut, _, _) = r {
+            if case .item(let title, _, let shortcut, _, _) = r {
                 let t = (title as NSString).size(withAttributes: [.font: SLTheme.bodyFont]).width
                 let s = shortcut.map { ($0 as NSString).size(withAttributes: [.font: SLTheme.bodyFont]).width + 24 } ?? 0
-                w = max(w, ceil(t + s) + 44)
+                w = max(w, ceil(t + s) + titleX + 18)
             }
         }
         width = w
@@ -61,20 +68,41 @@ public final class SLMenuPanel: NSView {
     }
 
     public func activate(row i: Int) {
-        guard rows.indices.contains(i), case .item(_, _, _, let action) = rows[i] else { return }
+        guard rows.indices.contains(i), case .item(_, _, _, _, let action) = rows[i] else { return }
         onActivate?()
         action()
     }
 
-    public override func mouseMoved(with e: NSEvent) { setHover(rowIndex(at: convert(e.locationInWindow, from: nil))) }
-    public override func mouseExited(with e: NSEvent) { setHover(nil) }
+    /// Moves the highlight `step` items down (up when negative), skipping separators and
+    /// stopping at the ends; with nothing highlighted, Down starts at the top and Up at the bottom.
+    public func moveHighlight(_ step: Int) {
+        let items = rows.indices.filter { if case .item = rows[$0] { true } else { false } }
+        guard let first = items.first, let last = items.last else { return }
+        guard let h = highlightedRow, let k = items.firstIndex(of: h) else { return setHighlight(step > 0 ? first : last) }
+        setHighlight(items[min(max(k + step, 0), items.count - 1)])
+    }
+
+    public func popoverKeyDown(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case 125: moveHighlight(1)                       // ↓
+        case 126: moveHighlight(-1)                      // ↑
+        case 36, 76, 49:                                 // Return, Enter, Space
+            guard let h = highlightedRow else { return false }
+            activate(row: h)
+        default: return false
+        }
+        return true
+    }
+
+    public override func mouseMoved(with e: NSEvent) { setHighlight(rowIndex(at: convert(e.locationInWindow, from: nil))) }
+    public override func mouseExited(with e: NSEvent) { setHighlight(nil) }
     public override func mouseUp(with e: NSEvent) {
         if let i = rowIndex(at: convert(e.locationInWindow, from: nil)) { activate(row: i) }
     }
 
-    private func setHover(_ i: Int?) {
-        guard i != hover else { return }
-        hover = i
+    private func setHighlight(_ i: Int?) {
+        guard i != highlightedRow else { return }
+        highlightedRow = i
         needsDisplay = true
     }
 
@@ -85,8 +113,8 @@ public final class SLMenuPanel: NSView {
             case .separator:
                 SLTheme.separator.setFill()
                 CGRect(x: 8, y: f.midY, width: f.width - 16, height: 1).fill()
-            case .item(let title, let shortcut, let checked, _):
-                let highlighted = hover == i
+            case .item(let title, let icon, let shortcut, let checked, _):
+                let highlighted = highlightedRow == i
                 if highlighted {
                     SLTheme.accent.setFill()
                     NSBezierPath(roundedRect: f.insetBy(dx: 2, dy: 1), xRadius: 4, yRadius: 4).fill()
@@ -95,9 +123,13 @@ public final class SLMenuPanel: NSView {
                 if checked == true {
                     SLIcon.check.draw(in: CGRect(x: 8, y: f.midY - 6, width: 12, height: 12), color: color, context: ctx)
                 }
+                if let icon {
+                    let side = Self.iconSide
+                    icon.draw(in: CGRect(x: 26, y: f.midY - side / 2, width: side, height: side), color: color, context: ctx)
+                }
                 let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: color]
                 let ts = (title as NSString).size(withAttributes: attrs)
-                (title as NSString).draw(at: NSPoint(x: 26, y: f.midY - ts.height / 2), withAttributes: attrs)
+                (title as NSString).draw(at: NSPoint(x: titleX, y: f.midY - ts.height / 2), withAttributes: attrs)
                 if let shortcut {
                     let sAttrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: highlighted ? NSColor(white: 1, alpha: 0.8) : SLTheme.info]
                     let ss = (shortcut as NSString).size(withAttributes: sAttrs)

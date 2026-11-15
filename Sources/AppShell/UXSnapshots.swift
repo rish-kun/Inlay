@@ -28,15 +28,18 @@ extension AppDelegate {
             // Image sizes in pixels: small, Shottr's reference (1686x970), large, tall, wide.
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
-            // Plus the medium image in an editor narrowed to 640 pt, with the options bar showing.
-            for (name, w, h) in cases + [("narrow", 1686, 970)] {
+            // Plus the medium image in an editor narrowed to 640 pt with the options bar showing
+            // (the view keeps its top-left), and narrowed to the window's minimum width.
+            for (name, w, h) in cases + [("narrow", 1686, 970), ("minimum", 1686, 970)] {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
-                if name == "narrow", let win = editor.window {
-                    editor.currentTool = .rectangle
+                if name == "narrow" || name == "minimum", let win = editor.window {
+                    if name == "narrow" { editor.currentTool = .rectangle }
+                    try? await Task.sleep(for: .milliseconds(100))
                     var f = win.frame
-                    f.origin.x += (f.width - 640) / 2
-                    f.size.width = 640
+                    let width = name == "narrow" ? 640 : win.minSize.width
+                    f.origin.x += (f.width - width) / 2
+                    f.size.width = width
                     win.setFrame(f, display: true)
                 }
                 try? await Task.sleep(for: .milliseconds(700))
@@ -47,8 +50,11 @@ extension AppDelegate {
                         write(shot, "editor-\(name).png")
                     }
                     if name == "narrow" {
-                        // The "…" menu, on its own (only our windows, never what's behind them).
+                        // The "…" menu, on its own (only our windows, never what's behind them),
+                        // with its second row highlighted from the keyboard.
                         editor.pressToolOverflow()
+                        editor.highlightNextOverflowRow()
+                        editor.highlightNextOverflowRow()
                         try? await Task.sleep(for: .milliseconds(300))
                         if let menu = win.childWindows?.first {
                             note("overflow-menu frame=\(menu.frame)")
