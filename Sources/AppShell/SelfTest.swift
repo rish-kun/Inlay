@@ -108,6 +108,12 @@ extension AppDelegate {
             Annotation(id: UUID(), shape: .text(origin: p(700, 850), string: "Background"), style: style { $0.sizeStep = 4; $0.text = .background }),
             Annotation(id: UUID(), shape: .text(origin: p(1300, 850), string: "Outline"), style: style { $0.sizeStep = 4; $0.text = .outline }),
             Annotation(id: UUID(), shape: .text(origin: p(1800, 850), string: "Light"), style: style { $0.sizeStep = 4; $0.text = .background; $0.color = RGBAColor.palette[6] }),
+            Annotation(id: UUID(), shape: .highlight(CGRect(x: 200, y: 1050, width: 500, height: 60)), style: style { $0.color = RGBAColor.highlighterPalette[0] }),
+            Annotation(id: UUID(), shape: .highlight(CGRect(x: 750, y: 1050, width: 500, height: 60)), style: style { $0.color = RGBAColor.highlighterPalette[4] }),
+            Annotation(id: UUID(), shape: .counter(center: p(1400, 1080), number: 1), style: .default),
+            Annotation(id: UUID(), shape: .counter(center: p(1500, 1080), number: 2), style: style { $0.color = RGBAColor.palette[6]; $0.sizeStep = 4 }),
+            Annotation(id: UUID(), shape: .counter(center: p(1620, 1080), number: 12), style: style { $0.color = RGBAColor.palette[2] }),
+            Annotation(id: UUID(), shape: .spotlight(CGRect(x: 150, y: 150, width: 2100, height: 1050), oval: false), style: .default),
         ]
     }
 

@@ -32,9 +32,13 @@ final class ToolController {
     private let gestureID = UUID()
     private static let minimumSize: CGFloat = 2
 
-    init(tool: Tool, style: AnnotationStyle) {
+    /// The number a Counter click places.
+    let counterNumber: Int
+
+    init(tool: Tool, style: AnnotationStyle, counterNumber: Int = 1) {
         self.tool = tool
         self.style = style
+        self.counterNumber = counterNumber
     }
 
     func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil) -> ToolFeedback {
@@ -89,6 +93,9 @@ final class ToolController {
                 pendingCrop = r.width >= Self.minimumSize && r.height >= Self.minimumSize ? r : nil
                 return nil
             }
+            if tool == .counter {
+                return .add(Annotation(id: gestureID, shape: .counter(center: start, number: counterNumber), style: style))
+            }
             return annotation().map(EditOp.add)
         case .moving(let original, let start, _):
             let dx = p.x - start.x, dy = p.y - start.y
@@ -115,10 +122,15 @@ final class ToolController {
             // A curved arrow starts straight, with its bend handle at the middle.
             let mid = style.arrow == .curved ? CGPoint(x: (start.x + to.x) / 2, y: (start.y + to.y) / 2) : nil
             shape = tool == .arrow ? .arrow(from: start, to: to, control: mid) : .line(from: start, to: to)
-        case .rectangle, .oval:
+        case .rectangle, .oval, .highlighter, .spotlight:
             let r = rect(start, end, square: shift)
             guard r.width >= Self.minimumSize || r.height >= Self.minimumSize else { return nil }
-            shape = tool == .rectangle ? .rect(r) : .oval(r)
+            switch tool {
+            case .rectangle: shape = .rect(r)
+            case .oval: shape = .oval(r)
+            case .highlighter: shape = .highlight(r)
+            default: shape = .spotlight(r, oval: style.spotlightOval)
+            }
         case .freehand:
             var pts = points
             if pts.last != end { pts.append(end) }

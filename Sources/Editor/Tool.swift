@@ -55,6 +55,9 @@ public enum Tool: CaseIterable, Sendable {
 
     public var showsLineStyle: Bool { [.arrow, .rectangle, .oval, .line, .freehand].contains(self) }
     public var showsFill: Bool { self == .rectangle || self == .oval }
+    /// Tools whose colour and size sliders apply.
+    public var showsColor: Bool { ![.crop, .spotlight, .backdrop, .blur].contains(self) }
+    public var showsSize: Bool { ![.crop, .spotlight, .backdrop, .highlighter, .ruler].contains(self) }
     /// Whether the bottom options bar shows for this tool with nothing selected.
     public var showsOptions: Bool { self != .crop }
 }
@@ -76,6 +79,9 @@ extension Tool {
         case .oval: self = .oval
         case .freehand: self = .freehand
         case .text: self = .text
+        case .highlight: self = .highlighter
+        case .counter: self = .counter
+        case .spotlight: self = .spotlight
         }
     }
 }

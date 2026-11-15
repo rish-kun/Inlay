@@ -25,7 +25,7 @@ public enum AnnotationGeometry {
             let p = CGPath(ellipseIn: r, transform: nil)
             return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
         case .freehand(let pts): return smoothPath(pts)
-        case .text: return nil
+        case .text, .highlight, .counter, .spotlight: return nil
         }
     }
 
@@ -43,6 +43,10 @@ public enum AnnotationGeometry {
                 heads.addPath(arrowPath(tip: from, direction: startDir, width: w, maxLength: chord(from, to)))
             }
             return heads
+        case .highlight(let r): return CGPath(rect: r, transform: nil)
+        case .counter(let c, _):
+            let r = a.style.counterRadius * scale
+            return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
         case .rect(let r) where a.style.fillsInterior: return CGPath(rect: r, transform: nil)
         case .oval(let r) where a.style.fillsInterior: return CGPath(ellipseIn: r, transform: nil)
         default: return nil
@@ -149,6 +153,7 @@ public enum AnnotationGeometry {
             let r = CGRect(origin: origin, size: textSize(string, fontSize: fs))
             return r.insetBy(dx: -textPadding(a.style.text, fontSize: fs), dy: -textPadding(a.style.text, fontSize: fs))
         }
+        if case .spotlight(let box, _) = a.shape { return box }
         var r = CGRect.null
         let w = a.style.strokeWidth * scale
         if let s = strokePath(a, scale: scale) { r = r.union(s.boundingBoxOfPath.insetBy(dx: -w, dy: -w)) }
@@ -158,6 +163,11 @@ public enum AnnotationGeometry {
 
     public static func hitTest(_ a: Annotation, _ p: CGPoint, tolerance t: CGFloat, scale: CGFloat = 1) -> Bool {
         if case .text = a.shape { return bounds(a, scale: scale).insetBy(dx: -t, dy: -t).contains(p) }
+        // A spotlight is grabbed by its outline only, so drawing inside it still works.
+        if case .spotlight(let box, let oval) = a.shape {
+            let outline = oval ? CGPath(ellipseIn: box, transform: nil) : CGPath(rect: box, transform: nil)
+            return outline.copy(strokingWithWidth: 2 * t + 2 * scale, lineCap: .round, lineJoin: .round, miterLimit: 10).contains(p)
+        }
         if let f = fillPath(a, scale: scale), f.contains(p) { return true }
         guard let s = strokePath(a, scale: scale) else { return false }
         let hit = s.copy(strokingWithWidth: a.style.strokeWidth * scale + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)

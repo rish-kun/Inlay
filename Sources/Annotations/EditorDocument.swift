@@ -8,6 +8,8 @@ public struct EditorDocument: Sendable {
     public let scale: CGFloat
     public private(set) var annotations: [Annotation] = []
     public private(set) var cropRect: CGRect
+    /// Spotlight dim strength, 1…9: the dim is `spotlightDarkness × 10%` black.
+    public private(set) var spotlightDarkness = 5
 
     /// `index` remembers where a removed annotation sat, so undo restores z-order.
     private struct Entry: Sendable {
@@ -39,6 +41,7 @@ public struct EditorDocument: Sendable {
         case .remove(let a): annotations.insert(a, at: min(entry.index ?? annotations.count, annotations.count))
         case .update(let old, _): replace(old)
         case .crop(let old, _): cropRect = old
+        case .spotlightDarkness(let old, _): spotlightDarkness = old
         }
         redoStack.append(entry)
         return entry.op
@@ -49,6 +52,14 @@ public struct EditorDocument: Sendable {
         guard let entry = redoStack.popLast() else { return nil }
         undoStack.append(perform(entry.op))
         return entry.op
+    }
+
+    /// The number the next Counter gets: one past the highest so far.
+    public var nextCounterNumber: Int {
+        annotations.reduce(0) { m, a in
+            if case .counter(_, let n) = a.shape { return max(m, n) }
+            return m
+        } + 1
     }
 
     /// Topmost annotation under `p` (image pixels).
@@ -70,6 +81,9 @@ public struct EditorDocument: Sendable {
             return Entry(op: op, index: nil)
         case .crop(_, let new):
             cropRect = new
+            return Entry(op: op, index: nil)
+        case .spotlightDarkness(_, let new):
+            spotlightDarkness = min(max(new, 1), 9)
             return Entry(op: op, index: nil)
         }
     }

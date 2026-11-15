@@ -32,6 +32,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The style for new annotations; changing it restyles the selected annotation.
     public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
     public var onClose: (() -> Void)?
+    /// The highlighter keeps its own colour, from its own palette.
+    public var highlighterColor = RGBAColor.highlighterPalette[0]
 
     let baseImage: CGImage
     let scale: CGFloat
@@ -117,7 +119,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     static func implemented(_ entry: ToolbarEntry) -> Bool {
         switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line].contains(t)
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter].contains(t)
         case .addCapture, .pasteImage: false
         }
     }
@@ -140,7 +142,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             }
         }
         topBar.onTool = { [weak self] tool in self?.currentTool = tool }
-        optionsBar.onStyleChange = { [weak self] style in self?.currentStyle = style }
+        optionsBar.onStyleChange = { [weak self] style in self?.optionsChanged(style) }
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
@@ -218,8 +220,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         finishTextEditing()
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
-        optionsBar.configure(tool: currentTool, style: currentStyle)
+        optionsBar.configure(tool: currentTool, style: style(for: currentTool))
         updateOptionsBarVisibility()
+    }
+
+    /// The style a new annotation from `tool` gets.
+    func style(for tool: Tool) -> AnnotationStyle {
+        var s = currentStyle
+        if tool == .highlighter { s.color = highlighterColor }
+        return s
+    }
+
+    /// The options bar changed: highlights keep their own colour; everything else is the shared style.
+    private func optionsChanged(_ s: AnnotationStyle) {
+        let editingHighlight: Bool = {
+            if let a = selected, case .highlight = a.shape { return true }
+            return selected == nil && currentTool == .highlighter
+        }()
+        guard editingHighlight else { currentStyle = s; return }
+        highlighterColor = s.color
+        if let a = selected, a.style != s {
+            var b = a
+            b.style = s
+            apply(.update(old: a, new: b))
+        }
     }
 
     // MARK: - Gestures
@@ -244,22 +268,27 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             }
             // A handle of the current selection wins over everything under it.
             if let sel = selected, let h = handle(of: sel, at: p) {
-                let g = ToolController(tool: currentTool, style: currentStyle)
+                let g = ToolController(tool: currentTool, style: style(for: currentTool))
                 _ = g.mouseDown(p, shift: shift, hit: sel, handle: (sel, h))
                 gesture = g
                 return
             }
             select(hit)
             if currentTool == .crop { setPendingCrop(nil) }
-            let g = ToolController(tool: currentTool, style: currentStyle)
+            let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber)
             _ = g.mouseDown(p, shift: shift, hit: hit)
             gesture = g
         case .dragged(let p, let shift):
             guard let g = gesture else { return }
             switch g.mouseDragged(p, shift: shift) {
-            case .preview(let a): canvas.setPreview(a)
+            case .preview(let a):
+                canvas.setPreview(a)
+                if a.shape.isSpotlight { canvas.setSpotlights(editorDocument.annotations + [a], darkness: editorDocument.spotlightDarkness) }
             case .moving(let a):
                 canvas.layer(for: a.id)?.update(a)
+                if a.shape.isSpotlight {
+                    canvas.setSpotlights(editorDocument.annotations.map { $0.id == a.id ? a : $0 }, darkness: editorDocument.spotlightDarkness)
+                }
                 canvas.setSelection(AnnotationGeometry.bounds(a, scale: scale))
                 canvas.setHandles(AnnotationEditing.handles(for: a).map(\.1))
             case .cropPreview(let r): canvas.setCropOverlay(r.intersection(CGRect(origin: .zero, size: editorDocument.imageSize)))
@@ -278,10 +307,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     func select(_ a: Annotation?) {
         selectedID = a?.id
         if let a {
-            suppressRestyle = true
-            currentStyle = a.style
-            suppressRestyle = false
-            optionsBar.configure(tool: currentTool == .crop ? Tool(drawing: a.shape) : currentTool, style: a.style)
+            let tool = Tool(drawing: a.shape)
+            if tool == .highlighter {
+                highlighterColor = a.style.color
+            } else {
+                suppressRestyle = true
+                currentStyle = a.style
+                suppressRestyle = false
+            }
+            optionsBar.configure(tool: tool, style: a.style)
         }
         refreshSelection()
     }

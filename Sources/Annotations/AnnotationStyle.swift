@@ -49,6 +49,8 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var fill: FillMode
     public var arrow: ArrowKind
     public var text: TextStyle
+    /// Spotlight tool: oval holes instead of rectangles.
+    public var spotlightOval = false
 
     public init(color: RGBAColor, sizeStep: Int, line: LineStyle, fill: FillMode, arrow: ArrowKind = .straight, text: TextStyle = .plain) {
         self.color = color
@@ -70,4 +72,7 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     private var step: Int { min(max(sizeStep, 0), 7) }
     public var strokeWidth: CGFloat { Self.strokeWidths[step] }
     public var fontSize: CGFloat { Self.fontSizes[step] }
+    /// Counter disc radius, in points.
+    public var counterRadius: CGFloat { Self.counterRadii[step] }
+    private static let counterRadii: [CGFloat] = [9, 10, 12, 14, 17, 20, 26, 32]
 }

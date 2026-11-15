@@ -32,15 +32,21 @@ final class CanvasView: NSView {
     /// The scroll view's magnification, so handles keep a constant on-screen size.
     private(set) var magnification: CGFloat = 1
     private let cropDim = CAShapeLayer()
+    /// The document-wide spotlight dim, above annotations and below the overlays.
+    private let spotlightLayer = CAShapeLayer()
     private let cropBorder = CAShapeLayer()
     var onMouse: ((CanvasMouse) -> Void)?
 
     var onHover: ((CGPoint) -> Void)?
     private var tracking: NSTrackingArea?
 
-    init(image: CGImage, scale: CGFloat) {
+    /// Base image and assets for layers that draw effects over the pixels below them.
+    let renderContext: RenderContext
+
+    init(image: CGImage, scale: CGFloat, assets: ImageAssets = ImageAssets()) {
         self.image = image
         self.scale = scale
+        renderContext = RenderContext(base: image, assets: assets)
         self.cropRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         super.init(frame: CGRect(x: 0, y: 0, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
         wantsLayer = true
@@ -75,6 +81,10 @@ final class CanvasView: NSView {
         cropDim.fillRule = .evenOdd
         cropBorder.fillColor = nil
         cropBorder.strokeColor = NSColor.white.cgColor
+        spotlightLayer.fillRule = .evenOdd
+        spotlightLayer.actions = noActions
+        spotlightLayer.frame = contentLayer.bounds
+        spotlightLayer.isHidden = true
         handlesLayer.fillColor = NSColor.white.cgColor
         handlesLayer.strokeColor = selectionLayer.strokeColor
         for l in [selectionLayer, cropDim, cropBorder, handlesLayer] {
@@ -121,7 +131,7 @@ final class CanvasView: NSView {
 
     /// Selection and crop overlays always sit above the annotations.
     private func addOverlays() {
-        for l in [cropDim, cropBorder, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
+        for l in [spotlightLayer, cropDim, cropBorder, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
     }
 
     /// Dashed outline around the selected annotation (image pixels), or nil to hide it.
@@ -196,7 +206,7 @@ final class CanvasView: NSView {
             if let l = layers[a.id] {
                 l.update(a)
             } else {
-                let l = AnnotationLayer(a, scale: scale)
+                let l = AnnotationLayer(a, scale: scale, context: renderContext)
                 l.container.frame = contentLayer.bounds
                 layers[a.id] = l
             }
@@ -211,6 +221,24 @@ final class CanvasView: NSView {
             cropRect = doc.cropRect
             layoutContent()
         }
+        setSpotlights(doc.annotations, darkness: doc.spotlightDarkness)
+    }
+
+    /// Redraws the shared spotlight dim from every spotlight in `annotations`.
+    func setSpotlights(_ annotations: [Annotation], darkness: Int) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let holes = annotations.compactMap { a -> CGPath? in
+            guard case .spotlight(let r, let oval) = a.shape else { return nil }
+            return oval ? CGPath(ellipseIn: r, transform: nil) : CGPath(rect: r, transform: nil)
+        }
+        guard !holes.isEmpty else { spotlightLayer.isHidden = true; return }
+        let path = CGMutablePath()
+        path.addRect(contentLayer.bounds)
+        holes.forEach { path.addPath($0) }
+        spotlightLayer.path = path
+        spotlightLayer.fillColor = CGColor(gray: 0, alpha: CGFloat(min(max(darkness, 1), 9)) / 10)
+        spotlightLayer.isHidden = false
     }
 
     /// A temporary annotation shown while dragging (only this layer redraws).
@@ -226,7 +254,7 @@ final class CanvasView: NSView {
         if let previewLayer {
             previewLayer.update(a)
         } else {
-            let l = AnnotationLayer(a, scale: scale)
+            let l = AnnotationLayer(a, scale: scale, context: renderContext)
             l.container.frame = contentLayer.bounds
             contentLayer.addSublayer(l.container)
             addOverlays()

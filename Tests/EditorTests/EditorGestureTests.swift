@@ -103,3 +103,28 @@ import Annotations
     drag(e, CGPoint(x: 111, y: 61), CGPoint(x: 210, y: 160))         // grab the bottom-right handle
     #expect(e.editorDocument.annotations.first?.shape == .rect(CGRect(x: 10, y: 10, width: 199, height: 149)))
 }
+
+@Test @MainActor func counterClicksNumberInOrderAndDigitsSetSpotlight() {
+    let e = makeEditor()
+    #expect(key(e, 8, "c") && e.currentTool == .counter)
+    drag(e, CGPoint(x: 50, y: 50), CGPoint(x: 50, y: 50))
+    drag(e, CGPoint(x: 150, y: 50), CGPoint(x: 150, y: 50))
+    let numbers = e.editorDocument.annotations.compactMap { a -> Int? in
+        if case .counter(_, let n) = a.shape { return n } else { return nil }
+    }
+    #expect(numbers == [1, 2])
+    #expect(key(e, 1, "s") && e.currentTool == .spotlight)
+    drag(e, CGPoint(x: 200, y: 100), CGPoint(x: 300, y: 200))
+    #expect(key(e, 26, "7") && e.editorDocument.spotlightDarkness == 7)
+    e.editorUndo(nil)
+    #expect(e.editorDocument.spotlightDarkness == 5)
+}
+
+@Test @MainActor func highlighterUsesItsOwnPalette() {
+    let e = makeEditor()
+    #expect(key(e, 4, "h"))
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 100, y: 30))
+    #expect(e.editorDocument.annotations.first?.style.color == RGBAColor.highlighterPalette[0])
+    e.currentTool = .arrow
+    #expect(e.currentStyle.color == RGBAColor.palette[0])
+}

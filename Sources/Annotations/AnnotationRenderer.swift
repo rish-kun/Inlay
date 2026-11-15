@@ -6,9 +6,27 @@ import Foundation
 /// the text layer uses it (shapes are CAShapeLayers fed the same AnnotationGeometry paths).
 public enum AnnotationRenderer {
     /// `ctx` must already be in image-pixel space with a top-left origin (y down).
-    public static func draw(_ a: Annotation, in ctx: CGContext, scale: CGFloat = 1) {
+    public static func draw(_ a: Annotation, in ctx: CGContext, scale: CGFloat = 1, context: RenderContext? = nil) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
+        switch a.shape {
+        case .spotlight:
+            return   // drawn once for all spotlights by drawSpotlights
+        case .highlight(let r):
+            ctx.setBlendMode(.multiply)
+            ctx.setFillColor(a.style.color.cgColor)
+            ctx.fill(r)
+            return
+        case .counter(let c, let n):
+            let radius = a.style.counterRadius * scale
+            ctx.setFillColor(a.style.color.cgColor)
+            ctx.fillEllipse(in: CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius))
+            let ink = a.style.color.prefersDarkText ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1)
+            drawCentered("\(n)", at: c, fontSize: radius * 1.1, color: ink, in: ctx)
+            return
+        default:
+            break
+        }
         if case .text(let origin, let string) = a.shape {
             let fs = a.style.fontSize * scale
             switch a.style.text {
@@ -43,6 +61,63 @@ public enum AnnotationRenderer {
             ctx.setStrokeColor(a.style.color.cgColor)
             ctx.strokePath()
         }
+    }
+
+    /// The annotation composited over the base image, cropped to its bounds (clamped to the
+    /// image): what the canvas shows for effects that depend on the pixels below them.
+    /// Returns the image and the image-pixel rect it covers.
+    public static func patch(for a: Annotation, context: RenderContext, scale: CGFloat) -> (image: CGImage, rect: CGRect)? {
+        let base = context.base
+        let r = AnnotationGeometry.bounds(a, scale: scale).integral
+            .intersection(CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
+        let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: Int(r.width), height: Int(r.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        // The base, positioned so `r` fills the context (y-up), then the annotation in y-down pixels.
+        ctx.draw(base, in: CGRect(x: -r.minX, y: r.maxY - CGFloat(base.height), width: CGFloat(base.width), height: CGFloat(base.height)))
+        ctx.translateBy(x: 0, y: r.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -r.minX, y: -r.minY)
+        draw(a, in: ctx, scale: scale, context: context)
+        return ctx.makeImage().map { ($0, r) }
+    }
+
+    /// One dim over `imageRect` with a hole per spotlight (even-odd), `darkness` tenths of black.
+    public static func drawSpotlights(_ annotations: [Annotation], darkness: Int, imageRect: CGRect, in ctx: CGContext) {
+        let holes = annotations.compactMap { a -> CGPath? in
+            guard case .spotlight(let r, let oval) = a.shape else { return nil }
+            return oval ? CGPath(ellipseIn: r, transform: nil) : CGPath(rect: r, transform: nil)
+        }
+        guard !holes.isEmpty else { return }
+        let path = CGMutablePath()
+        path.addRect(imageRect)
+        holes.forEach { path.addPath($0) }
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(gray: 0, alpha: CGFloat(min(max(darkness, 1), 9)) / 10))
+        ctx.fillPath(using: .evenOdd)
+        ctx.restoreGState()
+    }
+
+    /// Bold digits centred on `center` (y-down context).
+    private static func drawCentered(_ string: String, at center: CGPoint, fontSize: CGFloat, color: CGColor, in ctx: CGContext) {
+        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, fontSize, nil)!
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
+        let ink = CTLineGetImageBounds(line, nil)
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        ctx.saveGState()
+        // Centre the glyphs' visible box (digits have no descenders) on the point.
+        ctx.translateBy(x: center.x - width / 2, y: center.y + ink.midY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textPosition = .zero
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
     }
 
     /// Arrow heads are solid; rect/oval fills follow the fill mode.

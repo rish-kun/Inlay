@@ -11,8 +11,12 @@ final class AnnotationLayer {
     private let fill = CAShapeLayer()
     private var textLayer: CALayer?
     private var textDrawer: TextDrawer?
+    /// For effects that depend on the pixels below (highlights): the effect pre-composited
+    /// over the base, only as big as the annotation.
+    private var patchLayer: CALayer?
     private(set) var annotation: Annotation
     private let scale: CGFloat
+    private let context: RenderContext?
 
     private static let noActions: [String: any CAAction] = [
         "path": NSNull(), "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
@@ -20,9 +24,10 @@ final class AnnotationLayer {
         "hidden": NSNull(), "contentsScale": NSNull(),
     ]
 
-    init(_ a: Annotation, scale: CGFloat) {
+    init(_ a: Annotation, scale: CGFloat, context: RenderContext? = nil) {
         annotation = a
         self.scale = scale
+        self.context = context
         for l in [container, stroke, fill] { l.actions = Self.noActions }
         container.addSublayer(fill)
         container.addSublayer(stroke)
@@ -46,7 +51,22 @@ final class AnnotationLayer {
     }
 
     private func apply(_ a: Annotation) {
-        if case .text = a.shape {
+        if a.shape.usesPatch, let context {
+            stroke.path = nil
+            fill.path = nil
+            let layer = patchLayer ?? makePatchLayer()
+            if let patch = AnnotationRenderer.patch(for: a, context: context, scale: scale) {
+                layer.contents = patch.image
+                layer.frame = patch.rect
+                layer.isHidden = false
+            } else {
+                layer.isHidden = true
+            }
+            return
+        }
+        patchLayer?.removeFromSuperlayer()
+        patchLayer = nil
+        if a.shape.isDrawnAsBitmap {
             stroke.path = nil
             fill.path = nil
             let layer = textLayer ?? makeTextLayer()
@@ -68,6 +88,15 @@ final class AnnotationLayer {
         fill.fillColor = AnnotationRenderer.fillColor(a).cgColor
     }
 
+    private func makePatchLayer() -> CALayer {
+        let layer = CALayer()
+        layer.actions = Self.noActions
+        layer.magnificationFilter = .nearest
+        container.addSublayer(layer)
+        patchLayer = layer
+        return layer
+    }
+
     private func makeTextLayer() -> CALayer {
         let layer = CALayer()
         layer.actions = Self.noActions
@@ -79,6 +108,25 @@ final class AnnotationLayer {
         textLayer = layer
         textDrawer = drawer
         return layer
+    }
+}
+
+extension Shape {
+    /// Effects that depend on the pixels under them, shown as a pre-composited patch.
+    var usesPatch: Bool {
+        switch self {
+        case .highlight: true
+        default: false
+        }
+    }
+
+    /// Text and counters are drawn by the shared renderer into a layer sized to them;
+    /// everything else is a vector shape layer.
+    var isDrawnAsBitmap: Bool {
+        switch self {
+        case .text, .counter: true
+        default: false
+        }
     }
 }
 

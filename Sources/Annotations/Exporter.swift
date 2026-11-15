@@ -3,6 +3,10 @@ import CoreGraphics
 public enum Exporter {
     /// The crop region of `base` with every annotation drawn on top, at native pixel size.
     public static func render(base: CGImage, document: EditorDocument, scale: CGFloat) -> CGImage? {
+        render(base: base, document: document, scale: scale, assets: ImageAssets())
+    }
+
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets) -> CGImage? {
         let crop = document.cropRect.integral
         let w = Int(crop.width), h = Int(crop.height)
         guard w > 0, h > 0 else { return nil }
@@ -17,9 +21,12 @@ public enum Exporter {
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -crop.minX, y: -crop.minY)
-        for a in document.annotations {
-            AnnotationRenderer.draw(a, in: ctx, scale: scale)
+        let context = RenderContext(base: base, assets: assets)
+        for a in document.annotations where !a.shape.isSpotlight {
+            AnnotationRenderer.draw(a, in: ctx, scale: scale, context: context)
         }
+        AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness,
+                                          imageRect: CGRect(origin: .zero, size: document.imageSize), in: ctx)
         return ctx.makeImage()
     }
 }

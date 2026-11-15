@@ -29,6 +29,12 @@ extension EditorWindowController {
         default:
             break
         }
+        // With the spotlight tool, 1–9 set how dark the spotlight dim is.
+        if mods.isEmpty, currentTool == .spotlight, let ch = event.charactersIgnoringModifiers?.first,
+           let n = ch.wholeNumberValue, (1...9).contains(n) {
+            if n != editorDocument.spotlightDarkness { apply(.spotlightDarkness(old: editorDocument.spotlightDarkness, new: n)) }
+            return true
+        }
         if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch), Self.implemented(.tool(tool)) {
             currentTool = tool
             return true

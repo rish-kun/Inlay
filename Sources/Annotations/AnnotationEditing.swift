@@ -15,9 +15,8 @@ public enum Handle: Hashable, Sendable {
 public enum AnnotationEditing {
     /// The handles a selected annotation shows, with their positions.
     public static func handles(for a: Annotation) -> [(Handle, CGPoint)] {
+        if let box = a.shape.box { return boxHandles(box) }
         switch a.shape {
-        case .rect(let r), .oval(let r):
-            return boxHandles(r)
         case .line(let from, let to):
             return [(.start, from), (.end, to)]
         case .arrow(let from, let to, let control):
@@ -26,7 +25,7 @@ public enum AnnotationEditing {
                 h.append((.control, control ?? CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)))
             }
             return h
-        case .freehand, .text:
+        default:
             return []
         }
     }
@@ -35,9 +34,11 @@ public enum AnnotationEditing {
     /// line ends to 45°.
     public static func reshaped(_ a: Annotation, handle: Handle, to p: CGPoint, constrain: Bool) -> Annotation {
         var out = a
+        if let box = a.shape.box {
+            out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: constrain))
+            return out
+        }
         switch a.shape {
-        case .rect(let r): out.shape = .rect(reshapedBox(r, handle: handle, to: p, square: constrain))
-        case .oval(let r): out.shape = .oval(reshapedBox(r, handle: handle, to: p, square: constrain))
         case .line(let from, let to):
             switch handle {
             case .start: out.shape = .line(from: constrain ? snapped45(from: to, to: p) : p, to: to)
@@ -51,7 +52,7 @@ public enum AnnotationEditing {
             case .control: out.shape = .arrow(from: from, to: to, control: p)
             default: break
             }
-        case .freehand, .text:
+        default:
             break
         }
         return out
@@ -64,10 +65,10 @@ public enum AnnotationEditing {
         switch a.shape {
         case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
         case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
-        case .rect(let r): out.shape = .rect(r.offsetBy(dx: dx, dy: dy))
-        case .oval(let r): out.shape = .oval(r.offsetBy(dx: dx, dy: dy))
+        case .rect, .oval, .highlight, .spotlight: out.shape = a.shape.withBox(a.shape.box!.offsetBy(dx: dx, dy: dy))
         case .freehand(let pts): out.shape = .freehand(pts.map(m))
         case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
+        case .counter(let c, let n): out.shape = .counter(center: m(c), number: n)
         }
         return out
     }

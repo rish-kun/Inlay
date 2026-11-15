@@ -20,6 +20,11 @@ final class OptionsBar: NSView {
                               mode: .selectOne)
     let textStyle = SLSegmentedBar(items: [.init(icon: .textPlain, toolTip: "Plain text"), .init(icon: .textBackground, toolTip: "Text on a background"),
                                            .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
+    let spotlightShape = SLSegmentedBar(items: [.init(icon: .shapeRect, toolTip: "Rectangle"), .init(icon: .shapeOval, toolTip: "Oval")],
+                                        mode: .selectOne)
+    let hint = SLLabel("", style: .small)
+    /// The swatch palette for the current tool (the highlighter has its own).
+    private(set) var palette = RGBAColor.palette
     private let popover = SLPopover()
 
     override init(frame: NSRect) {
@@ -43,13 +48,17 @@ final class OptionsBar: NSView {
             guard let self else { return }
             var s = style; s.arrow = ArrowKind.allCases[i]; changed(s)
         }
+        spotlightShape.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.spotlightOval = i == 1; changed(s)
+        }
         textStyle.onChange = { [weak self] i in
             guard let self else { return }
             var s = style; s.text = TextStyle.allCases[i]; changed(s)
         }
 
         let separator = SLSeparator()
-        let stack = NSStackView(views: [colorSwatch, sizeSlider, arrowKind, lineStyle, fill, textStyle])
+        let stack = NSStackView(views: [colorSwatch, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, hint])
         stack.spacing = 16
         for v in [separator, stack] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -87,8 +96,13 @@ final class OptionsBar: NSView {
         fill.isHidden = !tool.showsFill
         arrowKind.isHidden = tool != .arrow
         textStyle.isHidden = tool != .text
-        colorSwatch.isHidden = tool == .crop
-        sizeSlider.isHidden = tool == .crop
+        spotlightShape.isHidden = tool != .spotlight
+        spotlightShape.selectedIndex = style.spotlightOval ? 1 : 0
+        palette = tool == .highlighter ? RGBAColor.highlighterPalette : RGBAColor.palette
+        hint.text = tool == .spotlight ? "1–9: darkness" : ""
+        hint.isHidden = hint.text.isEmpty
+        colorSwatch.isHidden = !tool.showsColor
+        sizeSlider.isHidden = !tool.showsSize
     }
 
     private func changed(_ s: AnnotationStyle) {
@@ -99,13 +113,13 @@ final class OptionsBar: NSView {
 
     private func togglePalette() {
         if popover.isShown { popover.close(); return }
-        let colors = RGBAColor.palette.map { NSColor(cgColor: $0.cgColor) ?? .black }
-        let palette = SLPaletteView(colors: colors, selected: RGBAColor.palette.firstIndex(of: style.color))
-        palette.onPick = { [weak self] i in
+        let colors = palette.map { NSColor(cgColor: $0.cgColor) ?? .black }
+        let view = SLPaletteView(colors: colors, selected: palette.firstIndex(of: style.color))
+        view.onPick = { [weak self] i in
             guard let self else { return }
-            var s = style; s.color = RGBAColor.palette[i]; changed(s)
+            var s = style; s.color = palette[i]; changed(s)
             popover.close()
         }
-        popover.show(content: palette, relativeTo: colorSwatch, edge: .above)
+        popover.show(content: view, relativeTo: colorSwatch, edge: .above)
     }
 }
