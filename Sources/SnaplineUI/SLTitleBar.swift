@@ -25,21 +25,26 @@ public final class SLTitleBar: NSView {
         }
         bottomLine.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bottomLine)
+        // The centre group yields to a wide leading group rather than capping it at the midline.
+        let centered = center.centerXAnchor.constraint(equalTo: centerXAnchor)
+        centered.priority = .defaultLow
+        // The gaps between groups never hold the window open (the host re-fits its items on resize instead).
+        let gaps = [center.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: 10),
+                    trailing.leadingAnchor.constraint(greaterThanOrEqualTo: center.trailingAnchor, constant: 10)]
+        for g in gaps { g.priority = .init(NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10) }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: SLTheme.titleBarHeight),
             leading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.trafficLightsInset),
             leading.centerYAnchor.constraint(equalTo: centerYAnchor),
-            center.centerXAnchor.constraint(equalTo: centerXAnchor),
+            centered,
             center.centerYAnchor.constraint(equalTo: centerYAnchor),
-            center.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: 10),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: center.trailingAnchor, constant: 10),
             bottomLine.leadingAnchor.constraint(equalTo: leadingAnchor),
             bottomLine.trailingAnchor.constraint(equalTo: trailingAnchor),
             bottomLine.bottomAnchor.constraint(equalTo: bottomAnchor),
             bottomLine.heightAnchor.constraint(equalToConstant: 1),
-        ])
+        ] + gaps)
     }
 
     public required init?(coder: NSCoder) { fatalError("not used") }

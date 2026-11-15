@@ -27,14 +27,34 @@ extension AppDelegate {
             // Image sizes in pixels: small, Shottr's reference (1686x970), large, tall, wide.
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
-            for (name, w, h) in cases {
+            // Plus the medium image in an editor narrowed to 640 pt, with the options bar showing.
+            for (name, w, h) in cases + [("narrow", 1686, 970)] {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
+                if name == "narrow", let win = editor.window {
+                    editor.currentTool = .rectangle
+                    var f = win.frame
+                    f.origin.x += (f.width - 640) / 2
+                    f.size.width = 640
+                    win.setFrame(f, display: true)
+                }
                 try? await Task.sleep(for: .milliseconds(700))
                 if let win = editor.window {
-                    note("editor-\(name) image=\(w)x\(h)px frame=\(win.frame) content=\(win.contentLayoutRect.size)")
+                    note("editor-\(name) image=\(w)x\(h)px frame=\(win.frame) content=\(win.contentLayoutRect.size) "
+                         + "onscreen=\(screen.visibleFrame.contains(win.frame)) \(editor.uxSummary)")
                     if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true) {
                         write(shot, "editor-\(name).png")
+                    }
+                    if name == "narrow" {
+                        // The "…" menu, on its own (only our windows, never what's behind them).
+                        editor.pressToolOverflow()
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if let menu = win.childWindows?.first {
+                            note("overflow-menu frame=\(menu.frame)")
+                            if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false) {
+                                write(shot, "editor-overflow.png")
+                            }
+                        }
                     }
                     win.close()
                 }

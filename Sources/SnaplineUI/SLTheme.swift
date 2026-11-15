@@ -7,8 +7,6 @@ public enum SLTheme {
 
     /// Shottr's red (`clrMain`): selection outlines and errors.
     public static let accent = rgb(0xFF0C01)
-    /// The coral of the wordmark in the editor's title bar.
-    public static let brand = rgb(0xFF8464)
     /// Checkboxes, radio buttons, the selected Settings tab and focus rings follow the
     /// system accent colour, as in Shottr's preferences.
     public static var controlAccent: NSColor { .controlAccentColor }

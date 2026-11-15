@@ -25,7 +25,7 @@ import Testing
     #expect(Tool.crop.toolTip == "Select & Crop (V)")
 }
 
-@Test func toolbarOrderMatchesShottr() {
+@Test func toolbarPutsShottrsMainToolsFirst() {
     let names = EditorToolbar.entries.map { entry -> String in
         switch entry {
         case .tool(let t): t.key.map(String.init) ?? "ruler"
@@ -33,5 +33,7 @@ import Testing
         case .pasteImage: "paste"
         }
     }
-    #expect(names == ["V", "A", "T", "ruler", "R", "K", "D", "M", "add", "B", "H", "S", "C", "O", "L", "paste"])
+    #expect(names == ["V", "A", "T", "ruler", "R", "H", "S", "D", "L", "B", "K", "C", "O", "M", "add", "paste"])
+    // Every tool is reachable from the strip or its overflow.
+    #expect(Tool.allCases.allSatisfy { EditorToolbar.entries.contains(.tool($0)) })
 }

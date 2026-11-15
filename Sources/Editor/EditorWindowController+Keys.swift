@@ -71,7 +71,7 @@ extension EditorWindowController {
             if n != editorDocument.spotlightDarkness { apply(.spotlightDarkness(old: editorDocument.spotlightDarkness, new: n)) }
             return true
         }
-        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch), Self.implemented(.tool(tool)) {
+        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch) {
             currentTool = tool
             return true
         }

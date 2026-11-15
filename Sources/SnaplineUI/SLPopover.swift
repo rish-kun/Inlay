@@ -13,7 +13,9 @@ public final class SLPopover {
 
     public init() {}
 
-    public func show(content: NSView, relativeTo anchor: NSView, edge: Edge = .below) {
+    /// Shows `content` beside `rect` of `anchor` (its bounds when nil). A click on that rect is
+    /// left to the anchor's own handler, so pressing the anchor again can toggle the popover shut.
+    public func show(content: NSView, relativeTo anchor: NSView, rect: NSRect? = nil, edge: Edge = .below) {
         close()
         guard let parent = anchor.window else { return }
         let padding: CGFloat = 6
@@ -34,7 +36,8 @@ public final class SLPopover {
         p.animationBehavior = .none
         p.contentView = chrome
 
-        let anchorOnScreen = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let anchorRect = rect ?? anchor.bounds
+        let anchorOnScreen = parent.convertToScreen(anchor.convert(anchorRect, to: nil))
         var origin = NSPoint(x: anchorOnScreen.minX, y: edge == .below ? anchorOnScreen.minY - frameSize.height - 4 : anchorOnScreen.maxY + 4)
         if let visible = parent.screen?.visibleFrame {
             origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - frameSize.width - 4)
@@ -45,12 +48,13 @@ public final class SLPopover {
         p.orderFront(nil)
         panel = p
 
-        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self, weak anchor] e in
             guard let self, let panel = self.panel else { return e }
             if e.type == .keyDown {
                 if e.keyCode == 53 { self.close(); return nil }
                 return e
             }
+            if let anchor, e.window === anchor.window, anchorRect.contains(anchor.convert(e.locationInWindow, from: nil)) { return e }
             if e.window !== panel { self.close() }
             return e
         } as Any)
