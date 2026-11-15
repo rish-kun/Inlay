@@ -33,6 +33,8 @@ final class OptionsBar: NSView {
     /// The swatch palette for the current tool (the highlighter has its own).
     private(set) var palette = RGBAColor.palette
     private let popover = SLPopover()
+    private let stack = NSStackView()
+    static let horizontalInset: CGFloat = 14
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -70,8 +72,11 @@ final class OptionsBar: NSView {
         }
 
         let separator = SLSeparator()
-        let stack = NSStackView(views: [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint])
+        for v in [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] as [NSView] {
+            stack.addArrangedSubview(v)
+        }
         stack.spacing = 16
+        stack.detachesHiddenViews = true
         for v in [separator, stack] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
@@ -82,7 +87,7 @@ final class OptionsBar: NSView {
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         configure(tool: .arrow, style: style)
@@ -120,6 +125,15 @@ final class OptionsBar: NSView {
         colorSwatch.isHidden = !tool.showsColor
         sizeSlider.isHidden = !tool.showsSize
     }
+
+    /// The width the current tool's controls need, insets included: the narrowest bar that
+    /// shows them all (the editor's minimum width is at least this for every tool).
+    var contentWidth: CGFloat { ceil(stack.fittingSize.width) + 2 * Self.horizontalInset }
+
+    #if SNAPLINE_SELFTEST
+    /// Whether the controls reach past the bar's trailing edge, for the UX report.
+    var clipsControls: Bool { stack.frame.maxX > bounds.maxX - Self.horizontalInset + 0.5 }
+    #endif
 
     private func changed(_ s: AnnotationStyle) {
         style = s

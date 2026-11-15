@@ -44,7 +44,15 @@ public final class SLSegmentedBar: SLControl {
     public let look: Look
     /// Thin vertical lines between segments (Shottr's Copy | Save | Pin).
     public var showsDividers = false { didSet { needsDisplay = true } }
-    private let itemWidth: CGFloat
+    /// Each segment's width; a toolbar may tighten its pitch in a narrow window.
+    public var itemWidth: CGFloat {
+        didSet {
+            guard itemWidth != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            rebuildToolTips()
+            needsDisplay = true
+        }
+    }
     private let iconSide: CGFloat
     public var selectedIndex: Int? { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
@@ -138,14 +146,14 @@ public final class SLSegmentedBar: SLControl {
             SLTheme.controlFill.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         }
-        let enabled = isEnabled, chipSide = SLTheme.toolbarChipSide
+        // The toolbar chip stays square, a point clear of each neighbour at a tight pitch.
+        let enabled = isEnabled, chipSide = min(SLTheme.toolbarChipSide, itemWidth - 2)
         for i in items.indices {
             let rect = rect(forItem: i)
             let selected = mode == .selectOne && selectedIndex == i
             if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
                 let chip = look == .toolbar
                     ? CGRect(x: rect.midX - chipSide / 2, y: rect.midY - chipSide / 2, width: chipSide, height: chipSide)
-                        .intersection(rect.insetBy(dx: 1, dy: 0))
                     : rect.insetBy(dx: selected ? 2 : 1, dy: selected ? 2 : 1)
                 let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - (selected ? 2 : 1)
                 ctx.saveGState()

@@ -6,9 +6,9 @@ import SnaplineUI
 /// The editor's compact top bar, laid out like Shottr's: Copy | Save | Pin · drag-out handle ·
 /// the main tools and a "…" button holding the rest … colour under the cursor, image size and
 /// zoom as two-line readouts. As the window narrows the colour readout gives way first, then
-/// tools move into the overflow down to the core five, and only then the size readout; zoom
-/// always stays (see `fit`). Built from SnaplineUI controls in an `SLTitleBar`, 52 pt tall
-/// with a 32 pt tool pitch like Shottr's.
+/// tools move into the overflow down to five, the bar tightens, Ruler goes, and only then the
+/// size readout; zoom always stays (see `fit`). Built from SnaplineUI controls in an
+/// `SLTitleBar`, 52 pt tall with a 32 pt tool pitch like Shottr's (30 pt when tightened).
 @MainActor
 final class EditorToolbar {
     enum Action: Int { case copy, save, pin }
@@ -29,9 +29,43 @@ final class EditorToolbar {
     /// window hugging Shottr's reference capture (843 pt) still fits every readout.
     /// The rest always live in the overflow.
     nonisolated static let maxInline = 9
-    /// The tools that never leave the bar: Select, Arrow, Text, Ruler and Rectangle (Shottr's
-    /// first five). The window's minimum width keeps room for them, the "…" and the zoom.
-    nonisolated static let minInline = 5
+    /// The tools that never leave the bar: Select, Arrow, Text and Rectangle. Ruler, fifth in
+    /// Shottr's order, is the last to leave. The window's minimum width keeps room for these
+    /// four, the "…" and the zoom.
+    nonisolated static let minInline = 4
+    nonisolated static let actionCount = 3
+
+    /// The entries shown in the bar when `n` fit: the first `n`, except that at the core
+    /// count Ruler gives way to Rectangle.
+    nonisolated static func inlineEntries(_ n: Int) -> [ToolbarEntry] {
+        guard n <= minInline else { return Array(entries.prefix(n)) }
+        return Array(entries.prefix(minInline + 1).filter { $0 != .tool(.ruler) }.prefix(n))
+    }
+
+    /// The bar's spacing: Shottr's, or tightened for a narrow window.
+    struct Metrics: Equatable {
+        var pitch: CGFloat
+        var afterActions: CGFloat
+        var afterHandle: CGFloat
+        /// The least room left between the tools and the readouts.
+        var minGap: CGFloat
+        static let regular = Metrics(pitch: SLTheme.toolbarItemWidth, afterActions: 10, afterHandle: 12, minGap: 10)
+        static let compact = Metrics(pitch: 30, afterActions: 6, afterHandle: 6, minGap: 4)
+
+        /// Everything in the bar but the tool strip and the readouts.
+        var fixedWidth: CGFloat {
+            SLTitleBar.trafficLightsInset + CGFloat(EditorToolbar.actionCount) * pitch + afterActions
+                + DragHandleView.size.width + afterHandle + EditorToolbar.trailingInset + minGap
+        }
+    }
+
+    /// How the bar is laid out at some width.
+    struct Fit: Equatable {
+        var inline: Int
+        /// 0: all readouts; 1: colour and contrast hidden; 2: the size hidden too (zoom always shows).
+        var readoutLevel: Int
+        var metrics: Metrics
+    }
 
     let actions = SLSegmentedBar(items: [
         .init(icon: .copy, toolTip: "Copy (Esc or ⌘C)"),
@@ -52,36 +86,33 @@ final class EditorToolbar {
     private var tool: Tool = .crop
     private var contrastShown = false
     private var barWidth: CGFloat = 0
+    private weak var titleBar: SLTitleBar?
     /// Entries shown in the bar; the "…" item follows them.
-    private(set) var inlineCount = 0
+    private(set) var inlineEntries: [ToolbarEntry] = []
+    var inlineCount: Int { inlineEntries.count }
     /// 0: all readouts; 1: colour and contrast hidden; 2: the size hidden too (zoom always shows).
     private(set) var readoutLevel = 0
-    /// Called when `minimumWidth` changes (the zoom readout's text got wider or narrower).
-    var onMinimumWidthChange: ((CGFloat) -> Void)?
-    private var reportedMinimumWidth: CGFloat = 0
+    private(set) var metrics = Metrics.regular
+    /// The room the zoom readout is given whatever it shows: as wide as its widest text, so
+    /// neither the layout nor the window's minimum width changes with the zoom.
+    private let zoomSlot: CGFloat
     /// The open overflow menu, if any.
     private(set) weak var overflowMenu: SLMenuPanel?
 
-    private static let spacingAfterActions: CGFloat = 10
-    private static let spacingAfterHandle: CGFloat = 12
     /// Space on each side of a readout divider.
     private static let infoSpacing: CGFloat = 10
     private static let swatchSpacing: CGFloat = 6
-    private static let trailingInset: CGFloat = 16
-    /// The least room left between the tools and the readouts.
-    private static let minGap: CGFloat = 10
-    /// Everything in the bar but the tool strip and the readouts.
-    private var fixedWidth: CGFloat {
-        SLTitleBar.trafficLightsInset + actions.intrinsicContentSize.width + Self.spacingAfterActions
-            + DragHandleView.size.width + Self.spacingAfterHandle + Self.trailingInset + Self.minGap
-    }
+    /// `SLTitleBar`'s inset after its trailing group.
+    nonisolated static let trailingInset: CGFloat = 16
 
     init() {
+        // The scroll view zooms from 10% to 1600%, and the readout's digits all have one width.
+        zoomSlot = SLInfoItem(value: "1600%", caption: "Zoom").intrinsicContentSize.width
         actions.showsDividers = true
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
         tools.onChange = { [weak self] i in
             guard let self else { return }
-            if i < inlineCount { perform(Self.entries[i]) } else { showOverflow() }
+            if i < inlineCount { perform(inlineEntries[i]) } else { showOverflow() }
             select(tool)
         }
         swatch.isEnabled = false
@@ -98,8 +129,8 @@ final class EditorToolbar {
         for d in dividers { d.heightAnchor.constraint(equalToConstant: 26).isActive = true }
         applyReadoutLevel()
         let bar = SLTitleBar.install(in: window, leading: [actions, dragHandle, tools], center: [], trailing: [info])
-        bar.leadingStack.setCustomSpacing(Self.spacingAfterActions, after: actions)
-        bar.leadingStack.setCustomSpacing(Self.spacingAfterHandle, after: dragHandle)
+        titleBar = bar
+        applyMetrics()
         return bar
     }
 
@@ -113,10 +144,10 @@ final class EditorToolbar {
 
     func select(_ tool: Tool) {
         self.tool = tool
-        let i = Self.entries.firstIndex(of: .tool(tool)) ?? 0
         // A tool living in the overflow lights up the "…" button, which then shows that tool.
-        tools.selectedIndex = min(i, inlineCount)
-        let more: SLSegmentedBar.Item = i >= inlineCount
+        let i = inlineEntries.firstIndex(of: .tool(tool)) ?? inlineCount
+        tools.selectedIndex = i
+        let more: SLSegmentedBar.Item = i == inlineCount
             ? .init(icon: tool.icon, toolTip: "More Tools (\(tool.title))", showsChevron: true)
             : .init(icon: .more, toolTip: "More Tools")
         if tools.items.last != more { tools.items[tools.items.count - 1] = more }
@@ -131,25 +162,35 @@ final class EditorToolbar {
     }
 
     /// The narrowest bar that still shows the core tools, the "…" button and the zoom
-    /// readout: the editor window's minimum width.
+    /// readout: the editor window's minimum width. It never changes: the zoom has a fixed slot.
     var minimumWidth: CGFloat {
-        (fixedWidth + CGFloat(Self.minInline + 1) * SLTheme.toolbarItemWidth + readoutWidths()[2]).rounded(.up)
+        Self.requiredWidth(inline: Self.minInline, metrics: .compact, readout: zoomSlot).rounded(.up)
     }
 
     private func refit() {
         guard barWidth > 0 else { return }
-        let f = Self.fit(available: barWidth - fixedWidth, itemWidth: SLTheme.toolbarItemWidth,
-                         readoutWidths: readoutWidths(), maxInline: Self.maxInline, minInline: Self.minInline)
+        let f = Self.fit(width: barWidth, readoutWidths: readoutWidths(), maxInline: Self.maxInline, minInline: Self.minInline)
         if f.inline != inlineCount { setInline(f.inline) }
+        if f.metrics != metrics {
+            metrics = f.metrics
+            applyMetrics()
+        }
         readoutLevel = f.readoutLevel
         applyReadoutLevel()
     }
 
     private func setInline(_ n: Int) {
         overflow.close()
-        inlineCount = n
-        tools.items = Self.entries.prefix(n).map(\.item) + [.init(icon: .more, toolTip: "More Tools")]
+        inlineEntries = Self.inlineEntries(n)
+        tools.items = inlineEntries.map(\.item) + [.init(icon: .more, toolTip: "More Tools")]
         select(tool)
+    }
+
+    private func applyMetrics() {
+        actions.itemWidth = metrics.pitch
+        tools.itemWidth = metrics.pitch
+        titleBar?.leadingStack.setCustomSpacing(metrics.afterActions, after: actions)
+        titleBar?.leadingStack.setCustomSpacing(metrics.afterHandle, after: dragHandle)
     }
 
     /// The readouts' widths at each level (all; size and zoom; zoom), widest first.
@@ -157,8 +198,8 @@ final class EditorToolbar {
         let divider = 2 * Self.infoSpacing + 1   // a divider and the space on each side
         var color = swatch.intrinsicContentSize.width + Self.swatchSpacing + colorInfo.intrinsicContentSize.width
         if contrastShown { color += divider + contrastInfo.intrinsicContentSize.width }
-        let size = sizeInfo.intrinsicContentSize.width, zoom = zoomInfo.intrinsicContentSize.width
-        return [color + divider + size + divider + zoom, size + divider + zoom, zoom]
+        let size = sizeInfo.intrinsicContentSize.width
+        return [color + divider + size + divider + zoomSlot, size + divider + zoomSlot, zoomSlot]
     }
 
     private func applyReadoutLevel() {
@@ -174,24 +215,32 @@ final class EditorToolbar {
         }
     }
 
-    /// How a bar with `available` points for its tools and readouts degrades: everything shows
-    /// when it fits; otherwise the colour readout goes, then tools move into the overflow one
-    /// by one down to `minInline`, and only then does the size readout go. The zoom readout,
-    /// the "…" item and the first `minInline` tools always show (the window's minimum width
-    /// keeps room for them). `readoutWidths` are per level, as from `readoutWidths()`.
-    nonisolated static func fit(available: CGFloat, itemWidth: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int)
-        -> (inline: Int, readoutLevel: Int) {
-        if CGFloat(maxInline + 1) * itemWidth + readoutWidths[0] <= available { return (maxInline, 0) }
-        let n = Int(((available - readoutWidths[1]) / itemWidth).rounded(.down)) - 1
-        if n >= minInline { return (min(maxInline, n), 1) }
-        return (minInline, 2)
+    /// The bar width a layout needs: the fixed parts, `inline` tools and "…", and `readout`.
+    nonisolated static func requiredWidth(inline: Int, metrics: Metrics, readout: CGFloat) -> CGFloat {
+        metrics.fixedWidth + CGFloat(inline + 1) * metrics.pitch + readout
+    }
+
+    /// How a bar `width` wide degrades: everything shows when it fits; otherwise the colour
+    /// readout goes, then tools move into the overflow one by one down to `minInline + 1`, then
+    /// the bar tightens its pitch and spacing, then Ruler goes (down to `minInline`), and only
+    /// then does the size readout go. The zoom readout, the "…" item and the `minInline` core
+    /// tools always show (the window's minimum width keeps room for them). `readoutWidths` are
+    /// per level, as from `readoutWidths()`.
+    nonisolated static func fit(width: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int) -> Fit {
+        let regular = [Fit(inline: maxInline, readoutLevel: 0, metrics: .regular)]
+            + stride(from: maxInline, through: minInline + 1, by: -1).map { Fit(inline: $0, readoutLevel: 1, metrics: .regular) }
+        let compact = [Fit(inline: minInline + 1, readoutLevel: 1, metrics: .compact), Fit(inline: minInline, readoutLevel: 1, metrics: .compact)]
+        let narrowest = Fit(inline: minInline, readoutLevel: 2, metrics: .compact)
+        return (regular + compact).first {
+            requiredWidth(inline: $0.inline, metrics: $0.metrics, readout: readoutWidths[$0.readoutLevel]) <= width
+        } ?? narrowest
     }
 
     // MARK: Overflow
 
     private func showOverflow() {
         if overflow.isShown { overflow.close(); return }
-        let rows: [SLMenuPanel.Row] = Self.entries.dropFirst(inlineCount).map { entry in
+        let rows: [SLMenuPanel.Row] = Self.entries.filter { !inlineEntries.contains($0) }.map { entry in
             .item(title: entry.title, icon: entry.icon, shortcut: entry.shortcut, checked: entry == .tool(tool) ? true : nil) { [weak self] in
                 self?.perform(entry)
             }
@@ -226,18 +275,12 @@ final class EditorToolbar {
             swatch.color = NSColor(cgColor: color.cgColor) ?? .black
             colorInfo.value = hex
         }
-        let sizeText = "\(Int(size.width))×\(Int(size.height))px", zoomText = "\(Int((zoom * 100).rounded()))%"
-        // Only these change width enough to matter; re-fit when they do, not on every hover.
-        let refits = sizeText != sizeInfo.value || zoomText.count != zoomInfo.value.count
+        let sizeText = "\(Int(size.width))×\(Int(size.height))px"
+        // Only the size changes the layout (the zoom has a fixed slot); re-fit when it does, not on every hover.
+        let refits = sizeText != sizeInfo.value
         sizeInfo.value = sizeText
-        zoomInfo.value = zoomText
-        guard refits else { return }
-        refit()
-        let minimum = minimumWidth
-        if minimum != reportedMinimumWidth {
-            reportedMinimumWidth = minimum
-            onMinimumWidthChange?(minimum)
-        }
+        zoomInfo.value = "\(Int((zoom * 100).rounded()))%"
+        if refits { refit() }
     }
 }
 
@@ -300,7 +343,7 @@ extension Tool {
 @MainActor
 final class DragHandleView: SLControl {
     var onDragStart: ((NSEvent) -> Void)?
-    static let size = NSSize(width: 34, height: SLTheme.toolbarChipSide)
+    nonisolated static let size = NSSize(width: 34, height: SLTheme.toolbarChipSide)
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))

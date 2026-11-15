@@ -86,6 +86,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var canvasToBackdropBar: NSLayoutConstraint?
     /// How much the window grew to make room for a bottom bar; given back when the bar goes.
     private var heightAddedForBar: CGFloat = 0
+    /// The user sized the window by hand: an image that overflows it stays that way.
+    private var userResized = false
+    /// The zoom the editor last chose itself (opening, or fitting after a crop): any other
+    /// zoom is the user's.
+    private var autoMagnification: CGFloat = 1
+    /// Set while a change that re-zooms the image afterwards shows or hides a bar.
+    private var deferBarFit = false
     var wallpaperLoading = false
     var wallpaperUnavailable = false
     let topBar = EditorToolbar()
@@ -155,9 +162,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window.isReleasedWhenClosed = false
         // No zoom-in animation: the editor should be there the moment the selection ends.
         window.animationBehavior = .none
-        window.minSize = EditorWindowSizing.minSize   // the toolbar moves tools into its overflow to fit
         super.init(window: window)
         window.delegate = self
+        // As narrow as the toolbar's core tools, "…" and zoom readout allow (it moves the rest
+        // into its overflow); fixed, so the window never resizes itself as the zoom changes.
+        window.minSize = CGSize(width: max(EditorWindowSizing.minSize.width, topBar.minimumWidth), height: EditorWindowSizing.minSize.height)
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("  init: window built")
         #endif
@@ -219,6 +228,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let b = builtBackdropBar { return b }
         let b = BackdropBar()
         canvasToBackdropBar = installBottomBar(b)
+        b.fit(width: window?.frame.width ?? 0)   // re-fitted on every resize too
         b.onChange = { [weak self] backdrop, final in self?.backdropEdited(backdrop, final: final) }
         b.onRemove = { [weak self] in self?.removeBackdrop() }
         if let backdrop = editorDocument.backdrop { b.configure(backdrop) }
@@ -242,7 +252,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// The height of the bar showing under the canvas (0 when none is).
     private var bottomBarHeight: CGFloat {
-        if builtBackdropBar?.isHidden == false { return BackdropBar.height }
+        if let b = builtBackdropBar, !b.isHidden { return b.barHeight }
         if builtOptionsBar?.isHidden == false { return OptionsBar.height }
         return 0
     }
@@ -256,29 +266,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if backdropMode { backdropBar.isHidden = false } else { builtBackdropBar?.isHidden = true }
         for c in [canvasToEdge, canvasToBar, canvasToBackdropBar] { c?.isActive = false }
         (backdropMode ? canvasToBackdropBar : show ? canvasToBar : canvasToEdge)?.isActive = true
-        if bottomBarHeight != oldHeight { fitHeightToBottomBar() }
+        if bottomBarHeight != oldHeight, !deferBarFit { fitHeightToBottomBar() }
     }
 
     /// A bar appearing under the canvas grows the window downwards (up, at the screen's
-    /// bottom) by as much as the image then needs, when the screen has room, instead of
-    /// scrolling the image; the window gives that height back when the bar goes.
+    /// bottom) by as much as the image then needs, within the screen's inset, instead of
+    /// scrolling the image; a shorter bar (or none) gives the surplus back. An image the user
+    /// already zoomed or sized past the window gets no growth. See `EditorWindowSizing.barGrowth`.
     private func fitHeightToBottomBar() {
         guard let window, window.isVisible, !window.inLiveResize, !window.styleMask.contains(.fullScreen) else { return }
         let visible = window.screen?.visibleFrame ?? window.frame
         let frame = window.frame
-        let height: CGFloat
-        if bottomBarHeight > 0 {
-            let grow = EditorWindowSizing.growth(frame: frame, imageHeight: canvas.bounds.height * scrollView.magnification,
-                                                 chromeHeight: SLTheme.titleBarHeight + bottomBarHeight, visibleFrame: visible)
-            guard grow > 0 else { return }
-            heightAddedForBar += grow
-            height = frame.height + grow
-        } else {
-            guard heightAddedForBar > 0 else { return }
-            height = max(window.minSize.height, frame.height - heightAddedForBar)
-            heightAddedForBar = 0
-        }
-        window.setFrame(EditorWindowSizing.resized(frame, toHeight: height, in: visible), display: true)
+        let base = frame.height - heightAddedForBar
+        let userSized = userResized || abs(scrollView.magnification - autoMagnification) > 0.001
+        heightAddedForBar = EditorWindowSizing.barGrowth(baseHeight: base, imageHeight: canvas.bounds.height * scrollView.magnification,
+                                                         barHeight: bottomBarHeight, titleHeight: SLTheme.titleBarHeight,
+                                                         maxHeight: visible.height - 2 * EditorWindowSizing.screenInset, userSized: userSized)
+        let height = max(window.minSize.height, base + heightAddedForBar)
+        guard height != frame.height else { return }
+        window.setFrame(EditorWindowSizing.resized(frame, toHeight: height, in: visible.insetBy(dx: 0, dy: EditorWindowSizing.screenInset)),
+                        display: true)
     }
 
     private func wire() {
@@ -293,7 +300,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         topBar.onTool = { [weak self] tool in self?.currentTool = tool }
         topBar.onAddCapture = { [weak self] in self?.addCaptureFromScreen() }
         topBar.onPasteImage = { [weak self] in self?.pasteImage(nil) }
-        topBar.onMinimumWidthChange = { [weak self] w in self?.applyMinimumWidth(w) }
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
@@ -314,13 +320,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let chrome = SLTheme.titleBarHeight + bottomBarHeight
-        // The window may get no narrower than the toolbar's core tools, "…" and zoom readout.
         updateInfo()
-        applyMinimumWidth(topBar.minimumWidth)
         let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible, minSize: window.minSize)
         window.setFrame(layout.frame, display: false)
         topBar.fit(width: layout.frame.width)
         scrollView.magnification = layout.magnification
+        autoMagnification = layout.magnification
         magnificationChanged()
 
         Self.openCount += 1
@@ -346,34 +351,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     public func windowDidResize(_ notification: Notification) {
-        if let window { topBar.fit(width: window.frame.width) }
+        guard let window else { return }
+        topBar.fit(width: window.frame.width)
+        // The backdrop bar re-flows its rows; a change in its height re-fits the window.
+        if let b = builtBackdropBar, b.fit(width: window.frame.width), !b.isHidden { fitHeightToBottomBar() }
     }
 
-    /// The user sized the window: it's theirs now, so a bar going away doesn't shrink it.
-    public func windowWillStartLiveResize(_ notification: Notification) { heightAddedForBar = 0 }
-
-    /// Keeps `window.minSize` at what the toolbar needs (it changes with the zoom readout's
-    /// text), widening an open window that has become narrower than that.
-    func applyMinimumWidth(_ toolbarMinimum: CGFloat) {
-        guard let window else { return }
-        let width = max(EditorWindowSizing.minSize.width, toolbarMinimum)
-        guard window.minSize.width != width else { return }
-        window.minSize = CGSize(width: width, height: EditorWindowSizing.minSize.height)
-        guard window.isVisible, window.frame.width < width else { return }
-        let visible = window.screen?.visibleFrame ?? window.frame
-        var f = window.frame.insetBy(dx: (window.frame.width - width) / 2, dy: 0)
-        f.origin.x = min(max(f.minX, visible.minX), visible.maxX - f.width)
-        window.setFrame(f, display: true)
+    /// The user sized the window: it's theirs now, so a bar going away doesn't shrink it, nor
+    /// does one appearing grow it past an image that already overflows.
+    public func windowWillStartLiveResize(_ notification: Notification) {
+        heightAddedForBar = 0
+        userResized = true
     }
 
     #if SNAPLINE_SELFTEST
-    /// Zoom and toolbar state, for the UX report.
+    /// Zoom, toolbar and bottom-bar state, for the UX report.
     public var uxSummary: String {
         let v = visibleImageRect
-        return String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readout-level=%d min-width=%.0f visible-image=(%.0f,%.0f %.0fx%.0f)",
-                      scrollView.magnification, topBar.inlineCount, topBar.overflowCount, topBar.readoutLevel,
-                      window?.minSize.width ?? 0, v.minX, v.minY, v.width, v.height)
+        var bar = "none"
+        if let b = builtBackdropBar, !b.isHidden {
+            bar = String(format: "backdrop h=%.0f rows=%d sliders=%@ clips=%@", b.barHeight, b.rows, b.collapsed ? "picker" : "all", b.clipsControls ? "YES" : "no")
+        } else if let b = builtOptionsBar, !b.isHidden {
+            bar = String(format: "options h=%.0f needs=%.0f clips=%@", OptionsBar.height, b.contentWidth, b.clipsControls ? "YES" : "no")
+        }
+        return String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readout-level=%d pitch=%.0f min-width=%.0f visible-image=(%.0f,%.0f %.0fx%.0f) bar=%@",
+                      scrollView.magnification, topBar.inlineCount, topBar.overflowCount, topBar.readoutLevel, topBar.metrics.pitch,
+                      window?.minSize.width ?? 0, v.minX, v.minY, v.width, v.height, bar)
     }
+
+    /// Zooms as ⌘+ does, to `m`, for the UX snapshots.
+    public func zoomForSelfTest(_ m: CGFloat) { setZoom(m) }
 
     /// Presses the toolbar's "…" button, for the UX snapshots.
     public func pressToolOverflow() { topBar.tools.press(at: topBar.inlineCount) }
@@ -435,8 +442,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func toolChanged() {
         finishTextEditing()
         if currentTool == .backdrop, editorDocument.backdrop == nil {
+            deferBarFit = true
             apply(.backdrop(old: nil, new: preferences.lastBackdrop ?? .default))
-            zoomToFit(nil)
+            deferBarFit = false
+            showWholeImage()
         }
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
@@ -808,11 +817,27 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func zoomOut(_ sender: Any?) { setZoom(scrollView.magnification / 1.25) }
     @objc func zoomToActualSize(_ sender: Any?) { setZoom(1) }
 
+    /// Zooms to show the whole image at up to 100% in the window's width and as tall as the
+    /// screen allows (the window's height, if the user sized it), then fits the window's height
+    /// to it: for a change of the image's size, such as a backdrop going on or off.
+    func showWholeImage() {
+        guard let window else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let visible = window.screen?.visibleFrame ?? window.frame
+        let maxHeight = userResized ? window.frame.height : visible.height - 2 * EditorWindowSizing.screenInset
+        setZoom(EditorWindowSizing.zoomToShow(canvas.bounds.size, width: window.frame.width, maxHeight: maxHeight,
+                                              chromeHeight: SLTheme.titleBarHeight + bottomBarHeight))
+        autoMagnification = scrollView.magnification
+        fitHeightToBottomBar()
+    }
+
     @objc func zoomToFit(_ sender: Any?) {
-        // Bars may just have appeared or gone: measure the scroll view after layout.
+        // Bars may just have appeared or gone: measure the scroll view after layout. The image
+        // keeps the canvas margin on every side, as when the editor opened.
         window?.contentView?.layoutSubtreeIfNeeded()
-        let visible = scrollView.contentSize, img = canvas.bounds.size
-        setZoom(min(visible.width / img.width, visible.height / img.height))
+        let m = 2 * EditorWindowSizing.margin, visible = scrollView.contentSize, img = canvas.bounds.size
+        setZoom(min((visible.width - m) / img.width, (visible.height - m) / img.height))
+        autoMagnification = scrollView.magnification
     }
 
     /// Fits the given image-pixel rect (selection or pending crop); no-op without one.
