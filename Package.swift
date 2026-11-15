@@ -15,7 +15,7 @@ let package = Package(
         .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Recognition"], swiftSettings: settings),
         // Shottr-style custom-drawn controls; AppKit only.
         .target(name: "SnaplineUI", swiftSettings: settings),
-        .target(name: "Overlay", dependencies: ["Capture", "Imaging"], swiftSettings: settings),
+        .target(name: "Overlay", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Annotations", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Imaging", swiftSettings: settings),

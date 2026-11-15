@@ -43,4 +43,16 @@ enum OverlayGeometry {
         if y < b.minY { y = sel.minY + gap }
         return CGRect(x: x, y: y, width: s.width, height: s.height)
     }
+
+    /// `r` grown outward to whole device pixels at `scale`: the same pixels `ScreenGeometry.pixelRect` copies.
+    static func pixelAligned(_ r: CGRect, scale s: CGFloat) -> CGRect {
+        let minX = (r.minX * s).rounded(.down) / s, minY = (r.minY * s).rounded(.down) / s
+        let maxX = (r.maxX * s).rounded(.up) / s, maxY = (r.maxY * s).rounded(.up) / s
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// `p` moved to the nearest device-pixel corner at `scale`.
+    static func pixelSnapped(_ p: CGPoint, scale s: CGFloat) -> CGPoint {
+        CGPoint(x: (p.x * s).rounded() / s, y: (p.y * s).rounded() / s)
+    }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Imaging
+import SnaplineUI
 
 /// Pixel magnifier: shows the frozen image itself through `contentsRect`, so a mouse
 /// move only changes a rect — nothing is cropped or copied per move.
@@ -12,13 +13,14 @@ final class LoupeLayer {
 
     private let zoom = CALayer()
     private let centerBox = CALayer()
+    private let centerRing = CALayer()
     private let label = CATextLayer()
     private var imageSize: CGSize = .zero
 
     init() {
         layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "frame": NSNull()]
         layer.bounds = CGRect(origin: .zero, size: Self.size)
-        layer.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
+        layer.backgroundColor = SLTheme.hudBackground.cgColor
         layer.cornerRadius = 8
         layer.masksToBounds = true
         layer.borderColor = NSColor(white: 1, alpha: 0.6).cgColor
@@ -29,17 +31,22 @@ final class LoupeLayer {
         zoom.actions = ["contentsRect": NSNull(), "contents": NSNull()]
         layer.addSublayer(zoom)
 
+        // The centre pixel's box: white inside a dark ring, visible on light and dark pixels alike.
         let cell = Self.zoomSide / 15
         centerBox.frame = CGRect(x: 7 * cell, y: Self.labelHeight + 7 * cell, width: cell, height: cell)
         centerBox.borderColor = NSColor.white.cgColor
         centerBox.borderWidth = 1
+        centerRing.frame = centerBox.frame.insetBy(dx: -1, dy: -1)
+        centerRing.borderColor = NSColor(white: 0, alpha: 0.6).cgColor
+        centerRing.borderWidth = 1
+        layer.addSublayer(centerRing)
         layer.addSublayer(centerBox)
 
         label.frame = CGRect(x: 0, y: 3, width: Self.zoomSide, height: 14)
         label.fontSize = 11
         label.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
         label.alignmentMode = .center
-        label.foregroundColor = NSColor.white.cgColor
+        label.foregroundColor = SLTheme.hudText.cgColor
         label.actions = ["string": NSNull()]
         layer.addSublayer(label)
     }
@@ -64,6 +71,6 @@ final class LoupeLayer {
     func show(pixel: CGPoint, hex: String) {
         guard imageSize != .zero else { return }
         zoom.contentsRect = OverlayGeometry.loupeContentsRect(cursorPixel: pixel, imageSize: imageSize)
-        label.string = hex
+        if label.string as? String != hex { label.string = hex }   // re-renders the text only when it changes
     }
 }
