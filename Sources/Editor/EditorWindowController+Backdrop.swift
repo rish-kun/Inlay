@@ -26,7 +26,7 @@ extension EditorWindowController {
     /// time a wallpaper backdrop is used. Falls back to a plain fill if it can't be read
     /// (dynamic and aerial wallpapers aren't plain images).
     func loadWallpaperIfNeeded(for b: Backdrop) {
-        guard case .wallpaper(let blur) = b.fill, canvas.wallpaper == nil, !wallpaperLoading else { return }
+        guard case .wallpaper(let blur) = b.fill, canvas.wallpaper == nil, !wallpaperLoading, !wallpaperUnavailable else { return }
         guard let screen = window?.screen ?? NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return }
         wallpaperLoading = true
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -38,6 +38,7 @@ extension EditorWindowController {
             await MainActor.run {
                 guard let self else { return }
                 self.wallpaperLoading = false
+                self.wallpaperUnavailable = image == nil   // don't re-read it on every slider tick
                 self.canvas.wallpaper = image
             }
         }

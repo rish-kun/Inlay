@@ -42,6 +42,9 @@ public enum AnnotationEditing {
                 // Images keep their proportions unless Shift frees them.
                 let aspect = constrain || box.height == 0 ? nil : box.width / box.height
                 out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: false, aspect: aspect))
+            case .conceal(_, let mode, _):
+                // Words under the new area are found again (stale boxes would leave new text readable).
+                out.shape = .conceal(reshapedBox(box, handle: handle, to: p, square: constrain), mode: mode, regions: [])
             default:
                 out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: constrain))
             }

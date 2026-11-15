@@ -32,7 +32,8 @@ public enum Recognizer {
     /// Text (accurate, falling back to fast after `timeout`) and 2D codes, in parallel.
     /// `language` is a BCP-47 code, or nil to detect it automatically.
     public static func recognize(_ image: CGImage, language: String?, timeout: Duration = .seconds(3)) async -> RecognitionResult {
-        async let codes = barcodes(image)
+        // Codes get the same guard: their model also compiles on first use.
+        async let codes = withTimeout(timeout, primary: { await barcodes(image) }, fallback: { [] })
         let lines = await withTimeout(timeout,
                                       primary: { try? await text(image, level: .accurate, language: language) },
                                       fallback: { (try? await text(image, level: .fast, language: language)) ?? [] })
@@ -40,13 +41,12 @@ public enum Recognizer {
     }
 
     /// One box per word inside `rect` (image pixels), for the text-only conceal modes.
-    /// Uses the accurate model: the fast one misses small text, which would leak it.
-    public static func wordBoxes(_ image: CGImage, in rect: CGRect, timeout: Duration = .seconds(3)) async -> [CGRect] {
+    /// Accurate model only, however long its first compile takes: the fast one misses small
+    /// text, which would leave it readable in a "redacted" image.
+    public static func wordBoxes(_ image: CGImage, in rect: CGRect) async -> [CGRect] {
         let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isNull, r.width >= 4, r.height >= 4, let crop = image.cropping(to: r) else { return [] }
-        let words = await withTimeout(timeout,
-                                      primary: { try? await wordRects(crop, level: .accurate) },
-                                      fallback: { (try? await wordRects(crop, level: .fast)) ?? [] })
+        let words = (try? await wordRects(crop, level: .accurate)) ?? []
         return words.map { $0.offsetBy(dx: r.minX, dy: r.minY).intersection(r) }.filter { !$0.isNull && !$0.isEmpty }
     }
 
@@ -84,6 +84,9 @@ public enum Recognizer {
         var req = RecognizeTextRequest()
         req.recognitionLevel = level
         req.usesLanguageCorrection = true
+        // The fast model's default ignores text under ~1/32 of the image height: on a full
+        // Retina screen that's nearly everything (1 line found vs 44 at this setting).
+        if level == .fast { req.minimumTextHeightFraction = 0.005 }
         let wanted = language.map { Locale.Language(identifier: $0) }
         // The chosen language may not exist for this level; detect automatically then.
         if let wanted, req.supportedRecognitionLanguages.contains(wanted) {

@@ -3,6 +3,9 @@ import AppShell
 import Capture
 import Recognition
 
+// Writing to a helper that died must be an error, not the end of Snapline.
+signal(SIGPIPE, SIG_IGN)
+
 // OCR runs in a short-lived copy of this binary so Vision's memory never stays in the app.
 if CommandLine.arguments.contains("--ocr-helper") { OCRProcess.serveAndExit() }
 

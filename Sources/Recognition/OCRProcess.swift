@@ -22,30 +22,41 @@ public enum OCRProcess {
         var words: [CGRect] = []
     }
 
-    /// Text and codes in `image`; in-process if the helper can't be started.
+    enum Outcome {
+        /// No helper possible (not running from an app bundle, e.g. tests): work in-process.
+        case unavailable
+        /// The helper failed, hung (stopped after the time limit) or answered garbage.
+        case failed
+        case reply(Reply)
+    }
+
+    /// Text and codes in `image`; in-process only if no helper can exist.
     public static func recognize(_ image: CGImage, language: String?) async -> RecognitionResult {
-        guard let reply = await run(Header(kind: .text, width: image.width, height: image.height, language: language), image: image) else {
-            return await Recognizer.recognize(image, language: language)
+        switch await run(Header(kind: .text, width: image.width, height: image.height, language: language), image: image, limit: .seconds(60)) {
+        case .unavailable: return await Recognizer.recognize(image, language: language)
+        case .failed: return RecognitionResult(lines: [], codes: [])
+        case .reply(let reply): return RecognitionResult(lines: reply.lines.map { TextLine(text: $0.text, box: $0.box) }, codes: reply.codes)
         }
-        return RecognitionResult(lines: reply.lines.map { TextLine(text: $0.text, box: $0.box) }, codes: reply.codes)
     }
 
     /// Word boxes inside `rect` of `image` (image pixels); only that region is sent.
     public static func wordBoxes(_ image: CGImage, in rect: CGRect) async -> [CGRect] {
         let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isNull, r.width >= 4, r.height >= 4, let crop = image.cropping(to: r) else { return [] }
-        guard let reply = await run(Header(kind: .words, width: crop.width, height: crop.height, language: nil), image: crop) else {
-            return await Recognizer.wordBoxes(image, in: rect)
+        // A first-time accurate-model compile can take a while; allow for it.
+        switch await run(Header(kind: .words, width: crop.width, height: crop.height, language: nil), image: crop, limit: .seconds(120)) {
+        case .unavailable: return await Recognizer.wordBoxes(image, in: rect)
+        case .failed: return []
+        case .reply(let reply): return reply.words.map { $0.offsetBy(dx: r.minX, dy: r.minY) }
         }
-        return reply.words.map { $0.offsetBy(dx: r.minX, dy: r.minY) }
     }
 
     // MARK: Client
 
-    private static func run(_ header: Header, image: CGImage) async -> Reply? {
-        guard let exe = Bundle.main.executableURL, Bundle.main.bundleURL.pathExtension == "app",
-              let request = Request(header, image: image) else { return nil }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Reply?, Never>) in
+    private static func run(_ header: Header, image: CGImage, limit: Duration) async -> Outcome {
+        guard let exe = Bundle.main.executableURL, Bundle.main.bundleURL.pathExtension == "app" else { return .unavailable }
+        guard let request = Request(header, image: image) else { return .failed }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Outcome, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 p.executableURL = exe
@@ -54,7 +65,10 @@ public enum OCRProcess {
                 p.standardInput = input
                 p.standardOutput = output
                 p.standardError = FileHandle.nullDevice
-                do { try p.run() } catch { cont.resume(returning: nil); return }
+                do { try p.run() } catch { cont.resume(returning: .failed); return }
+                // A hung helper is stopped; its closed pipe then ends the read below.
+                let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(limit.components.seconds * 1000)), execute: watchdog)
                 // Write on another thread so a full pipe can't deadlock with our read.
                 DispatchQueue.global(qos: .userInitiated).async {
                     request.write(to: input.fileHandleForWriting)
@@ -67,8 +81,9 @@ public enum OCRProcess {
                     buffer.append(chunk)
                     if buffer.contains(UInt8(ascii: "\n")) { break }
                 }
+                watchdog.cancel()
                 let line = buffer.split(separator: UInt8(ascii: "\n"), maxSplits: 1).first.map { Data($0) } ?? Data()
-                cont.resume(returning: try? JSONDecoder().decode(Reply.self, from: line))
+                cont.resume(returning: (try? JSONDecoder().decode(Reply.self, from: line)).map { .reply($0) } ?? .failed)
             }
         }
     }

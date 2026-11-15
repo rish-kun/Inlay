@@ -115,7 +115,12 @@ public final class CaptureCoordinator {
             AccessibilityPrompt.show { [weak self] in Task { await self?.perform(.manualScrolling) } }
             return
         }
-        guard case .area(_, let d, let localRect) = await overlay.run(mode: .area, showsCursor: false, triggeredAt: triggeredAt) else { return }
+        let d: DisplayInfo, localRect: CGRect
+        switch await overlay.run(mode: .area, showsCursor: false, triggeredAt: triggeredAt) {
+        case .area(_, let display, let rect): (d, localRect) = (display, rect)
+        case .failed(let e): handle(e); return
+        default: return
+        }
         let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
         let region = ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight)
         // Let the overlay leave the screen before filming starts.

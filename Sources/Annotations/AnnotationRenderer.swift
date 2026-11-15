@@ -152,6 +152,28 @@ public enum AnnotationRenderer {
         ctx.restoreGState()
     }
 
+    /// What the canvas shows for an annotation that depends on the pixels under it (blur,
+    /// highlight, magnifier): the base plus every annotation `below` it, with this one drawn
+    /// on top, cropped to its bounds — exactly what export produces there.
+    public static func patch(for a: Annotation, below: [Annotation], context: RenderContext, scale: CGFloat,
+                             cache: ConcealCache) -> (image: CGImage, rect: CGRect)? {
+        if a.shape.isConceal { return Conceal.render(a, below: below, context: context, scale: scale, cache: cache) }
+        let base = context.base
+        let r = AnnotationGeometry.bounds(a, scale: scale).integral.intersection(CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
+        let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let under = below.filter { !$0.shape.isSpotlight && AnnotationGeometry.bounds($0, scale: scale).intersects(r) }
+        guard let buffer = PixelBuffer(rendering: r, below: under, context: context, scale: scale, space: space, cache: cache) else { return nil }
+        let ctx = buffer.ctx
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: r.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -r.minX, y: -r.minY)
+        draw(a, in: ctx, scale: scale, context: context)
+        ctx.restoreGState()
+        return ctx.makeImage().map { ($0, r) }
+    }
+
     /// One dim over `imageRect` with a hole per spotlight (even-odd), `darkness` tenths of black.
     public static func drawSpotlights(_ annotations: [Annotation], darkness: Int, imageRect: CGRect, in ctx: CGContext) {
         let holes = annotations.compactMap { a -> CGPath? in

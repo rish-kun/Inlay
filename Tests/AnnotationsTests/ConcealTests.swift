@@ -133,3 +133,39 @@ private func near(_ a: RGBA8?, _ r: Int, _ g: Int, _ b: Int, _ tol: Int) -> Bool
     #expect(Exporter.render(base: base, document: d, scale: 1) != nil)
     #expect(ContinuousClock.now - start < .seconds(2))
 }
+
+@Test func reshapingATextConcealClearsItsWords() {
+    let a = conceal(CGRect(x: 0, y: 0, width: 100, height: 20), .pixelateText, regions: [CGRect(x: 5, y: 5, width: 20, height: 10)])
+    let b = AnnotationEditing.reshaped(a, handle: .edge(2), to: CGPoint(x: 50, y: 80), constrain: false)
+    #expect(b.shape == .conceal(CGRect(x: 0, y: 0, width: 100, height: 80), mode: .pixelateText, regions: []))
+}
+
+@Test func tallSourcesExportBeyondTheEnlargementCap() {
+    // A 2,000 × 60,000 px scrolling capture (120 MP) exports at 100%; 200% is refused.
+    var d = EditorDocument(imageSize: CGSize(width: 2000, height: 60_000))
+    #expect(d.allowsOutputScale(1) && !d.allowsOutputScale(2))
+    d.apply(.resize(old: 1, new: 1))
+    #expect(d.outputSize == CGSize(width: 2000, height: 60_000))
+}
+
+@Test func highlightPatchShowsTheBlurUnderIt() {
+    // Black text-like bars on white; a pixelate over them, then a highlight over both.
+    let base = image(100, 40) { ctx in
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 40))
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        for x in stride(from: 0, to: 100, by: 4) { ctx.fill(CGRect(x: x, y: 10, width: 2, height: 20)) }
+    }
+    let blur = conceal(CGRect(x: 0, y: 0, width: 100, height: 40), .pixelate, strength: 2)
+    var hs = AnnotationStyle.default
+    hs.color = RGBAColor.highlighterPalette[0]
+    let hl = Annotation(id: UUID(), shape: .highlight(CGRect(x: 0, y: 5, width: 100, height: 30)), style: hs)
+    let context = RenderContext(base: base, assets: ImageAssets())
+    let patch = AnnotationRenderer.patch(for: hl, below: [blur], context: context, scale: 1, cache: ConcealCache())!
+    var d = EditorDocument(imageSize: CGSize(width: 100, height: 40))
+    d.apply(.add(blur)); d.apply(.add(hl))
+    let export = Exporter.render(base: base, document: d, scale: 1)!
+    for x in [0, 1, 2, 3, 50, 51] {
+        let p = CGPoint(x: x, y: 20)
+        #expect(PixelReader.color(patch.image, at: CGPoint(x: p.x - patch.rect.minX, y: p.y - patch.rect.minY)) == PixelReader.color(export, at: p))
+    }
+}

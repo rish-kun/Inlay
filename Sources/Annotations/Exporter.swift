@@ -14,7 +14,7 @@ public enum Exporter {
         let canvas = document.canvasSize
         let k = document.outputScale
         let w = Int((canvas.width * k).rounded()), h = Int((canvas.height * k).rounded())
-        guard w > 0, h > 0, crop.width > 0, crop.height > 0, CGFloat(w) * CGFloat(h) <= EditorDocument.maxOutputPixels else { return nil }
+        guard w > 0, h > 0, crop.width > 0, crop.height > 0, CGFloat(w) * CGFloat(h) <= document.outputPixelLimit else { return nil }
         // RGB only: an 8-bit BGRA context can't use grayscale/indexed/CMYK spaces.
         let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,

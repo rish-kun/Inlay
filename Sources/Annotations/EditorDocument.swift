@@ -13,8 +13,14 @@ public struct EditorDocument: Sendable {
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
     public private(set) var backdrop: Backdrop?
-    /// Exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
+    /// Enlarged exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
+    /// Exports no bigger than the source itself (a tall scrolling capture) are always allowed.
     public static let maxOutputPixels: CGFloat = 100_000_000
+
+    /// The largest export this document allows: the cap, or the source with room for a backdrop.
+    public var outputPixelLimit: CGFloat {
+        max(Self.maxOutputPixels, imageSize.width * imageSize.height * 1.5)
+    }
 
     /// `index` remembers where a removed annotation sat, so undo restores z-order.
     private struct Entry: Sendable {
@@ -78,7 +84,7 @@ public struct EditorDocument: Sendable {
 
     /// Whether exporting at `scale` stays within `maxOutputPixels`.
     public func allowsOutputScale(_ scale: CGFloat) -> Bool {
-        canvasSize.width * scale * canvasSize.height * scale <= Self.maxOutputPixels
+        canvasSize.width * scale * canvasSize.height * scale <= outputPixelLimit
     }
 
     /// The document after Rasterize: annotations are baked into a new base image by the

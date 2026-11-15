@@ -90,8 +90,7 @@ public final class ScrollSession {
         report(stitcher, newest: firstImage)
 
         if case .auto = mode { warpCursorToRegion() }
-        let stepPoints = region.height * [0.3, 0.45, 0.6, 0.75][speed]
-        let stepPixels = Int(stepPoints * display.scale)
+        var stepPoints = region.height * [0.3, 0.45, 0.6, 0.75][speed]
 
         loop: while stopRequested == nil {
             switch mode {
@@ -100,16 +99,19 @@ public final class ScrollSession {
                 postScroll(points: d == .down ? -stepPoints : stepPoints)
                 let frame = await stream.settledFrame(after: sent, timeout: .milliseconds(700))
                 // No new frame at all: the page didn't move.
-                let match = frame.map { ScrollMatcher.match(previous: previous.profile, current: $0.profile, direction: d, expected: stepPixels) }
+                let match = frame.map { ScrollMatcher.match(previous: previous.profile, current: $0.profile, direction: d,
+                                                            expected: Int(stepPoints * display.scale)) }
                     ?? ScrollMatch(shift: 0, stickyTop: 0, stickyBottom: 0, error: 0)
                 if let match, match.shift > 0, let frame, let image = frame.copyImage(), stitcher.append(image, match: match) {
                     previous = frame
                     report(stitcher, newest: image)
                 } else if match == nil {
-                    // Lost track (the step overshot): come back half a step and try again.
+                    // Lost track (the step overshot, or the page jumped): undo the step, so the
+                    // page is back at the last matched frame, and continue with half steps.
                     let back = stream.frameCount
-                    postScroll(points: d == .down ? stepPoints / 2 : -stepPoints / 2)
+                    postScroll(points: d == .down ? stepPoints : -stepPoints)
                     _ = await stream.settledFrame(after: back, timeout: .milliseconds(500))
+                    stepPoints = max(stepPoints / 2, region.height * 0.15)
                 }
                 if case .stop = progress.record(match, height: stitcher.height) { break loop }
             case .manual:

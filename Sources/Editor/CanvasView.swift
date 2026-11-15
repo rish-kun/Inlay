@@ -181,6 +181,7 @@ final class CanvasView: NSView {
     /// the old one must already be gone.
     func replaceImage(_ newImage: CGImage) {
         image = newImage
+        edgeColorCache = nil
         renderContext = RenderContext(base: newImage, assets: renderContext.assets)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contents = newImage
@@ -341,6 +342,16 @@ final class CanvasView: NSView {
                width: r.width / scale, height: r.height / scale)
     }
 
+    private var edgeColorCache: (crop: CGRect, color: CGColor?)?
+
+    /// The crop's edge colour for the inset frame, kept while the crop is the same.
+    private func edgeColor(_ crop: CGRect) -> CGColor? {
+        if let c = edgeColorCache, c.crop == crop { return c.color }
+        let color = BackdropRenderer.edgeColor(of: image, crop: crop)
+        edgeColorCache = (crop, color)
+        return color
+    }
+
     /// Shows `b` without touching the document (live preview while a slider moves).
     func previewBackdrop(_ b: Backdrop?) {
         backdrop = b
@@ -400,7 +411,7 @@ final class CanvasView: NSView {
         frameLayer.isHidden = false
         frameLayer.frame = viewFrame(layout.content)
         frameLayer.cornerRadius = b.innerRadius
-        frameLayer.backgroundColor = b.inset > 0 ? BackdropRenderer.edgeColor(of: image, crop: crop) : nil
+        frameLayer.backgroundColor = b.inset > 0 ? edgeColor(crop) : nil
         frameLayer.shadowPath = CGPath(roundedRect: frameLayer.bounds, cornerWidth: b.innerRadius, cornerHeight: b.innerRadius, transform: nil)
         // Core Animation's radius is about half Core Graphics' blur.
         frameLayer.shadowOpacity = Float(0.5 * b.shadow)

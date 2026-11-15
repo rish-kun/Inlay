@@ -88,3 +88,10 @@ import Annotations
     guard case .update(let old, let new)? = t.mouseUp(CGPoint(x: 30, y: 20)) else { Issue.record(); return }
     #expect(old == a && new.shape == .rect(CGRect(x: 0, y: 0, width: 30, height: 20)))
 }
+
+@Test @MainActor func flatSpotlightIsNotCreated() {
+    let t = ToolController(tool: .spotlight, style: .default)
+    _ = t.mouseDown(CGPoint(x: 10, y: 10), shift: false, hit: nil)
+    _ = t.mouseDragged(CGPoint(x: 60, y: 11), shift: false)
+    #expect(t.mouseUp(CGPoint(x: 60, y: 11)) == nil)
+}

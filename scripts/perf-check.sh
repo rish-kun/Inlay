@@ -9,9 +9,14 @@ report() { # name value limit unit (value <= limit passes)
   if awk "BEGIN { exit !($2 <= $3) }"; then echo "PASS  $1: $2 $4 (limit $3)"; else echo "FAIL  $1: $2 $4 (limit $3)"; fail=1; fi
 }
 
-pid=$(pgrep -x Snapline | head -1)
-if [[ -z "$pid" ]]; then open "$APP"; sleep 5; pid=$(pgrep -x Snapline | head -1); else sleep 5; fi
-[[ -z "$pid" ]] && { echo "FAIL  Snapline is not running"; exit 1; }
+# Measure this exact build, never another running copy (e.g. a long-lived installed one).
+exe="$APP/Contents/MacOS/Snapline"
+pid=$(pgrep -f "^$exe" | head -1)
+started=0
+if [[ -z "$pid" ]]; then open -n "$APP"; sleep 6; pid=$(pgrep -f "^$exe" | head -1); started=1; else sleep 5; fi
+[[ -z "$pid" ]] && { echo "FAIL  $APP is not running"; exit 1; }
+cleanup() { [[ $started == 1 ]] && kill "$pid" 2>/dev/null; }
+trap cleanup EXIT
 
 fp_line=$(footprint -p "$pid" 2>/dev/null | grep -m1 'Footprint:')
 fp_val=$(echo "$fp_line" | sed -E 's/.*Footprint: ([0-9.]+) (KB|MB|GB).*/\1/')

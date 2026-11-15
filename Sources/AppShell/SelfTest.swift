@@ -130,6 +130,16 @@ extension AppDelegate {
             print(name, "ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15, "lines", r.count,
                   String(format: "mb %.1f", footprintMB()))
         }
+        for frac in [Float(0.01), 0.005, 0.003] {
+            var req = RecognizeTextRequest()
+            req.recognitionLevel = .fast
+            req.automaticallyDetectsLanguage = true
+            req.minimumTextHeightFraction = frac
+            let t = ContinuousClock.now
+            let r = (try? await req.perform(on: cap.image, orientation: .up)) ?? []
+            let d = ContinuousClock.now - t
+            print("fast-min-\(frac) ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15, "lines", r.count)
+        }
         for (name, syms) in [("qr", [BarcodeSymbology.qr]), ("qr+3", [.qr, .aztec, .dataMatrix, .pdf417]), ("qr-again", [.qr])] {
             var req = DetectBarcodesRequest()
             req.symbologies = syms

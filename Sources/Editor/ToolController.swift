@@ -148,6 +148,8 @@ final class ToolController {
         case .rectangle, .oval, .highlighter, .spotlight:
             let r = rect(start, end, square: shift)
             guard r.width >= Self.minimumSize || r.height >= Self.minimumSize else { return nil }
+            // A flat spotlight would dim everything with no visible hole; a flat highlight is invisible.
+            if tool == .spotlight || tool == .highlighter, r.width < Self.minimumSize * 2 || r.height < Self.minimumSize * 2 { return nil }
             switch tool {
             case .rectangle: shape = .rect(r)
             case .oval: shape = .oval(r)

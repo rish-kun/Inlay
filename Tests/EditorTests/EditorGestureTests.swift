@@ -266,3 +266,13 @@ import Imaging
     e.editorUndo(nil)
     #expect(e.editorDocument.backdrop?.padding == 100)
 }
+
+@Test @MainActor func rasterizeWithABackdropKeepsTheImageSize() {
+    let e = makeEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    e.currentTool = .backdrop
+    e.rasterize(nil)
+    #expect(e.baseImage.width == 400 && e.baseImage.height == 300)
+    #expect(e.editorDocument.backdrop != nil && e.exportImage()?.width == 400 + 96)
+}

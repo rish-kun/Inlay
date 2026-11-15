@@ -83,6 +83,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let backdropBar = BackdropBar()
     private var canvasToBackdropBar: NSLayoutConstraint?
     var wallpaperLoading = false
+    var wallpaperUnavailable = false
     let topBar = EditorToolbar()
     /// Scroll view bottom: to the options bar while it shows, else to the window edge.
     private var canvasToBar: NSLayoutConstraint?
@@ -298,7 +299,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             loadWallpaperIfNeeded(for: b)
         }
         updateOptionsBarVisibility()
-        refreshConcealPatches()
+        refreshPatches()
         if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
         refreshSelection()
         updateInfo()
@@ -490,6 +491,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 apply(.add(b))
                 select(b)
             case .update(let old, _):
+                // Only if nobody changed (or deleted) it while the words were being found.
+                guard editorDocument.annotations.first(where: { $0.id == old.id }) == old else { return }
                 apply(.update(old: old, new: b))
             default:
                 break
@@ -497,14 +500,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Conceal pixels depend on everything below them; recompute (off the main thread) any
-    /// whose annotation or underlying stack changed.
-    private func refreshConcealPatches() {
+    /// Blurs, highlights and magnifiers show pixels that depend on everything below them;
+    /// recompute any whose annotation or underlying stack changed.
+    private func refreshPatches() {
         let annotations = editorDocument.annotations
         let context = canvas.renderContext, scale = scale
         var alive = Set<UUID>()
         let cache = ConcealCache()
-        for (i, a) in annotations.enumerated() where a.shape.isConceal {
+        for (i, a) in annotations.enumerated() where a.shape.isConceal || a.shape.usesPatch {
             alive.insert(a.id)
             var h = Hasher()
             h.combine(a)
@@ -518,12 +521,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             // large areas go to a serial background queue so the UI never stalls.
             let area = (a.shape.box?.width ?? 0) * (a.shape.box?.height ?? 0)
             if area <= 4_000_000 {
-                let patch = Conceal.render(a, below: below, context: context, scale: scale, cache: cache)
+                let patch = AnnotationRenderer.patch(for: a, below: below, context: context, scale: scale, cache: cache)
                 canvas.layer(for: a.id)?.setPatch(patch?.image, rect: patch?.rect ?? .zero)
                 continue
             }
             Self.concealQueue.async { [weak self] in
-                let patch = Conceal.render(a, below: below, context: context, scale: scale)
+                let patch = AnnotationRenderer.patch(for: a, below: below, context: context, scale: scale, cache: ConcealCache())
                 Task { @MainActor in
                     guard let self, self.concealKeys[a.id] == key else { return }
                     self.canvas.layer(for: a.id)?.setPatch(patch?.image, rect: patch?.rect ?? .zero)
@@ -658,6 +661,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         var full = editorDocument
         full.apply(.crop(old: full.cropRect, new: CGRect(origin: .zero, size: full.imageSize)))
         full.apply(.resize(old: full.outputScale, new: 1))
+        full.apply(.backdrop(old: full.backdrop, new: nil))   // the frame stays a setting, not pixels
         guard let flat = Exporter.render(base: baseImage, document: full, scale: scale, assets: assets) else {
             Toast.show("Couldn't rasterize the image")
             return
