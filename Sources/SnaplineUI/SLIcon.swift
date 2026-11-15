@@ -10,7 +10,7 @@ public enum SLIcon: CaseIterable, Sendable {
     case ruler, backdrop, magnifier, addCapture, blur, highlighter, spotlight, counter, pasteImage, ocr
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
     case pixelate, erase, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
-    case more
+    case more, returnKey
 
     private static let grid: CGFloat = 20
     private static let stroke: CGFloat = 1.5
@@ -263,6 +263,9 @@ public enum SLIcon: CaseIterable, Sendable {
         case .more:
             // "…": three dots.
             for x in [4.5, 10, 15.5] as [CGFloat] { f.addEllipse(in: CGRect(x: x - 1.5, y: 8.5, width: 3, height: 3)) }
+        case .returnKey:
+            // "↩": down from the top right, then left to an arrowhead.
+            line([(16, 3.5), (16, 12), (4.5, 12)]); line([(8.5, 8), (4.5, 12), (8.5, 16)])
         }
         return (s, f)
     }

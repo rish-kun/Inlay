@@ -221,14 +221,15 @@ private let card = CGSize(width: 202, height: 180)
     }
 }
 
-@MainActor @Test func showHoldsTheKeysWithTheHintAndDismissReleasesThem() {
+// Synchronous on purpose: the card is global, and other tests show and dismiss it in between awaits.
+// (The hint, a frame later, is checked by the flow self-test's `key-hint=true`.)
+@MainActor @Test func showHoldsTheKeysAtOnceAndDismissReleasesThem() {
     let keys = FakeHotKeys()
     ThumbnailPanel.keyGrab = keys.grab
     defer { ThumbnailPanel.keyGrab = nil }
     ThumbnailPanel.show(image: TestImages.solid(width: 40, height: 30, rgba: (1, 2, 3, 255)), scale: 1, anchor: CGPoint(x: 400, y: 400),
                         hide: .manual, fileName: { "x" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
     #expect(keys.held.count == ThumbnailPanel.keyCodes.count)
-    #expect(ThumbnailPanel.currentView?.keyHint.isShown == true)
     ThumbnailPanel.dismiss()
     #expect(keys.held.isEmpty)
 }

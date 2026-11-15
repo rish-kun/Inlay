@@ -102,6 +102,10 @@ public final class ThumbnailPanel {
         w.appearance = NSAppearance(named: .darkAqua)   // the card is always dark; button states follow
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window = w
+        // Laying out and drawing the key hint's text the first time (font lookup) costs a few ms
+        // here at launch, but measured over 15 ms on the mouse-up → card path; pay it here.
+        let hint = ThumbnailView.makeKeyHint()
+        if let rep = hint.bitmapImageRepForCachingDisplay(in: hint.bounds) { hint.cacheDisplay(in: hint.bounds, to: rep) }
     }
 
     /// The current thumbnail's content view (for tests).
@@ -187,6 +191,8 @@ public final class ThumbnailPanel {
 
     private func firstFrameDone() {
         firstFrameOut = true
+        // The hint comes a frame after the card, keeping the first frame as light as it can be.
+        view.showKeyHint(!grabbed.isEmpty, animated: false)
         pendingWatches.forEach(install)
         pendingWatches = []
         if AXIsProcessTrusted() { send(.accessibilityGranted) }
@@ -207,7 +213,7 @@ public final class ThumbnailPanel {
                     if let id = g.grab(UInt32(code), { [weak self] in self?.keyPressed(code) }) { grabbed[code] = id }
                 }
             }
-            view.showKeyHint(!grabbed.isEmpty, animated: firstFrameOut)
+            if firstFrameOut { view.showKeyHint(!grabbed.isEmpty, animated: true) }
         case .releaseKeys:
             grabbed.values.forEach { Self.keyGrab?.release($0) }
             grabbed = [:]
@@ -320,7 +326,9 @@ final class ThumbnailView: NSView {
     private var longPress: Task<Void, Never>?
     private(set) var isPressed = false
     /// Shown while Return, Enter and Esc act on the card.
-    let keyHint = SLTip("↩ Edit · esc", textColor: NSColor(white: 1, alpha: 0.78))
+    let keyHint = makeKeyHint()
+    /// "↩ Edit · esc", with the ↩ drawn.
+    static func makeKeyHint() -> SLTip { SLTip("Edit · esc", icon: .returnKey, textColor: NSColor(white: 1, alpha: 0.78)) }
     /// The buttons and their tooltips. The card is never key and Snapline usually isn't active,
     /// and AppKit shows tooltips only in the active app, so the card draws its own.
     private var buttons: [(button: SLIconButton, tip: String)] = []
