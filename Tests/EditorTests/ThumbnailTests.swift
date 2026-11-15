@@ -1,4 +1,5 @@
 import AppKit
+import SnaplineUI
 import Testing
 import TestSupport
 @testable import Editor
@@ -64,22 +65,33 @@ private let card = CGSize(width: 202, height: 180)
     #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 1686, height: 970), in: mw) == mw)
 }
 
-@MainActor @Test func sliversKeepAReadableShortSideAndShowTheirStart() {
-    // 2800x260: plain fitting gives 186x17; it's shown 36 tall instead, from its left edge, letterboxed.
+@MainActor @Test func extremeAspectsShowTheWholeImageLetterboxed() {
+    // 2800x260: shown whole, 186x17, centred in the 72 pt well.
     let wideCard = ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260))
     let well = ThumbnailView.wellRect(cardSize: wideCard)
     let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 2800, height: 260), in: well)
-    #expect(wide.height == 36 && wide.minX == well.minX && wide.width > well.width)
+    #expect(wide.minX == well.minX && wide.width == well.width && (17...19).contains(wide.height))
     #expect(abs(wide.midY - well.midY) <= 1)
-    #expect(abs(wide.width / wide.height - 2800 / 260) < 0.1)
-    // 200x4000: 8 pt wide when fitted; shown 36 wide from its top, centred across.
+    // 3000x150: about 9 pt, still whole.
+    let ultra = ThumbnailView.fittedRect(forImage: CGSize(width: 3000, height: 150), in: well)
+    #expect(ultra.width == well.width && (9...11).contains(ultra.height))
+    // 200x4000: 8 pt wide when fitted, the edge of readable: whole, centred across.
     let tallCard = ThumbnailView.cardSize(forImage: CGSize(width: 200, height: 4000))
     let tw = ThumbnailView.wellRect(cardSize: tallCard)
     let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 200, height: 4000), in: tw)
+    #expect(tall.minY == tw.minY && tall.maxY == tw.maxY && (8...10).contains(tall.width) && abs(tall.midX - tw.midX) <= 1)
+}
+
+@MainActor @Test func sliversTooThinToLetterboxKeepAReadableShortSide() {
+    // 6000x100: 3 pt when fitted; shown 36 tall instead, from its left edge, cropped by the well.
+    let well = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 6000, height: 100)))
+    let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 6000, height: 100), in: well)
+    #expect(wide.height == 36 && wide.minX == well.minX && wide.width > well.width && abs(wide.midY - well.midY) <= 1)
+    #expect(abs(wide.width / wide.height - 6000 / 100) < 1)
+    // 120x4000: under 5 pt wide; shown 36 wide from its top, centred across.
+    let tw = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 120, height: 4000)))
+    let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 120, height: 4000), in: tw)
     #expect(tall.width == 36 && tall.maxY == tw.maxY && tall.height > tw.height && abs(tall.midX - tw.midX) <= 1)
-    // Just above the minimum: plain aspect-fit, nothing cropped.
-    let fine = ThumbnailView.fittedRect(forImage: CGSize(width: 1000, height: 200), in: well)
-    #expect(fine.width == well.width && fine.height >= 36 && fine.height < well.height)
     // A well shorter than the minimum caps the short side at the well.
     let low = ThumbnailView.fittedRect(forImage: CGSize(width: 9000, height: 10), in: CGRect(x: 0, y: 0, width: 186, height: 20))
     #expect(low.height == 20 && low.minX == 0)
@@ -140,31 +152,51 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got.isEmpty)
 }
 
-@MainActor @Test func longPressShowsPressedAndEditsOnRelease() async {
-    let (view, p) = makeView()
-    var got: [ThumbnailView.Action] = []
-    view.onAction = { got.append($0) }
-    view.mouseDown(with: mouse(.leftMouseDown, p))
-    #expect(view.isPressed)
-    try? await Task.sleep(for: .milliseconds(450))
-    #expect(got.isEmpty && view.isPressed)
-    view.mouseUp(with: mouse(.leftMouseUp, p))
-    #expect(got == [.edit] && !view.isPressed)
-}
-
-@MainActor @Test func pressPauseThenDragStillDragsOut() async {
-    // The round-1 bug: holding past the long-press delay opened the editor before the drag began.
+@MainActor @Test func longPressEditsWhileStillHeld() async {
     let (view, p) = makeView()
     var got: [ThumbnailView.Action] = []
     var drags = 0
     view.onAction = { got.append($0) }
     view.onDragOut = { _ in drags += 1 }
     view.mouseDown(with: mouse(.leftMouseDown, p))
-    try? await Task.sleep(for: .milliseconds(450))
+    #expect(view.isPressed)   // the shade is on at once
+    view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 3, y: p.y)))   // a wobble under 4 pt
+    #expect(ThumbnailView.longPressDelay == .milliseconds(350))
+    try? await Task.sleep(for: .milliseconds(700))
+    #expect(got == [.edit] && !view.isPressed)
+    // A drag or the release after that changes nothing.
+    view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 30, y: p.y)))
+    view.mouseUp(with: mouse(.leftMouseUp, CGPoint(x: p.x + 30, y: p.y)))
+    #expect(got == [.edit] && drags == 0)
+}
+
+@MainActor @Test func dragBeforeTheLongPressDragsOutAndNeverEdits() async {
+    let (view, p) = makeView()
+    var got: [ThumbnailView.Action] = []
+    var drags = 0
+    view.onAction = { got.append($0) }
+    view.onDragOut = { _ in drags += 1 }
+    view.mouseDown(with: mouse(.leftMouseDown, p))
+    try? await Task.sleep(for: .milliseconds(100))
     view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 12, y: p.y)))
     #expect(drags == 1 && !view.isPressed)
+    try? await Task.sleep(for: .milliseconds(600))   // well past the long-press delay
     view.mouseUp(with: mouse(.leftMouseUp, CGPoint(x: p.x + 12, y: p.y)))
     #expect(got.isEmpty)
+}
+
+@MainActor @Test func buttonsDrawTheirOwnTooltips() {
+    let (view, _) = makeView()
+    // No AppKit tooltips (they never show while Snapline is inactive): the card draws its own.
+    #expect(view.subviews.compactMap { $0 as? SLIconButton }.allSatisfy { $0.toolTip == nil })
+    view.showTip(3)
+    let tip = view.subviews.compactMap { $0 as? SLTip }.first { $0 !== view.keyHint }
+    #expect(tip?.text == "Recognize Text/QR" && tip?.isShown == true)
+    if let tip { #expect(view.bounds.contains(tip.frame)) }
+    // The key hint starts hidden; the panel shows it while Return and Esc are the card's.
+    #expect(!view.keyHint.isShown)
+    view.showKeyHint(true, animated: false)
+    #expect(view.keyHint.isShown && view.bounds.contains(view.keyHint.frame))
 }
 
 @MainActor @Test func dismissForgetsAPress() {
@@ -176,4 +208,27 @@ private let card = CGSize(width: 202, height: 180)
     #expect(!view.isPressed)
     view.mouseUp(with: mouse(.leftMouseUp, p))
     #expect(got.isEmpty)
+}
+
+// MARK: - Panel: hot keys and the hint
+
+@MainActor private final class FakeHotKeys {
+    var held: Set<UInt32> = []
+    var next: UInt32 = 0
+    var grab: ThumbnailKeyGrab {
+        ThumbnailKeyGrab(grab: { [unowned self] _, _ in next += 1; held.insert(next); return next },
+                         release: { [unowned self] in held.remove($0) })
+    }
+}
+
+@MainActor @Test func showHoldsTheKeysWithTheHintAndDismissReleasesThem() {
+    let keys = FakeHotKeys()
+    ThumbnailPanel.keyGrab = keys.grab
+    defer { ThumbnailPanel.keyGrab = nil }
+    ThumbnailPanel.show(image: TestImages.solid(width: 40, height: 30, rgba: (1, 2, 3, 255)), scale: 1, anchor: CGPoint(x: 400, y: 400),
+                        hide: .manual, fileName: { "x" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+    #expect(keys.held.count == ThumbnailPanel.keyCodes.count)
+    #expect(ThumbnailPanel.currentView?.keyHint.isShown == true)
+    ThumbnailPanel.dismiss()
+    #expect(keys.held.isEmpty)
 }

@@ -79,22 +79,31 @@ extension AppDelegate {
                 ("thumbnail-bottomright", CGPoint(x: vf.maxX - 30, y: vf.minY + 30), 1686, 970),
                 ("thumbnail-tall", CGPoint(x: vf.midX, y: vf.midY), 700, 2600),
                 ("thumbnail-wide", CGPoint(x: vf.midX, y: vf.midY), 2800, 260),
-                ("thumbnail-ultrawide", CGPoint(x: vf.midX, y: vf.midY), 4000, 120),
+                // Shown whole, letterboxed (9 and 8 pt thick), and a sliver too thin for that (3 pt), cropped to 36 pt.
+                ("thumbnail-ultrawide", CGPoint(x: vf.midX, y: vf.midY), 3000, 150),
                 ("thumbnail-ultratall", CGPoint(x: vf.midX, y: vf.midY), 200, 4000),
+                ("thumbnail-sliver", CGPoint(x: vf.midX, y: vf.midY), 6000, 100),
                 ("thumbnail-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
+                // Return and Esc claimed: the "↩ Edit · esc" hint; and a button's drawn tooltip.
+                ("thumbnail-keyhint", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
+                ("thumbnail-tooltip", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
             ]
-            // Screenshots only: don't hold the user's Return and Esc while they're taken.
-            ThumbnailPanel.keyGrab = nil
+            // Screenshots only: never hold the user's Return and Esc. The key-hint shot gets a grab
+            // that holds nothing but reports success.
+            let inertGrab = ThumbnailKeyGrab(grab: { _, _ in 1 }, release: { _ in })
             for (name, end, w, h) in ends {
+                ThumbnailPanel.keyGrab = name == "thumbnail-keyhint" ? inertGrab : nil
                 ThumbnailPanel.show(image: Self.mockUI(width: w, height: h), scale: scale, anchor: end, hide: .manual, fileName: { "x" },
                                     actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
                 if name == "thumbnail-pressed" { ThumbnailPanel.pressForSelfTest(true) }
+                if name == "thumbnail-tooltip" { ThumbnailPanel.showTipForSelfTest(3) }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
                 let f = thumb.frame
                 let onScreen = vf.contains(f) ? "inside visible frame" : "OUTSIDE visible frame"
                 let pointer = end.map { f.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
-                note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer) key=\(thumb.isKeyWindow)")
+                note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer) key=\(thumb.isKeyWindow) "
+                     + "shown=\(ThumbnailPanel.imageFrameForSelfTest.map { "\($0)" } ?? "-") key-hint=\(ThumbnailPanel.keyHintShownForSelfTest)")
                 if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false) {
                     write(t, "\(name).png")
                 }

@@ -440,8 +440,9 @@ extension AppDelegate {
             if viaCard {
                 try? await Task.sleep(for: .milliseconds(500))
                 FlowTrace.mark(Self.cardKeyCheck(frontmostBefore: frontmost))
-                FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via self-test hook", Self.footprintMB()))
-                ThumbnailPanel.injectKeyForSelfTest(36)
+                FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via the card's hot key handler", Self.footprintMB()))
+                let enter = Self.pressCardHotKey(36, via: hotkeys)
+                FlowTrace.mark(enter)
                 // Fires once the run-loop turn that built the editor has laid out, drawn and committed it.
                 CATransaction.setCompletionBlock { FlowTrace.mark("editor first frame committed") }
             }
@@ -474,11 +475,23 @@ extension AppDelegate {
         NSApp.sendEvent(stray)
         let actedOn = ThumbnailPanel.actionsPerformedForSelfTest != ran || !ThumbnailPanel.isShowing
         let held = ThumbnailPanel.grabbedKeyCountForSelfTest
-        let pass = !keyAtShow && !keyWhenAsked && NSApp.keyWindow == nil && held == ThumbnailPanel.keyCodeCount && !actedOn
+        let hint = ThumbnailPanel.keyHintShownForSelfTest
+        let pass = !keyAtShow && !keyWhenAsked && NSApp.keyWindow == nil && held == ThumbnailPanel.keyCodeCount && !actedOn && hint
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return "card-keys \(pass ? "PASS" : "FAIL"): key=\(keyAtShow) key-after-makeKey=\(keyWhenAsked) "
             + "snapline-key-window=\(NSApp.keyWindow == nil ? "none" : "SOME") hotkeys-held=\(held)/\(ThumbnailPanel.keyCodeCount) "
-            + "stray-key-acted-on=\(actedOn) frontmost-unchanged=\(front == frontmostBefore) snapline-active=\(NSApp.isActive)"
+            + "key-hint=\(hint) stray-key-acted-on=\(actedOn) frontmost-unchanged=\(front == frontmostBefore) snapline-active=\(NSApp.isActive)"
+    }
+
+    /// Presses the card's key the way the system does: a hot-key event for the id the card
+    /// registered, through `HotkeyCenter`'s installed Carbon handler and the card's own callback.
+    static func pressCardHotKey(_ keyCode: UInt16, via hotkeys: HotkeyCenter) -> String {
+        guard let id = ThumbnailPanel.hotKeyIDForSelfTest(keyCode) else { return "card-hotkey FAIL: key \(keyCode) not held" }
+        let ran = ThumbnailPanel.actionsPerformedForSelfTest
+        let status = hotkeys.sendHotKeyEventForSelfTest(id: id)
+        let acted = ThumbnailPanel.actionsPerformedForSelfTest == ran + 1 && !ThumbnailPanel.isShowing
+        return "card-hotkey \(status == noErr && acted ? "PASS" : "FAIL"): key \(keyCode) as hot key \(id), "
+            + "carbon-status=\(status) card-acted=\(acted) hotkeys-released=\(ThumbnailPanel.grabbedKeyCountForSelfTest == 0)"
     }
 
     /// `--overlay-selftest`: opens and cancels the overlay 5 times, prints latencies, exits.

@@ -133,3 +133,22 @@ public final class HotkeyCenter {
         }, 1, &spec, me, &handler)
     }
 }
+
+#if SNAPLINE_SELFTEST
+extension HotkeyCenter {
+    /// Self-test: sends the app a hot-key-pressed Carbon event for temporary key `id`, so it runs
+    /// through the same installed handler as a real key press. In-process only; nothing is posted.
+    func sendHotKeyEventForSelfTest(id: UInt32) -> OSStatus {
+        var event: EventRef?
+        var status = CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0,
+                                 EventAttributes(kEventAttributeNone), &event)
+        guard status == noErr, let event else { return status }
+        defer { ReleaseEvent(event) }
+        var key = EventHotKeyID(signature: Self.signature, id: id)
+        status = SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                   MemoryLayout<EventHotKeyID>.size, &key)
+        guard status == noErr else { return status }
+        return SendEventToEventTarget(event, GetApplicationEventTarget())
+    }
+}
+#endif
