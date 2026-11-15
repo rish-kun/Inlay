@@ -48,6 +48,9 @@ final class StatusMenu {
             capture("Repeat Area Capture", .repeatArea, .repeatArea),
             capture("Capture Active Window", .activeWindow, .activeWindow),
             capture("Capture Any Window", .anyWindow, .anyWindow),
+            capture("Scrolling Capture", .scrolling, .scrolling),
+            capture("Scrolling Capture (Up)", .scrollingUp, .scrollingUp),
+            capture("Manual Scrolling Capture", .manualScrolling, .manualScrolling),
             capture("Delayed Screenshot (3s)", .delayed, .delayed),
             .item(title: "Recognize Text/QR", shortcut: hk[.ocr]?.displayString, checked: nil) { [weak self] in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.recognizeText() }

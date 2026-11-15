@@ -3,7 +3,7 @@ B := $(HOME)/Library/Caches/Snapline-build
 APP := $(B)/Snapline.app
 SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest
+.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest
 
 app:
 	bash scripts/build-app.sh
@@ -44,6 +44,9 @@ editortest: selftest-app
 
 snapshot: selftest-app
 	rm -f "$(B)/snap.txt"; open -n -W --stdout "$(B)/snap.txt" "$(SAPP)" --args --editor-snapshot --rect; cat "$(B)/snap.txt"; rm -rf "$(SAPP)"
+
+scrolltest: selftest-app
+	rm -f "$(B)/scroll.txt"; open -n -W --stdout "$(B)/scroll.txt" "$(SAPP)" --args --scroll-selftest; cat "$(B)/scroll.txt"; rm -rf "$(SAPP)"
 
 ocrtest: selftest-app
 	rm -f "$(B)/ocr.txt"; open -n -W --stdout "$(B)/ocr.txt" "$(SAPP)" --args --ocr-selftest; cat "$(B)/ocr.txt"; rm -rf "$(SAPP)"

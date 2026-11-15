@@ -6,6 +6,7 @@ import Imaging
 import Overlay
 import Pin
 import Recognition
+import ScrollCapture
 import UniformTypeIdentifiers
 import os
 
@@ -17,6 +18,8 @@ public final class CaptureCoordinator {
     private let overlay: OverlayController
     private var editors: [ObjectIdentifier: EditorWindowController] = [:]
     private var busy = false
+    /// For Esc/Return while a scrolling capture runs.
+    public var hotkeys: HotkeyCenter?
     private let log = Logger(subsystem: "dev.snapline.Snapline", category: "capture")
 
     public init(settings: Settings, capture: CaptureService, overlay: OverlayController) {
@@ -66,6 +69,8 @@ public final class CaptureCoordinator {
                 }
                 let img = try await capture.captureRect(cgRect: last.cgRect, display: d, showsCursor: cursor)
                 await deliver(img, scale: d.scale, kind: kind)
+            case .scrolling, .scrollingUp, .manualScrolling:
+                await runScrolling(kind, triggeredAt: triggeredAt)
             case .delayed:
                 await CountdownHUD.run(seconds: 3)
                 let d = DisplayInfo.containingMouse()
@@ -95,6 +100,35 @@ public final class CaptureCoordinator {
             break
         case .failed(let e):
             handle(e)
+        }
+    }
+
+    /// Select an area, then capture it while the page scrolls (Snapline scrolls in auto
+    /// modes; the user does in manual mode). Esc cancels, Return finishes.
+    private func runScrolling(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant) async {
+        let mode: ScrollMode = switch kind {
+        case .scrollingUp: .auto(.up)
+        case .manualScrolling: .manual
+        default: .auto(.down)
+        }
+        if mode != .manual, !AccessibilityPrompt.isTrusted {
+            AccessibilityPrompt.show { [weak self] in Task { await self?.perform(.manualScrolling) } }
+            return
+        }
+        guard case .area(_, let d, let localRect) = await overlay.run(mode: .area, showsCursor: false, triggeredAt: triggeredAt) else { return }
+        let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
+        let region = ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight)
+        // Let the overlay leave the screen before filming starts.
+        try? await Task.sleep(for: .milliseconds(150))
+        let session = ScrollSession(region: region, display: d, mode: mode, maxHeight: settings.scrollMaxHeight, speed: settings.scrollSpeed)
+        let keys = [hotkeys?.registerTemporary(keyCode: 53) { session.cancel() },
+                    hotkeys?.registerTemporary(keyCode: 36) { session.finish() }].compactMap { $0 }
+        let outcome = await session.run()
+        keys.forEach { hotkeys?.unregisterTemporary($0) }
+        switch outcome {
+        case .image(let img, let scale): await deliver(img, scale: scale, kind: kind)
+        case .cancelled: break
+        case .failed(let message): Toast.show(message)
         }
     }
 

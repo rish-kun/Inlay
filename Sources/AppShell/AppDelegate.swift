@@ -25,6 +25,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let overlay = OverlayController(capture: capture)
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
+        coordinator?.hotkeys = hotkeys
         warmUpCapture()
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -95,6 +96,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .activeWindow: kind = .activeWindow
         case .anyWindow: kind = .anyWindow
         case .delayed: kind = .delayed
+        case .scrolling: kind = .scrolling
+        case .scrollingUp: kind = .scrollingUp
+        case .manualScrolling: kind = .manualScrolling
         case .ocr:
             Task { await coordinator?.recognizeText() }
             return

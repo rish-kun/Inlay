@@ -53,3 +53,23 @@ import Testing
     s.hotkeys[.ocr] = nil
     #expect(Settings(defaults: d).hotkeys[.ocr] == nil)
 }
+
+@Test @MainActor func scrollSettingsDefaultAndClamp() {
+    let s = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
+    #expect(s.scrollMaxHeight == 20_000 && s.scrollSpeed == 2)
+    #expect(s.hotkeys[.scrolling] == nil && s.hotkeys[.manualScrolling] == nil)
+    s.scrollMaxHeight = 50
+    #expect(s.scrollMaxHeight == 1_000)
+    s.scrollMaxHeight = 900_000
+    #expect(s.scrollMaxHeight == 200_000)
+    s.scrollSpeed = 9
+    #expect(s.scrollSpeed == 3)
+}
+
+@Test @MainActor func temporaryHotkeysRegisterAndRelease() {
+    let c = HotkeyCenter()
+    // F19 with ⌃⌥⇧⌘: nothing else will hold it.
+    guard let id = c.registerTemporary(keyCode: 0x50, modifiers: UInt32(0x1B00), {}) else { Issue.record(); return }
+    #expect(id >= 1000)
+    c.unregisterTemporary(id)
+}

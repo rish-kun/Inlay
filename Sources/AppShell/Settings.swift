@@ -112,6 +112,18 @@ public final class Settings {
         get { defaults.string(forKey: "ocrLanguage") }
         set { set(newValue, "ocrLanguage") }
     }
+    /// Scrolling capture stops at this height, in pixels (1,000…200,000).
+    public var scrollMaxHeight: Int {
+        get { (defaults.object(forKey: "scrollMaxHeight") as? Int).map(Self.clampMaxHeight) ?? 20_000 }
+        set { set(Self.clampMaxHeight(newValue), "scrollMaxHeight") }
+    }
+    /// Auto-scroll step, 0 (gentle) … 3 (fast).
+    public var scrollSpeed: Int {
+        get { min(max(defaults.object(forKey: "scrollSpeed") as? Int ?? 2, 0), 3) }
+        set { set(min(max(newValue, 0), 3), "scrollSpeed") }
+    }
+    static func clampMaxHeight(_ v: Int) -> Int { min(max(v, 1_000), 200_000) }
+
     public var ocrRemoveLineBreaks: Bool { get { bool("ocrRemoveLineBreaks", false) } set { set(newValue, "ocrRemoveLineBreaks") } }
 
     public var lastArea: StoredArea? {

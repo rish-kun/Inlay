@@ -20,3 +20,8 @@ import Testing
     #expect(!CaptureCoordinator.showsCursor(.auto, kind: .fullscreen))
     #expect(CaptureCoordinator.showsCursor(.include, kind: .area) && !CaptureCoordinator.showsCursor(.exclude, kind: .delayed))
 }
+
+@Test func scrollingKindsPresentLikeArea() {
+    #expect(AfterCapturePlan.resolve(.scrolling, show: true, copy: true, save: false, areaPresentation: .thumbnail).present == .thumbnail)
+    #expect(AfterCapturePlan.resolve(.manualScrolling, show: true, copy: true, save: false, areaPresentation: .editor).present == .editor)
+}

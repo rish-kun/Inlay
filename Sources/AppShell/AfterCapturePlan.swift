@@ -1,4 +1,4 @@
-public enum CaptureKind: Sendable { case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed }
+public enum CaptureKind: Sendable { case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, scrolling, scrollingUp, manualScrolling }
 
 public enum Presentation: Sendable, Equatable { case editor, thumbnail, none }
 
@@ -21,7 +21,8 @@ public struct AfterCapturePlan: Equatable, Sendable {
             present = .none
         } else {
             switch kind {
-            case .area, .repeatArea, .activeWindow, .anyWindow: present = areaPresentation == .thumbnail ? .thumbnail : .editor
+            case .area, .repeatArea, .activeWindow, .anyWindow, .scrolling, .scrollingUp, .manualScrolling:
+                present = areaPresentation == .thumbnail ? .thumbnail : .editor
             case .fullscreen, .delayed: present = .editor
             }
         }

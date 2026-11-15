@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 public enum HotkeyAction: String, CaseIterable, Codable, Sendable {
-    case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, ocr
+    case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, ocr, scrolling, scrollingUp, manualScrolling
 }
 
 /// A global shortcut: a virtual key code plus Cocoa modifier flags.

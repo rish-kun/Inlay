@@ -7,6 +7,7 @@ import Imaging
 import Overlay
 import Pin
 import Recognition
+import ScrollCapture
 import Vision
 
 /// Self-test hooks for `make bench/overlaytest/editortest/snapshot`. Compiled only into the
@@ -20,7 +21,79 @@ extension AppDelegate {
         if args.contains("--settings-snapshot") { runSettingsSnapshot(); return true }
         if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
         if args.contains("--ocr-selftest") { runOCRSelfTest(); return true }
+        if args.contains("--scroll-selftest") { runScrollSelfTest(); return true }
         return false
+    }
+
+    /// `--scroll-selftest`: a window with a tall generated page, scrolled programmatically by
+    /// 237 pt eight times under a manual-mode session; prints the stitched height against the
+    /// expected one, and memory before and after.
+    func runScrollSelfTest() {
+        Task {
+            await capture.warmUp()
+            let steps = 8, step: CGFloat = 237
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.level = .floating   // above other apps' windows, so the region shows it
+            let scroll = NSScrollView()
+            scroll.hasVerticalScroller = false
+            scroll.hasHorizontalScroller = false
+            let doc = FlippedPage(frame: NSRect(x: 0, y: 0, width: 520, height: 3000))
+            scroll.documentView = doc
+            window.contentView = scroll
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            try? await Task.sleep(for: .milliseconds(700))
+            let before = Self.footprintMB()
+            guard let screen = window.screen else { exit(3) }
+            let display = DisplayInfo(screen: screen)
+            let onScreen = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+            let region = ScreenGeometry.appKitToCG(onScreen, primaryHeight: DisplayInfo.primaryHeight).integral
+            var line = ""
+            for run in 1...2 {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try? await Task.sleep(for: .milliseconds(400))
+            let session = ScrollSession(region: region, display: display, mode: .manual, maxHeight: 20_000, speed: 2)
+            var started = false
+            session.onProgress = { _ in started = true }
+            Task { @MainActor in
+                // Scroll only once the session has its first frame.
+                while !started { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: .milliseconds(300))
+                for i in 1...steps {
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: CGFloat(i) * step))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+                session.finish()
+            }
+            let start = ContinuousClock.now
+            do {
+                let outcome = await session.run()
+                let secs = Double((ContinuousClock.now - start).components.seconds)
+                if case .image(let img, let scale) = outcome {
+                    let expected = Int((region.height + CGFloat(steps) * step) * scale)
+                    line += "run-\(run) scroll-height=\(img.height) expected=\(expected) width=\(img.width) seconds=\(Int(secs))"
+                } else {
+                    line += "run-\(run) scroll-failed \(outcome)"
+                }
+                line += String(format: " peak-mb=%.1f", Self.footprintMB())
+            }
+            try? await Task.sleep(for: .seconds(1))
+            malloc_zone_pressure_relief(nil, 0)
+            line += String(format: " after-run-%d-mb=%.1f\n", run, Self.footprintMB())
+            }
+            window.close()
+            window.contentView = nil   // drop the test page's own (tall) backing store
+            try? await Task.sleep(for: .seconds(2))
+            malloc_zone_pressure_relief(nil, 0)
+            try? await Task.sleep(for: .milliseconds(500))
+            print(line + String(format: " footprint-before-mb=%.1f after-mb=%.1f", before, Self.footprintMB()))
+            if ProcessInfo.processInfo.environment["SNAPLINE_STAY"] == nil { exit(0) }
+        }
     }
 
     /// `--ocr-selftest`: recognizes a full-display capture twice and prints time and memory.
@@ -295,6 +368,35 @@ extension AppDelegate {
             }
             print(lines.joined(separator: "\n"))
             exit(0)
+        }
+    }
+}
+
+/// The scroll self-test's page: lines of word-like blocks, drawn once into the layer.
+final class FlippedPage: NSView {
+    override var isFlipped: Bool { true }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: 0.98, alpha: 1).setFill()
+        dirtyRect.fill()
+        var state: UInt64 = 7
+        func next(_ n: Int) -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % UInt64(n)) }
+        var y: CGFloat = 0
+        while y < bounds.height {
+            var x: CGFloat = CGFloat(10 + next(20))
+            let g = CGFloat(20 + next(80)) / 255
+            NSColor(white: g, alpha: 1).setFill()
+            while x < bounds.width - 20 {
+                let w = CGFloat(8 + next(50))
+                CGRect(x: x, y: y, width: min(w, bounds.width - 20 - x), height: 9).fill()
+                x += w + 5 + CGFloat(next(8))
+            }
+            y += 9 + 5 + CGFloat(next(12))
         }
     }
 }
