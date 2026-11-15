@@ -19,6 +19,8 @@ let package = Package(
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Annotations", swiftSettings: settings),
         .target(name: "Imaging", swiftSettings: settings),
+        // Vision OCR and QR detection.
+        .target(name: "Recognition", swiftSettings: settings),
         // Test-only helpers; not part of any product, never linked into the app.
         .target(name: "TestSupport", swiftSettings: settings),
 
@@ -28,6 +30,7 @@ let package = Package(
         .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "EditorTests", dependencies: ["Editor", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
+        .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport"], swiftSettings: settings),
     ]
 )
