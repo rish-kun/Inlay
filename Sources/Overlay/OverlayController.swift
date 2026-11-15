@@ -316,3 +316,31 @@ public final class OverlayController {
         CATransaction.commit()
     }
 }
+
+#if SNAPLINE_SELFTEST
+extension OverlayController {
+    /// Self-test (`make uxshots`): the overlay's layers over a drawn mock image, with a
+    /// selection and the loupe up, in a window of their own (never over real screen content).
+    public static func mockWindow(image: CGImage, scale: CGFloat, on screen: NSScreen) -> NSWindow {
+        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let vf = screen.visibleFrame
+        let panel = OverlayPanel(frame: CGRect(x: (vf.midX - size.width / 2).rounded(), y: (vf.midY - size.height / 2).rounded(),
+                                               width: size.width, height: size.height))
+        panel.level = .floating
+        let layers = OverlayLayers(root: panel.overlayView.layer!)
+        let bounds = CGRect(origin: .zero, size: size)
+        let display = DisplayInfo(id: 0, appKitFrame: bounds, scale: scale, safeTopInset: 0)
+        let sel = CGRect(x: size.width * 0.2, y: size.height * 0.35, width: size.width * 0.43, height: size.height * 0.4)
+        let cursor = CGPoint(x: sel.maxX, y: sel.minY)
+        let pixel = CGPoint(x: (cursor.x * scale).rounded(.down), y: ((size.height - cursor.y) * scale).rounded(.down))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layers.setFrozen(image, bounds: bounds, scale: scale)
+        layers.update(bounds: bounds, selection: sel, pixelSize: ScreenGeometry.pixelRect(forLocal: sel, in: display).size, highlight: false)
+        layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
+        layers.loupe.show(pixel: pixel, hex: PixelReader.color(image, at: pixel).map { ColorFormat.hex.string($0) } ?? "")
+        CATransaction.commit()
+        panel.orderFrontRegardless()
+        return panel
+    }
+}
+#endif

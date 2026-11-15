@@ -3,6 +3,7 @@ import AppKit
 import Capture
 import Editor
 import Imaging
+import Overlay
 
 /// `--ux-snapshots` (`make uxshots`): UI screenshots for review, built only from drawn mock
 /// images so no real screen content ever lands in them. Writes PNGs and a `ux.txt` report of
@@ -52,6 +53,12 @@ extension AppDelegate {
                 }
             }
             ThumbnailPanel.dismiss()
+            // The selection overlay (dims, size label, loupe) over a mock image, in its own window.
+            let overlay = OverlayController.mockWindow(image: Self.mockUI(width: 1686, height: 970), scale: scale, on: screen)
+            try? await Task.sleep(for: .milliseconds(400))
+            note("overlay frame=\(overlay.frame)")
+            if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true) { write(o, "overlay.png") }
+            overlay.close()
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
