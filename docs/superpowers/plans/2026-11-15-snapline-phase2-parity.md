@@ -824,3 +824,107 @@ Target dependencies added:
 - **Scrolling matching:** uses only row profiles with a coarse-to-fine search. Vision registration (spec §6.6) is left out unless the fixtures show it's needed.
 - **Thumbnail:** Close becomes a hover badge so the five buttons match Shottr's card.
 - **Uploading tab:** stays phase 3. The Settings tabs are General, Hotkeys, Advanced.
+
+---
+
+## Amendments after plan review (2026-11-15)
+
+An independent review checked this plan against the SDK headers and the code. These corrections override the task text above where they conflict.
+
+**Build and interface fixes**
+- `Annotations` now depends on `Imaging` (Task 12 needs `ColorTools`). There is no cycle, because Imaging has no dependencies.
+- Imaging's window compositor is named `WindowComposer`, so it can't collide with AppShell's `WindowBackground` enum.
+- Each task adds the settings it uses:
+  - Task 10 adds `colorFormat`, `contrastMode` and `convertToSRGB`.
+  - Task 12 adds `lastBackdrop`, `windowSolidColor` and `Backdrop.default`, a static with the stated defaults and `.gradient(.diagonal, …)` from the first preset.
+  - Task 13 adds the OCR settings.
+  - Task 16 adds the scroll settings.
+  - `captureAreaOnly()` moves into Task 5.
+- Task 10 updates every `EditorWindowController.init` call site: `CaptureCoordinator.openEditor`, `SelfTest` and `EditorGestureTests`.
+- Task 14 makes `DragOutSession` public.
+- Task 16 uses `"AXTrustedCheckOptionPrompt" as CFString`, because Swift 6 rejects the global `kAXTrustedCheckOptionPrompt`.
+
+**OCR (Task 6)**
+- `withTimeout` races two unstructured tasks through a resume-once continuation (`OSAllocatedUnfairLock<Bool>`). It never waits for a hung Vision call to finish.
+- The test's primary ignores cancellation: it awaits a `DispatchQueue.asyncAfter` continuation of 2 s.
+- Languages are `Locale.Language`. "Automatic" sets `automaticallyDetectsLanguage = true`, and a chosen language is dropped when `.fast` doesn't support it.
+- Barcodes run outside the text timeout, with `symbologies` limited to `[.qr, .aztec, .dataMatrix, .pdf417]`.
+- `wordBoxes` uses `.accurate` under the same timeout. `.fast` misses small text, which would leak content the user meant to hide.
+
+**Conceal (Task 7)**
+- Signature: `Conceal.patch(source:rect:mode:regions:strength:scale:)`.
+- The source is a small render of the rect plus a margin, containing the base and every annotation *below* the conceal in z-order, so pasted images are blurred too.
+- Blur kernel: `((10 + strength × 6) × scale) | 1`. Pixelate block: `(6 + strength × 3) × scale` px. Pixelate scales up to `n × block` and then clips, so every block is uniform.
+- vImage uses two buffers, one per pass.
+- Erase is a real Coons patch, with the bilinear corner term subtracted.
+- Text-mode regions are re-detected after a move or reshape. Patches are recomputed whenever the annotation value changes, including on undo and redo.
+- Tests use top/bottom-asymmetric fixtures (`TestImages.topRowRed`) so a vertical flip can't pass.
+
+**Snapping and recognition (Task 8)**
+- `CanvasMouse.up` carries the modifier flags; ⌘ skips snapping.
+- The snap radius is 6 pt × scale. Snapping is skipped for Shift-constrained shapes.
+- Edge strength is the sum of the channel differences. A new fixture, `TestImages.panels`, provides high-contrast panels; `flatUI`'s 16-step neighbours are too subtle.
+- `floodBounds`:
+  - Reads one raw RGBA window of up to 1200×1200 (5.8 MB, transient) into its own buffer, without converting to `[RGBA8]`.
+  - Click-to-select runs only when there's no pending crop; otherwise the click clears it, as today.
+- `ShapeRecognizer`:
+  - A stroke is closed when the end gap is < 15% of the bounding-box diagonal and the path length is 0.8–1.4× the fitted perimeter.
+  - The maximum residual must be < 12%.
+  - The hold detection allows 3 pt of movement.
+
+**Colour (Task 10)**
+- `dominantPair` returns each bucket's mean of the real pixels. APCA treats the larger bucket as the background.
+- New `PixelReader.sample(_:pixelRect:fitting maxSide:)` downsamples a rect.
+
+**Ruler and keys (Task 11)**
+- Return imprints when a temporary ruler is showing; otherwise it commits the crop.
+- Auto-repeat key-downs are ignored. The temporary ruler hides when the window resigns key.
+- Digits set spotlight darkness only while the spotlight tool is active.
+
+**Backdrop (Task 12)**
+- A crop-sized clip layer carries `cornerRadius` (the content layer spans the whole image). `viewPoint(fromImage:)` also applies the offset.
+- On screen, `shadowRadius` is half the CG blur value.
+- Mesh gradients use one shared 64×64 bitmap, rendered by our own code for both screen and export.
+- `Exporter` renders everything into one final context: content, then backdrop, then output scale. There are no intermediate full-size bitmaps.
+- Output is capped at 100 MP, with a toast if a resize would exceed it.
+- Wallpaper is decoded off the main thread and falls back to solid if it can't be decoded (dynamic or aerial wallpapers).
+- Test fixes:
+  - `canvasMapsPointsThroughBackdropOffset` expects image (0,0) at view (20, 120).
+  - `renderedBackdropMatchesLayoutAndFill` uses shadow 0.
+- On-screen multiply uses `compositingFilter`, checked in the snapshot. If the string form fails, use `CIFilter(name: "CIMultiplyBlendMode")`.
+- The magnifier extends edge pixels at the image border in export, matching Core Animation.
+
+**Add Capture (Task 5).** Recorded decision: the capture is inserted as a movable image object (Shottr's Add Capture), not appended to the canvas edge. Wait about 60 ms after `orderOut` so the editor isn't in the frozen frame.
+
+**Memory**
+- `ImageAssets.purge(keeping:)` runs on Rasterize. Deleting an image keeps its asset so undo still works.
+- Stitcher: allocate the final context, draw each strip, then release it, so the peak is about 1× the result plus one strip. The result is capped at 800 MB of pixels.
+
+**Hotkeys (Task 13).** `Settings.hotkeys` adds defaults for actions missing from a stored `knownHotkeyActions` set, so users with customised phase 1 hotkeys still get ⌃⌥⌘O. Actions they clear stay cleared.
+
+**Pins (Task 14)**
+- The panel subclass overrides `canBecomeKey` to true, so Esc and ⌘W reach it.
+- Hover tracking uses `.activeAlways`.
+
+**Scrolling (Tasks 15–16)**
+- Matcher:
+  - Requires texture: the overlap's row-mean variance must be above a floor.
+  - Minimum overlap is 20% of the moving band.
+  - Ties go to the larger overlap.
+  - In auto mode, the search window is ±40% around the expected step.
+  - Columns that stay static across both frames (fixed sidebars) are masked before scoring.
+  - Sticky bands are the minimum over the first 3 matches, then fixed.
+- `ScrollProgress`:
+  - Auto mode counts scroll attempts with no movement, 3 meaning the end.
+  - Manual mode never stops for stillness.
+  - After a nil match in auto mode, scroll back half a step once.
+- Manual mode matches both directions and appends only past the high-water mark.
+- `ScrollSession` and stream:
+  - Profiles come from the locked `CVPixelBuffer`. Only frames that get stitched are copied into their own bitmap.
+  - A `.idle` frame status, or 250 ms without frames, counts as settled.
+  - `sourceRect` is display-local, and the filter excludes Snapline's own windows. `colorSpaceName` is sRGB.
+  - `CaptureService` gains `display(for id:) async -> SCDisplay?`.
+  - Before auto-scrolling, warp the cursor to the region centre (`CGWarpMouseCursorPosition`). Scrolling down uses negative `wheel1`.
+  - `ScrollSession` has `cancel()` and `finish()`. `HotkeyCenter.registerTemporary` uses IDs from 1000 up.
+- Results taller than 16,384 px: `make scrolltest` checks that the editor, thumbnail and pin show a 20,000 px result. If not, the image layers split into strip sublayers backed by `cropping(to:)` (shared memory).
+- The matcher timing test reads through unsafe buffers, with a 150 ms ceiling in debug builds.
