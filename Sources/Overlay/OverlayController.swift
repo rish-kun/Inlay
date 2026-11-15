@@ -21,6 +21,8 @@ public final class OverlayController {
     private let pool = OverlayPanelPool()
     private let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private var session: Session?
+    /// The pool's panels are on screen: a run is up, or has finished and is held for its caller.
+    private var panelsUp = false
     /// Reads the pixel under the pointer for the loupe's hex label.
     private let probe = PixelProbe()
 
@@ -37,11 +39,13 @@ public final class OverlayController {
         var hovered: WindowCandidate?
         var windowDownPoint: CGPoint?
         let primaryHeight: CGFloat
+        let presentsBeneath: Bool
 
-        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat) {
+        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat, presentsBeneath: Bool) {
             self.mode = mode
             self.showsCursor = showsCursor
             self.primaryHeight = primaryHeight
+            self.presentsBeneath = presentsBeneath
         }
     }
 
@@ -60,10 +64,14 @@ public final class OverlayController {
 
     public func rebuildPool() { pool.rebuild() }
 
-    public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant) async -> OverlayResult {
+    /// `presentsBeneath`: after an area result the frozen screen stays up until the caller has shown
+    /// the result (thumbnail or editor) and calls `hidePanels()`, so one gives way to the other in a
+    /// single step. Ordering out the key panel takes 8–14 ms; paid first, it held the card back.
+    public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant,
+                    presentsBeneath: Bool = false) async -> OverlayResult {
         guard session == nil else { return .cancelled }
         if pool.panels.isEmpty { pool.rebuild() }
-        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight)
+        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight, presentsBeneath: presentsBeneath)
         if mode == .window { s.windowList = WindowHitTester.candidates() }
         session = s
         return await withCheckedContinuation { continuation in
@@ -141,6 +149,7 @@ public final class OverlayController {
         entry.panel.overlayView.onInput = { [weak self] input in self?.handle(input, displayID: cap.display.id) }
         entry.panel.ignoresMouseEvents = false
         entry.panel.orderFrontRegardless()
+        panelsUp = true
         if makeKey {
             entry.panel.makeKey()
             s.activeID = cap.display.id
@@ -300,20 +309,33 @@ public final class OverlayController {
         #endif
         session = nil
         for entry in pool.panels.values {
-            entry.panel.orderOut(nil)
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
         }
         s.screens = [:]
         probe.reset()
+        let held: Bool
+        if case .area = result { held = s.presentsBeneath } else { held = false }
+        if !held { hidePanels() }
         s.continuation?.resume(returning: result)
         s.continuation = nil
         // Dropping the frozen screens from the layers costs a commit of several ms. Pay it
         // once the editor or thumbnail is up, not between mouse-up and showing it.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
+            self?.hidePanels()   // a no-op unless a caller holding them forgot
             self?.releaseFrozenImages()
         }
+    }
+
+    /// Takes the overlay off screen once a run has finished.
+    public func hidePanels() {
+        guard session == nil, panelsUp else { return }   // a new run has put up its own
+        panelsUp = false
+        for entry in pool.panels.values { entry.panel.orderOut(nil) }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("overlay hidden")
+        #endif
     }
 
     private func releaseFrozenImages() {

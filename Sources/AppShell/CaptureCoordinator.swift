@@ -84,11 +84,13 @@ public final class CaptureCoordinator {
 
     private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
         if mode == .window { await capture.prefetchShareableContent() }
-        switch await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: triggeredAt) {
+        switch await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: triggeredAt, presentsBeneath: true) {
         case .area(let img, let d, let localRect, let end):
             let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
             settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
+            // The card or editor goes up under the frozen screen, which then leaves in one step.
             await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY))
+            overlay.hidePanels()
         case .window(let id):
             do {
                 let img = try await windowImage(id)
@@ -259,6 +261,9 @@ public final class CaptureCoordinator {
                                     ocr: { [weak self] in Task { await self?.recognize(image) } },
                                     pin: { [weak self] in self?.pin(image, scale: scale) },
                                     close: {}))
+            #if SNAPLINE_SELFTEST
+            CATransaction.setCompletionBlock { FlowTrace.mark("card first frame committed") }
+            #endif
         case .none:
             break
         }
