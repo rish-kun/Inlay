@@ -66,8 +66,7 @@ extension AppDelegate {
             guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { exit(1) }
             let editor = coordinator!.openEditor(cap.image, scale: display.scale)
             if CommandLine.arguments.contains("--rect") {
-                editor.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 200, y: 200, width: 500, height: 300)), style: .default)))
-                editor.apply(.add(Annotation(id: UUID(), shape: .arrow(from: CGPoint(x: 900, y: 700), to: CGPoint(x: 720, y: 520)), style: .default)))
+                for a in Self.gallery() { editor.apply(.add(a)) }
             }
             try? await Task.sleep(for: .milliseconds(900))
             guard let id = editor.window.map({ CGWindowID($0.windowNumber) }),
@@ -87,6 +86,29 @@ extension AppDelegate {
             }
             exit(0)
         }
+    }
+
+    /// One of each annotation style, laid out in a grid (image pixels), for eyeballing snapshots.
+    static func gallery() -> [Annotation] {
+        func style(_ edit: (inout AnnotationStyle) -> Void) -> AnnotationStyle {
+            var s = AnnotationStyle.default
+            edit(&s)
+            return s
+        }
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        return [
+            Annotation(id: UUID(), shape: .rect(CGRect(x: 200, y: 200, width: 400, height: 240)), style: .default),
+            Annotation(id: UUID(), shape: .rect(CGRect(x: 700, y: 200, width: 400, height: 240)), style: style { $0.fill = .handDrawn }),
+            Annotation(id: UUID(), shape: .oval(CGRect(x: 1200, y: 200, width: 400, height: 240)), style: style { $0.fill = .translucent; $0.color = RGBAColor.palette[2] }),
+            Annotation(id: UUID(), shape: .arrow(from: p(200, 700), to: p(600, 550)), style: .default),
+            Annotation(id: UUID(), shape: .arrow(from: p(700, 700), to: p(1100, 550), control: p(800, 520)), style: style { $0.arrow = .curved }),
+            Annotation(id: UUID(), shape: .arrow(from: p(1200, 700), to: p(1600, 550)), style: style { $0.arrow = .double; $0.color = RGBAColor.palette[1] }),
+            Annotation(id: UUID(), shape: .arrow(from: p(1700, 700), to: p(2100, 550)), style: style { $0.arrow = .handDrawn; $0.sizeStep = 4 }),
+            Annotation(id: UUID(), shape: .text(origin: p(200, 850), string: "Plain text"), style: style { $0.sizeStep = 4 }),
+            Annotation(id: UUID(), shape: .text(origin: p(700, 850), string: "Background"), style: style { $0.sizeStep = 4; $0.text = .background }),
+            Annotation(id: UUID(), shape: .text(origin: p(1300, 850), string: "Outline"), style: style { $0.sizeStep = 4; $0.text = .outline }),
+            Annotation(id: UUID(), shape: .text(origin: p(1800, 850), string: "Light"), style: style { $0.sizeStep = 4; $0.text = .background; $0.color = RGBAColor.palette[6] }),
+        ]
     }
 
     /// `--settings-snapshot`: screenshots the Settings window on each tab into the build cache.

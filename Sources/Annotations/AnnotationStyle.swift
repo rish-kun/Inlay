@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 public struct RGBAColor: Codable, Hashable, Sendable {
     public var r, g, b, a: Double
@@ -14,7 +15,20 @@ public struct RGBAColor: Codable, Hashable, Sendable {
     public static let palette: [RGBAColor] = [0xFF0C01, 0x00A490, 0x00AFEE, 0x1C2B41, 0xF7F4E7, 0x7758EF, 0xFFDC2C, 0xFA3C63]
         .map(RGBAColor.init(hex:))
 
+    /// Shottr's highlighter palette; the first is the default.
+    public static let highlighterPalette: [RGBAColor] = [0xFFF68D, 0xF2FE01, 0xD8FF55, 0xDDF5C6, 0xADF6FF, 0xC2EAFE, 0xE6E6FF, 0xFFDAEF]
+        .map(RGBAColor.init(hex:))
+
     public func with(alpha: Double) -> RGBAColor { RGBAColor(r: r, g: g, b: b, a: a * alpha) }
+
+    /// WCAG relative luminance (sRGB).
+    public var luminance: Double {
+        func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    /// Whether text drawn on this colour should be black rather than white.
+    public var prefersDarkText: Bool { luminance > 0.6 }
 
     public var cgColor: CGColor {
         CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [r, g, b, a])!
@@ -22,7 +36,10 @@ public struct RGBAColor: Codable, Hashable, Sendable {
 }
 
 public enum LineStyle: String, Codable, Sendable { case solid, dashed }
-public enum FillMode: String, Codable, Sendable { case none, translucent, opaque }
+/// Rect/oval fill. `handDrawn` is an unfilled, sketchy outline (Shottr's fill menu).
+public enum FillMode: String, Codable, Sendable, CaseIterable { case none, handDrawn, translucent, opaque }
+public enum ArrowKind: String, Codable, Sendable, CaseIterable { case straight, curved, double, handDrawn }
+public enum TextStyle: String, Codable, Sendable, CaseIterable { case plain, background, outline }
 
 public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var color: RGBAColor
@@ -30,13 +47,20 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var sizeStep: Int
     public var line: LineStyle
     public var fill: FillMode
+    public var arrow: ArrowKind
+    public var text: TextStyle
 
-    public init(color: RGBAColor, sizeStep: Int, line: LineStyle, fill: FillMode) {
+    public init(color: RGBAColor, sizeStep: Int, line: LineStyle, fill: FillMode, arrow: ArrowKind = .straight, text: TextStyle = .plain) {
         self.color = color
         self.sizeStep = sizeStep
         self.line = line
         self.fill = fill
+        self.arrow = arrow
+        self.text = text
     }
+
+    /// Whether rect/oval interiors are painted.
+    public var fillsInterior: Bool { fill == .translucent || fill == .opaque }
 
     public static let `default` = AnnotationStyle(color: RGBAColor.palette[0], sizeStep: 2, line: .solid, fill: .none)
 

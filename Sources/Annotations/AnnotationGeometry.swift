@@ -9,48 +9,108 @@ import Foundation
 public enum AnnotationGeometry {
     // MARK: Paths
 
-    /// The path to stroke: the arrow's shaft (stopping at the head), a line, a rect/oval
-    /// outline or a smoothed freehand stroke. Text has none.
+    /// The path to stroke: the arrow's shaft (stopping at its head or heads), a line, a
+    /// rect/oval outline (sketchy for the hand-drawn fill) or a smoothed freehand stroke.
+    /// Text has none.
     public static func strokePath(_ a: Annotation, scale: CGFloat = 1) -> CGPath? {
         let w = a.style.strokeWidth * scale
         switch a.shape {
-        case .arrow(let from, let to):
-            let len = hypot(to.x - from.x, to.y - from.y)
-            let head = headLength(w)
-            guard len > head else { return nil }
-            let k = (len - head) / len
-            let base = CGPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k)
-            return linePath(from, base)
+        case .arrow(let from, let to, let control):
+            return arrowShaft(a, from: from, to: to, control: control, width: w)
         case .line(let from, let to): return linePath(from, to)
-        case .rect(let r): return CGPath(rect: r, transform: nil)
-        case .oval(let r): return CGPath(ellipseIn: r, transform: nil)
+        case .rect(let r):
+            let p = CGPath(rect: r, transform: nil)
+            return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
+        case .oval(let r):
+            let p = CGPath(ellipseIn: r, transform: nil)
+            return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
         case .freehand(let pts): return smoothPath(pts)
         case .text: return nil
         }
     }
 
-    /// The arrow head, or the rect/oval interior when filled.
+    /// Arrow heads (none for hand-drawn arrows, whose heads are open strokes), or the
+    /// rect/oval interior when filled.
     public static func fillPath(_ a: Annotation, scale: CGFloat = 1) -> CGPath? {
         switch a.shape {
-        case .arrow(let from, let to): return arrowPath(from: from, to: to, width: a.style.strokeWidth * scale)
-        case .rect(let r) where a.style.fill != .none: return CGPath(rect: r, transform: nil)
-        case .oval(let r) where a.style.fill != .none: return CGPath(ellipseIn: r, transform: nil)
+        case .arrow(let from, let to, let control):
+            guard a.style.arrow != .handDrawn else { return nil }
+            let w = a.style.strokeWidth * scale
+            let (startDir, endDir) = arrowDirections(from: from, to: to, control: control)
+            let heads = CGMutablePath()
+            heads.addPath(arrowPath(tip: to, direction: endDir, width: w, maxLength: chord(from, to)))
+            if a.style.arrow == .double {
+                heads.addPath(arrowPath(tip: from, direction: startDir, width: w, maxLength: chord(from, to)))
+            }
+            return heads
+        case .rect(let r) where a.style.fillsInterior: return CGPath(rect: r, transform: nil)
+        case .oval(let r) where a.style.fillsInterior: return CGPath(ellipseIn: r, transform: nil)
         default: return nil
         }
     }
 
     /// The arrow head: a filled triangle pointing at `to`.
     public static func arrowPath(from: CGPoint, to: CGPoint, width: CGFloat) -> CGPath {
-        let len = max(hypot(to.x - from.x, to.y - from.y), 0.001)
-        let ux = (to.x - from.x) / len, uy = (to.y - from.y) / len
-        let head = min(headLength(width), len), half = max(5, width * 2)
-        let base = CGPoint(x: to.x - ux * head, y: to.y - uy * head)
+        arrowPath(tip: to, direction: unit(CGPoint(x: to.x - from.x, y: to.y - from.y)), width: width, maxLength: chord(from, to))
+    }
+
+    /// A filled head at `tip`, pointing along the unit vector `direction`.
+    static func arrowPath(tip: CGPoint, direction d: CGPoint, width: CGFloat, maxLength: CGFloat) -> CGPath {
+        let head = min(headLength(width), max(maxLength, 0.001)), half = max(5, width * 2)
+        let base = CGPoint(x: tip.x - d.x * head, y: tip.y - d.y * head)
         let path = CGMutablePath()
-        path.move(to: to)
-        path.addLine(to: CGPoint(x: base.x - uy * half, y: base.y + ux * half))
-        path.addLine(to: CGPoint(x: base.x + uy * half, y: base.y - ux * half))
+        path.move(to: tip)
+        path.addLine(to: CGPoint(x: base.x - d.y * half, y: base.y + d.x * half))
+        path.addLine(to: CGPoint(x: base.x + d.y * half, y: base.y - d.x * half))
         path.closeSubpath()
         return path
+    }
+
+    /// Unit directions the arrow points at its start (backwards) and end (forwards).
+    static func arrowDirections(from: CGPoint, to: CGPoint, control: CGPoint?) -> (start: CGPoint, end: CGPoint) {
+        let c = control ?? to
+        var end = unit(CGPoint(x: to.x - c.x, y: to.y - c.y))
+        if control == nil || hypot(to.x - c.x, to.y - c.y) < 0.001 { end = unit(CGPoint(x: to.x - from.x, y: to.y - from.y)) }
+        let c0 = control ?? from
+        var start = unit(CGPoint(x: from.x - c0.x, y: from.y - c0.y))
+        if control == nil || hypot(from.x - c0.x, from.y - c0.y) < 0.001 { start = unit(CGPoint(x: from.x - to.x, y: from.y - to.y)) }
+        return (start, end)
+    }
+
+    private static func arrowShaft(_ a: Annotation, from: CGPoint, to: CGPoint, control: CGPoint?, width w: CGFloat) -> CGPath? {
+        let len = chord(from, to)
+        let head = headLength(w)
+        let (startDir, endDir) = arrowDirections(from: from, to: to, control: control)
+        if a.style.arrow == .handDrawn {
+            // Full-length wobbly shaft plus an open, two-stroke head.
+            let shaft = CGMutablePath()
+            shaft.move(to: from)
+            if let control { shaft.addQuadCurve(to: to, control: control) } else { shaft.addLine(to: to) }
+            let out = CGMutablePath()
+            out.addPath(HandDrawn.path(shaft, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)))
+            let h = min(head * 1.1, len * 0.6), half = max(5, w * 2.2)
+            let base = CGPoint(x: to.x - endDir.x * h, y: to.y - endDir.y * h)
+            out.move(to: CGPoint(x: base.x - endDir.y * half, y: base.y + endDir.x * half))
+            out.addLine(to: to)
+            out.addLine(to: CGPoint(x: base.x + endDir.y * half, y: base.y - endDir.x * half))
+            return out
+        }
+        let double = a.style.arrow == .double
+        guard len > head * (double ? 2 : 1) else { return nil }
+        // Trim the shaft so its round cap hides under the head.
+        let end = CGPoint(x: to.x - endDir.x * head, y: to.y - endDir.y * head)
+        let start = double ? CGPoint(x: from.x - startDir.x * head, y: from.y - startDir.y * head) : from
+        let p = CGMutablePath()
+        p.move(to: start)
+        if let control { p.addQuadCurve(to: end, control: control) } else { p.addLine(to: end) }
+        return p
+    }
+
+    private static func sketchAmplitude(_ w: CGFloat) -> CGFloat { max(1, w * 0.6) }
+    private static func chord(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
+    private static func unit(_ v: CGPoint) -> CGPoint {
+        let l = hypot(v.x, v.y)
+        return l < 0.0001 ? CGPoint(x: 1, y: 0) : CGPoint(x: v.x / l, y: v.y / l)
     }
 
     private static func headLength(_ width: CGFloat) -> CGFloat { max(10, width * 4) }
@@ -85,7 +145,9 @@ public enum AnnotationGeometry {
     /// Everything the annotation paints, including stroke width and arrow head.
     public static func bounds(_ a: Annotation, scale: CGFloat = 1) -> CGRect {
         if case .text(let origin, let string) = a.shape {
-            return CGRect(origin: origin, size: textSize(string, fontSize: a.style.fontSize * scale))
+            let fs = a.style.fontSize * scale
+            let r = CGRect(origin: origin, size: textSize(string, fontSize: fs))
+            return r.insetBy(dx: -textPadding(a.style.text, fontSize: fs), dy: -textPadding(a.style.text, fontSize: fs))
         }
         var r = CGRect.null
         let w = a.style.strokeWidth * scale
@@ -100,6 +162,16 @@ public enum AnnotationGeometry {
         guard let s = strokePath(a, scale: scale) else { return false }
         let hit = s.copy(strokingWithWidth: a.style.strokeWidth * scale + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)
         return hit.contains(p)
+    }
+
+    /// How far a text style paints outside the glyph box: the background pill's padding,
+    /// or half the outline's width.
+    public static func textPadding(_ style: TextStyle, fontSize: CGFloat) -> CGFloat {
+        switch style {
+        case .plain: 0
+        case .background: fontSize * 0.3
+        case .outline: fontSize * 0.09
+        }
     }
 
     /// Size of (possibly multi-line) text in the system font.

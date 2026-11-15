@@ -9,13 +9,18 @@ final class OptionsBar: NSView {
     var onStyleChange: ((AnnotationStyle) -> Void)?
 
     private(set) var style = AnnotationStyle.default
-    private let colorSwatch = SLSwatch(color: .red, side: 24)
-    private let sizeSlider = SLStepSlider(steps: 8)
-    private let lineStyle = SLSegmentedBar(items: [.init(icon: .lineSolid, toolTip: "Solid"), .init(icon: .lineDashed, toolTip: "Dashed")], mode: .selectOne)
-    private let fill = SLSegmentedBar(items: [.init(icon: .fillNone, toolTip: "No fill"), .init(icon: .fillTranslucent, toolTip: "Translucent fill"),
-                                              .init(icon: .fillOpaque, toolTip: "Opaque fill")], mode: .selectOne)
+    let colorSwatch = SLSwatch(color: .red, side: 24)
+    let sizeSlider = SLStepSlider(steps: 8)
+    let lineStyle = SLSegmentedBar(items: [.init(icon: .lineSolid, toolTip: "Solid"), .init(icon: .lineDashed, toolTip: "Dashed")], mode: .selectOne)
+    let arrowKind = SLSegmentedBar(items: [.init(icon: .arrow, toolTip: "Straight arrow"), .init(icon: .arrowCurved, toolTip: "Curved arrow"),
+                                           .init(icon: .arrowDouble, toolTip: "Double arrow"), .init(icon: .arrowHand, toolTip: "Hand-drawn arrow")],
+                                   mode: .selectOne)
+    let fill = SLSegmentedBar(items: [.init(icon: .fillNone, toolTip: "Transparent"), .init(icon: .fillHandDrawn, toolTip: "Hand-drawn"),
+                                      .init(icon: .fillTranslucent, toolTip: "Translucent"), .init(icon: .fillOpaque, toolTip: "Opaque")],
+                              mode: .selectOne)
+    let textStyle = SLSegmentedBar(items: [.init(icon: .textPlain, toolTip: "Plain text"), .init(icon: .textBackground, toolTip: "Text on a background"),
+                                           .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
     private let popover = SLPopover()
-    private static let fills: [FillMode] = [.none, .translucent, .opaque]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -32,11 +37,19 @@ final class OptionsBar: NSView {
         }
         fill.onChange = { [weak self] i in
             guard let self else { return }
-            var s = style; s.fill = Self.fills[i]; changed(s)
+            var s = style; s.fill = FillMode.allCases[i]; changed(s)
+        }
+        arrowKind.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.arrow = ArrowKind.allCases[i]; changed(s)
+        }
+        textStyle.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.text = TextStyle.allCases[i]; changed(s)
         }
 
         let separator = SLSeparator()
-        let stack = NSStackView(views: [colorSwatch, sizeSlider, lineStyle, fill])
+        let stack = NSStackView(views: [colorSwatch, sizeSlider, arrowKind, lineStyle, fill, textStyle])
         stack.spacing = 16
         for v in [separator, stack] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -67,9 +80,13 @@ final class OptionsBar: NSView {
         colorSwatch.color = NSColor(cgColor: style.color.cgColor) ?? .red
         sizeSlider.step = style.sizeStep
         lineStyle.selectedIndex = style.line == .solid ? 0 : 1
-        fill.selectedIndex = Self.fills.firstIndex(of: style.fill) ?? 0
+        fill.selectedIndex = FillMode.allCases.firstIndex(of: style.fill) ?? 0
+        arrowKind.selectedIndex = ArrowKind.allCases.firstIndex(of: style.arrow) ?? 0
+        textStyle.selectedIndex = TextStyle.allCases.firstIndex(of: style.text) ?? 0
         lineStyle.isHidden = !tool.showsLineStyle
         fill.isHidden = !tool.showsFill
+        arrowKind.isHidden = tool != .arrow
+        textStyle.isHidden = tool != .text
         colorSwatch.isHidden = tool == .crop
         sizeSlider.isHidden = tool == .crop
     }

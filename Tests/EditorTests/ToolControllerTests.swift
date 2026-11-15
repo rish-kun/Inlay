@@ -7,7 +7,7 @@ import Annotations
 @Test @MainActor func dragCreatesArrow() {
     let t = ToolController(tool: .arrow, style: .default)
     _ = t.mouseDown(CGPoint(x: 10, y: 10), shift: false, hit: nil); _ = t.mouseDragged(CGPoint(x: 100, y: 10), shift: false)
-    guard case .add(let a)? = t.mouseUp(CGPoint(x: 100, y: 10)), case .arrow(let f, let to) = a.shape else { Issue.record(); return }
+    guard case .add(let a)? = t.mouseUp(CGPoint(x: 100, y: 10)), case .arrow(let f, let to, _) = a.shape else { Issue.record(); return }
     #expect(f == CGPoint(x: 10, y: 10) && to == CGPoint(x: 100, y: 10))
 }
 
@@ -68,4 +68,13 @@ import Annotations
     _ = t.mouseDown(.zero, shift: false, hit: nil); _ = t.mouseDragged(CGPoint(x: 30, y: 30), shift: false)
     guard case .add(let a)? = t.mouseUp(CGPoint(x: 30, y: 30)) else { Issue.record(); return }
     #expect(a.style == style)
+}
+
+@Test @MainActor func previewAndCommitShareOneID() {
+    let t = ToolController(tool: .rectangle, style: .default)
+    _ = t.mouseDown(CGPoint(x: 10, y: 10), shift: false, hit: nil)
+    guard case .preview(let a) = t.mouseDragged(CGPoint(x: 50, y: 50), shift: false),
+          case .preview(let b) = t.mouseDragged(CGPoint(x: 60, y: 60), shift: false),
+          case .add(let c)? = t.mouseUp(CGPoint(x: 70, y: 70)) else { Issue.record(); return }
+    #expect(a.id == b.id && b.id == c.id)
 }

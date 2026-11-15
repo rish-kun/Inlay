@@ -3,7 +3,8 @@ import Foundation
 
 /// Annotation geometry. All coordinates are image pixels, top-left origin.
 public enum Shape: Codable, Hashable, Sendable {
-    case arrow(from: CGPoint, to: CGPoint)
+    /// A non-nil `control` bends the arrow into a quadratic curve through it.
+    case arrow(from: CGPoint, to: CGPoint, control: CGPoint? = nil)
     case line(from: CGPoint, to: CGPoint)
     case rect(CGRect)
     case oval(CGRect)

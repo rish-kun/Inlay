@@ -25,6 +25,9 @@ final class ToolController {
         case moving(original: Annotation, start: CGPoint, current: CGPoint)
     }
     private var gesture: Gesture?
+    /// One id per drawing gesture, so the preview and the committed shape match
+    /// (hand-drawn wobble is seeded from the id).
+    private let gestureID = UUID()
     private static let minimumSize: CGFloat = 2
 
     init(tool: Tool, style: AnnotationStyle) {
@@ -90,7 +93,9 @@ final class ToolController {
         case .arrow, .line:
             let to = shift ? snapped45(from: start, to: end) : end
             guard hypot(to.x - start.x, to.y - start.y) >= Self.minimumSize else { return nil }
-            shape = tool == .arrow ? .arrow(from: start, to: to) : .line(from: start, to: to)
+            // A curved arrow starts straight, with its bend handle at the middle.
+            let mid = style.arrow == .curved ? CGPoint(x: (start.x + to.x) / 2, y: (start.y + to.y) / 2) : nil
+            shape = tool == .arrow ? .arrow(from: start, to: to, control: mid) : .line(from: start, to: to)
         case .rectangle, .oval:
             let r = rect(start, end, square: shift)
             guard r.width >= Self.minimumSize || r.height >= Self.minimumSize else { return nil }
@@ -104,7 +109,7 @@ final class ToolController {
         default:
             return nil
         }
-        return Annotation(id: UUID(), shape: shape, style: style)
+        return Annotation(id: gestureID, shape: shape, style: style)
     }
 
     private func rect(_ a: CGPoint, _ b: CGPoint, square: Bool) -> CGRect {
@@ -131,7 +136,7 @@ final class ToolController {
         func m(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + dx, y: p.y + dy) }
         var out = a
         switch a.shape {
-        case .arrow(let f, let t): out.shape = .arrow(from: m(f), to: m(t))
+        case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
         case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
         case .rect(let r): out.shape = .rect(r.offsetBy(dx: dx, dy: dy))
         case .oval(let r): out.shape = .oval(r.offsetBy(dx: dx, dy: dy))
