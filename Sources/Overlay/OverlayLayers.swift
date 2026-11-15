@@ -15,6 +15,9 @@ final class OverlayLayers {
     private let sizeText = GlyphLabel(characters: "0123456789×", font: OverlayLayers.labelFont, color: SLTheme.hudText)
     let loupe = LoupeLayer()
     private var scale: CGFloat = 1
+    /// How the selection is drawn now; restyled only when it changes, not on every drag event.
+    private enum Chrome { case none, area, window }
+    private var chrome: Chrome?
     /// The size text's width the label was last laid out for.
     private var labelTextWidth: CGFloat = -1
 
@@ -71,24 +74,21 @@ final class OverlayLayers {
         // Snapped to device pixels: crisp edges, and exactly the pixels an area capture copies.
         let sel = selection.map { OverlayGeometry.pixelAligned($0, scale: scale) }
         for (layer, r) in zip(dims, OverlayGeometry.dimRects(bounds: bounds, hole: sel)) { layer.frame = r }
+        setChrome(sel == nil ? .none : highlight ? .window : .area)
         guard let sel else {
-            border.isHidden = true
-            sizeLabel.isHidden = true
-            handles.forEach { $0.isHidden = true }
+            if !sizeLabel.isHidden { sizeLabel.isHidden = true }
             return
         }
-        border.isHidden = false
         border.frame = sel
-        border.borderWidth = highlight ? 2 : 1
-        border.borderColor = (highlight ? NSColor.systemBlue : NSColor.white).cgColor
-        border.backgroundColor = highlight ? NSColor.systemBlue.withAlphaComponent(0.15).cgColor : nil
 
-        let s = Self.handleSide
-        let xs = [sel.minX, sel.midX, sel.maxX], ys = [sel.minY, sel.midY, sel.maxY]
-        let points = [(0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0), (0, 0), (0, 1)].map { CGPoint(x: xs[$0.0], y: ys[$0.1]) }
-        for (h, p) in zip(handles, points) {
-            h.isHidden = highlight
-            h.frame = CGRect(origin: OverlayGeometry.pixelSnapped(CGPoint(x: p.x - s / 2, y: p.y - s / 2), scale: scale), size: CGSize(width: s, height: s))
+        if !highlight {
+            let s = Self.handleSide
+            let xs = [sel.minX, sel.midX, sel.maxX], ys = [sel.minY, sel.midY, sel.maxY]
+            let points = [(0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0), (0, 0), (0, 1)].map { CGPoint(x: xs[$0.0], y: ys[$0.1]) }
+            for (h, p) in zip(handles, points) {
+                h.frame = CGRect(origin: OverlayGeometry.pixelSnapped(CGPoint(x: p.x - s / 2, y: p.y - s / 2), scale: scale),
+                                 size: CGSize(width: s, height: s))
+            }
         }
 
         if let px = pixelSize {
@@ -105,9 +105,19 @@ final class OverlayLayers {
             }
             let frame = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: sizeLabel.bounds.size, bounds: bounds)
             sizeLabel.frame = CGRect(origin: OverlayGeometry.pixelSnapped(frame.origin, scale: scale), size: frame.size)
-            sizeLabel.isHidden = false
-        } else {
+            if sizeLabel.isHidden { sizeLabel.isHidden = false }
+        } else if !sizeLabel.isHidden {
             sizeLabel.isHidden = true
         }
+    }
+
+    private func setChrome(_ c: Chrome) {
+        guard c != chrome else { return }
+        chrome = c
+        border.isHidden = c == .none
+        border.borderWidth = c == .window ? 2 : 1
+        border.borderColor = (c == .window ? NSColor.systemBlue : NSColor.white).cgColor
+        border.backgroundColor = c == .window ? NSColor.systemBlue.withAlphaComponent(0.15).cgColor : nil
+        for h in handles { h.isHidden = c != .area }
     }
 }
