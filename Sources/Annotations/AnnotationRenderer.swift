@@ -24,6 +24,22 @@ public enum AnnotationRenderer {
             let ink = a.style.color.prefersDarkText ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1)
             drawCentered("\(n)", at: c, fontSize: radius * 1.1, color: ink, in: ctx)
             return
+        case .ruler(_, _, let label):
+            if let line = AnnotationGeometry.strokePath(a, scale: scale) {
+                ctx.addPath(line)
+                ctx.setLineWidth(1.5 * scale)
+                ctx.setLineCap(.butt)
+                ctx.setStrokeColor(a.style.color.cgColor)
+                ctx.strokePath()
+            }
+            let pill = AnnotationGeometry.rulerLabelRect(a, scale: scale)
+            ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))
+            ctx.setFillColor(a.style.color.cgColor)
+            ctx.fillPath()
+            let ink = a.style.color.prefersDarkText ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1)
+            drawText(label, at: CGPoint(x: pill.minX + 5 * scale, y: pill.minY + 2 * scale),
+                     fontSize: AnnotationGeometry.rulerFontSize * scale, color: ink, in: ctx)
+            return
         case .conceal:
             guard let context, let patch = Conceal.render(a, below: [], context: context, scale: scale) else { return }
             drawUpright(patch.image, in: patch.rect, ctx: ctx)

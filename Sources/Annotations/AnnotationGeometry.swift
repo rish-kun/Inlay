@@ -26,6 +26,14 @@ public enum AnnotationGeometry {
             return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
         case .freehand(let pts): return smoothPath(pts)
         case .magnifier(let c, let r, _): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        case .ruler(let from, let to, _):
+            // The line plus a perpendicular tick at each end.
+            let p = CGMutablePath()
+            p.move(to: from); p.addLine(to: to)
+            let len = max(hypot(to.x - from.x, to.y - from.y), 0.001)
+            let nx = -(to.y - from.y) / len * 5 * scale, ny = (to.x - from.x) / len * 5 * scale
+            for e in [from, to] { p.move(to: CGPoint(x: e.x - nx, y: e.y - ny)); p.addLine(to: CGPoint(x: e.x + nx, y: e.y + ny)) }
+            return p
         case .text, .highlight, .counter, .spotlight, .image, .conceal: return nil
         }
     }
@@ -156,6 +164,9 @@ public enum AnnotationGeometry {
             return r.insetBy(dx: -textPadding(a.style.text, fontSize: fs), dy: -textPadding(a.style.text, fontSize: fs))
         }
         if case .spotlight(let box, _) = a.shape { return box }
+        if case .ruler = a.shape, let line = strokePath(a, scale: scale) {
+            return line.boundingBoxOfPath.insetBy(dx: -2 * scale, dy: -2 * scale).union(rulerLabelRect(a, scale: scale))
+        }
         var r = CGRect.null
         let w = a.style.strokeWidth * scale
         if let s = strokePath(a, scale: scale) { r = r.union(s.boundingBoxOfPath.insetBy(dx: -w, dy: -w)) }
@@ -175,6 +186,16 @@ public enum AnnotationGeometry {
         let hit = s.copy(strokingWithWidth: a.style.strokeWidth * scale + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)
         return hit.contains(p)
     }
+
+    /// The ruler label's pill, centred on the line.
+    public static func rulerLabelRect(_ a: Annotation, scale: CGFloat) -> CGRect {
+        guard case .ruler(let from, let to, let label) = a.shape else { return .null }
+        let size = textSize(label, fontSize: rulerFontSize * scale)
+        let w = size.width + 10 * scale, h = size.height + 4 * scale
+        return CGRect(x: (from.x + to.x) / 2 - w / 2, y: (from.y + to.y) / 2 - h / 2, width: w, height: h)
+    }
+
+    public static let rulerFontSize: CGFloat = 11
 
     /// How far a text style paints outside the glyph box: the background pill's padding,
     /// or half the outline's width.

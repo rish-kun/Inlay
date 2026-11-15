@@ -82,6 +82,7 @@ public enum AnnotationEditing {
         case .freehand(let pts): out.shape = .freehand(pts.map(m))
         case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
         case .counter(let c, let n): out.shape = .counter(center: m(c), number: n)
+        case .ruler(let f, let t, let label): out.shape = .ruler(from: m(f), to: m(t), label: label)
         }
         return out
     }

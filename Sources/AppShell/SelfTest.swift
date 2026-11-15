@@ -139,6 +139,8 @@ extension AppDelegate {
             Annotation(id: UUID(), shape: .counter(center: p(1500, 1080), number: 2), style: style { $0.color = RGBAColor.palette[6]; $0.sizeStep = 4 }),
             Annotation(id: UUID(), shape: .counter(center: p(1620, 1080), number: 12), style: style { $0.color = RGBAColor.palette[2] }),
             Annotation(id: UUID(), shape: .spotlight(CGRect(x: 150, y: 150, width: 2100, height: 1050), oval: false), style: .default),
+            Annotation(id: UUID(), shape: .ruler(from: p(200, 1250), to: p(900, 1250), label: "700 px"), style: .default),
+            Annotation(id: UUID(), shape: .ruler(from: p(1000, 1180), to: p(1000, 1400), label: "110 pt"), style: style { $0.color = RGBAColor.palette[2] }),
             Annotation(id: UUID(), shape: .magnifier(center: p(2700, 300), radius: 110, zoom: 2), style: .default),
         ]
     }

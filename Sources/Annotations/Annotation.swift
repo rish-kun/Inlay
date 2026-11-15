@@ -24,6 +24,8 @@ public enum Shape: Codable, Hashable, Sendable {
     /// Blur, pixelate or erase what's under `rect`. Text-only modes act on `regions`
     /// (word boxes found when the rect was drawn); the other modes leave it empty.
     case conceal(CGRect, mode: ConcealMode, regions: [CGRect])
+    /// An imprinted ruler measurement: a line with end ticks and its label in a pill.
+    case ruler(from: CGPoint, to: CGPoint, label: String)
 }
 
 extension Shape {

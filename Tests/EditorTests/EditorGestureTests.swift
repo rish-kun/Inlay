@@ -232,3 +232,22 @@ import Imaging
     #expect(e.topBar.contrastInfo.isHidden)
     #expect(key(e, 8, "c") && e.currentTool == .counter)
 }
+
+@Test @MainActor func rulerMeasuresAndImprints() {
+    let e = panelsEditor()
+    e.currentTool = .ruler
+    e.canvas.onHover?(CGPoint(x: 100, y: 70))
+    #expect(e.rulerMeasurement()?.shape == .ruler(from: CGPoint(x: 40, y: 70.5), to: CGPoint(x: 160, y: 70.5), label: "120 px"))
+    #expect(key(e, 19, "2"))                       // vertical
+    #expect(key(e, 35, "p"))                       // points (scale 1: same number)
+    guard case .ruler(_, _, let label)? = e.rulerMeasurement()?.shape else { Issue.record(); return }
+    #expect(label == "80 pt")
+    e.canvas.onMouse?(.down(CGPoint(x: 100, y: 70), shift: false, clicks: 1))
+    e.canvas.onMouse?(.up(CGPoint(x: 100, y: 70)))
+    guard case .ruler(_, _, "80 pt")? = e.editorDocument.annotations.last?.shape else { Issue.record(); return }
+    // Holding 1 with another tool shows a temporary ruler; Return imprints it instead of cropping.
+    e.currentTool = .arrow
+    #expect(key(e, 18, "1") && e.showsRuler)
+    #expect(key(e, 36))
+    #expect(e.editorDocument.annotations.count == 2 && e.editorDocument.cropRect.width == 300)
+}

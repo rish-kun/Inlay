@@ -27,6 +27,8 @@ final class CanvasView: NSView {
     private var order: [UUID] = []
     private var cropRect: CGRect
     private var previewLayer: AnnotationLayer?
+    /// The live ruler measurement (not part of the document).
+    private var rulerLayer: AnnotationLayer?
     private let selectionLayer = CAShapeLayer()
     /// Reshape handles of the selection: one shape layer for all of them.
     private let handlesLayer = CAShapeLayer()
@@ -274,6 +276,22 @@ final class CanvasView: NSView {
         }
     }
 
+    /// Shows (or with nil, hides) the live ruler, above everything else.
+    func setRuler(_ a: Annotation?) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let a else { rulerLayer?.container.removeFromSuperlayer(); rulerLayer = nil; return }
+        if let rulerLayer {
+            rulerLayer.update(a)
+        } else {
+            let l = AnnotationLayer(a, scale: scale, context: renderContext)
+            l.container.frame = contentLayer.bounds
+            contentLayer.addSublayer(l.container)
+            rulerLayer = l
+        }
+        rulerLayer?.setTextContentsScale(min((window?.backingScaleFactor ?? 2) * magnification / scale, 4))
+    }
+
     /// Text layers re-rasterise for the zoom level; vector shapes need nothing.
     func setMagnification(_ m: CGFloat, backingScale: CGFloat) {
         magnification = m
@@ -338,6 +356,12 @@ final class CanvasView: NSView {
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: .crosshair) }
 
     var onKey: ((NSEvent) -> Bool)?
+    var onKeyUp: ((NSEvent) -> Void)?
+
+    override func keyUp(with event: NSEvent) {
+        onKeyUp?(event)
+        super.keyUp(with: event)
+    }
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }

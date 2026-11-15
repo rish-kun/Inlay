@@ -172,7 +172,7 @@ extension Shape {
     /// everything else is a vector shape layer.
     var isDrawnAsBitmap: Bool {
         switch self {
-        case .text, .counter: true
+        case .text, .counter, .ruler: true
         default: false
         }
     }

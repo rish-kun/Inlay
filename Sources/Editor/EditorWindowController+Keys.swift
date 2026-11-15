@@ -5,6 +5,13 @@ import Imaging
 extension EditorWindowController {
     /// Canvas keys: Tab copies the hex colour under the cursor; Shottr's tool letters;
     /// Delete removes the selection; Return applies a pending crop; Esc clears crop/selection.
+    func handleKeyUp(_ event: NSEvent) {
+        if (event.keyCode == 18 || event.keyCode == 19), rulerTemporary {
+            rulerTemporary = false
+            updateRuler()
+        }
+    }
+
     /// Puts `c` on the clipboard in the user's colour format and says so.
     func copyColor(_ c: RGBA8?) {
         guard let c else { return }
@@ -32,7 +39,21 @@ extension EditorWindowController {
             delete(nil)
             return true
         case 36, 76:
-            commitCrop()
+            // Return imprints a showing ruler; otherwise it applies a pending crop.
+            if showsRuler { imprintRuler() } else { commitCrop() }
+            return true
+        case 18...19 where mods.isEmpty && currentTool != .spotlight:
+            // 1 and 2: horizontal and vertical ruler; held with another tool, a temporary one.
+            if event.isARepeat { return true }
+            rulerAxis = event.keyCode == 18 ? .horizontal : .vertical
+            if currentTool != .ruler { rulerTemporary = true }
+            updateRuler()
+            return true
+        case 123...126 where showsRuler && mods.isEmpty:
+            nudgeRuler(keyCode: event.keyCode)
+            return true
+        case 35 where mods.isEmpty:
+            setRulerUnits(points: !rulerInPoints)
             return true
         case 53:
             if pendingCrop != nil { setPendingCrop(nil); return true }

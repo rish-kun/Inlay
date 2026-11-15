@@ -25,6 +25,10 @@ final class OptionsBar: NSView {
     let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .pixelate, toolTip: "Pixelate"),
                                              .init(icon: .erase, toolTip: "Erase"), .init(icon: .pixelateText, toolTip: "Pixelate Text"),
                                              .init(icon: .eraseText, toolTip: "Erase Text")], mode: .selectOne)
+    let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P)"), .init(icon: .unitsPt, toolTip: "Points (P)")],
+                                    mode: .selectOne)
+    /// The ruler's units changed (true: points).
+    var onRulerUnits: ((Bool) -> Void)?
     let hint = SLLabel("", style: .small)
     /// The swatch palette for the current tool (the highlighter has its own).
     private(set) var palette = RGBAColor.palette
@@ -55,6 +59,7 @@ final class OptionsBar: NSView {
             guard let self else { return }
             var s = style; s.conceal = ConcealMode.allCases[i]; changed(s)
         }
+        rulerUnits.onChange = { [weak self] i in self?.onRulerUnits?(i == 1) }
         spotlightShape.onChange = { [weak self] i in
             guard let self else { return }
             var s = style; s.spotlightOval = i == 1; changed(s)
@@ -65,7 +70,7 @@ final class OptionsBar: NSView {
         }
 
         let separator = SLSeparator()
-        let stack = NSStackView(views: [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, hint])
+        let stack = NSStackView(views: [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint])
         stack.spacing = 16
         for v in [separator, stack] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -107,9 +112,10 @@ final class OptionsBar: NSView {
         concealMode.selectedIndex = ConcealMode.allCases.firstIndex(of: style.conceal) ?? 0
         sizeSlider.toolTip = tool == .blur ? "Strength" : tool == .magnifier ? "Zoom" : "Size"
         spotlightShape.isHidden = tool != .spotlight
+        rulerUnits.isHidden = tool != .ruler
         spotlightShape.selectedIndex = style.spotlightOval ? 1 : 0
         palette = tool == .highlighter ? RGBAColor.highlighterPalette : RGBAColor.palette
-        hint.text = tool == .spotlight ? "1–9: darkness" : ""
+        hint.text = tool == .spotlight ? "1–9: darkness" : tool == .ruler ? "1, 2: direction · arrows: move · click: imprint" : ""
         hint.isHidden = hint.text.isEmpty
         colorSwatch.isHidden = !tool.showsColor
         sizeSlider.isHidden = !tool.showsSize

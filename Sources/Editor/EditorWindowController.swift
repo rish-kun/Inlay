@@ -75,6 +75,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var hoverColor: RGBA8?
     /// The last image point under the pointer (for Shift-Tab's darkest-colour pick).
     var hoverPoint: CGPoint?
+    // Ruler state (see EditorWindowController+Ruler.swift).
+    var rulerAxis: RulerAxis = .horizontal
+    /// The probed pixel: follows the pointer, nudged by the arrow keys.
+    var rulerProbe: CGPoint?
+    /// Shown by holding 1 or 2 with another tool.
+    var rulerTemporary = false
+    var rulerInPoints = false
+    let rulerID = UUID()
     private var gesture: ToolController?
     var selectedID: UUID?
     var pendingCrop: CGRect?
@@ -166,7 +174,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     static func implemented(_ entry: ToolbarEntry) -> Bool {
         switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur].contains(t)
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur, .ruler].contains(t)
         case .addCapture, .pasteImage: true
         }
     }
@@ -194,6 +202,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         optionsBar.onStyleChange = { [weak self] style in self?.optionsChanged(style) }
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
+        canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
+        optionsBar.onRulerUnits = { [weak self] points in self?.setRulerUnits(points: points) }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
         topBar.dragHandle.onDragStart = { [weak self] event in
             guard let self, let img = exportImage() else { return }
@@ -230,6 +240,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
             Self.perfLog.notice("editor-open-ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
         }
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        // A key-up can be lost while another window is key; don't leave a ruler stuck on.
+        if rulerTemporary { rulerTemporary = false; updateRuler() }
     }
 
     public func windowWillClose(_ notification: Notification) {
@@ -271,7 +286,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
         optionsBar.configure(tool: currentTool, style: style(for: currentTool))
+        optionsBar.rulerUnits.selectedIndex = rulerInPoints ? 1 : 0
         updateOptionsBarVisibility()
+        updateRuler()
     }
 
     /// The style a new annotation from `tool` gets.
@@ -306,6 +323,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         switch m {
         case .down(let p, let shift, let clicks):
             if textEditor != nil { finishTextEditing(); return }
+            if currentTool == .ruler {
+                rulerProbe = p
+                imprintRuler()
+                return
+            }
             let hit = editorDocument.annotation(at: p, tolerance: 4 * scale)
             // Double-clicking a text annotation (any tool) or clicking one with the Text tool edits it.
             if let hit, case .text(let origin, _) = hit.shape, clicks > 1 || currentTool == .text {
@@ -529,6 +551,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             canvas.hoverCursor = nil
         }
         hoverPoint = p
+        rulerProbe = p
+        updateRuler()
         hoverColor = PixelReader.sample(baseImage, pixelRect: CGRect(x: p.x.rounded(.down), y: p.y.rounded(.down), width: 1, height: 1),
                                         convertToSRGB: preferences.convertToSRGB).first
         updateInfo()
