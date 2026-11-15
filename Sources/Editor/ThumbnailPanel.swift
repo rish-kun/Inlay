@@ -13,12 +13,18 @@ public struct ThumbnailActions {
     public var edit: @MainActor () -> Void
     public var copy: @MainActor () -> Void
     public var save: @MainActor () -> Void
+    /// Recognize Text/QR in the capture.
+    public var ocr: @MainActor () -> Void
+    public var pin: @MainActor () -> Void
     public var close: @MainActor () -> Void
     public init(edit: @escaping @MainActor () -> Void, copy: @escaping @MainActor () -> Void,
-                save: @escaping @MainActor () -> Void, close: @escaping @MainActor () -> Void) {
+                save: @escaping @MainActor () -> Void, ocr: @escaping @MainActor () -> Void = {},
+                pin: @escaping @MainActor () -> Void = {}, close: @escaping @MainActor () -> Void) {
         self.edit = edit
         self.copy = copy
         self.save = save
+        self.ocr = ocr
+        self.pin = pin
         self.close = close
     }
 }
@@ -87,6 +93,8 @@ public final class ThumbnailPanel {
         case .edit: Self.dismiss(); actions.edit()
         case .copy: actions.copy()
         case .save: actions.save()
+        case .ocr: actions.ocr()
+        case .pin: Self.dismiss(); actions.pin()
         case .close: Self.dismiss(); actions.close()
         }
     }
@@ -104,16 +112,17 @@ public final class ThumbnailPanel {
 }
 
 /// The thumbnail card, as in Shottr: the capture on top with a row of buttons underneath
-/// (Edit, Copy, Save, Close). Drag the image out, or double-click it to edit.
+/// (Edit, Copy, Save, Recognize Text, Pin) and a close badge on hover. Drag the image out,
+/// or double-click it to edit.
 @MainActor
 final class ThumbnailView: NSView {
-    enum Action { case edit, copy, save, close }
+    enum Action { case edit, copy, save, ocr, pin, close }
     var onAction: ((Action) -> Void)?
     var onDragOut: ((NSEvent) -> Void)?
     private let imageLayer = CALayer()
     private var mouseDownEvent: NSEvent?
 
-    static let width: CGFloat = 202
+    static let width: CGFloat = 236
     static let inset: CGFloat = 7
     static let buttonRow: CGFloat = 44
     static let radius: CGFloat = 16
@@ -149,7 +158,7 @@ final class ThumbnailView: NSView {
         card.addSublayer(imageLayer)
 
         let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save),
-                                               (.close, "Close", .close)]
+                                               (.ocr, "Recognize Text/QR", .ocr), (.pin, "Pin to Screen", .pin)]
         let views: [NSView] = defs.map { icon, tip, action in
             let b = SLIconButton(icon: icon, toolTip: tip, side: 30, iconSide: 19)
             b.tint = SLTheme.hudText
@@ -157,14 +166,37 @@ final class ThumbnailView: NSView {
             return b
         }
         let row = NSStackView(views: views)
-        row.spacing = 16
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        row.spacing = 14
+        closeBadge.tint = SLTheme.hudText
+        closeBadge.onPress = { [weak self] in self?.onAction?(.close) }
+        // A dark disc behind the ×, so it reads over any capture.
+        badge.wantsLayer = true
+        badge.layer?.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        badge.layer?.cornerRadius = 9
+        badge.isHidden = true
+        badge.addSubview(closeBadge)
+        closeBadge.frame = NSRect(x: 0, y: 0, width: 18, height: 18)
+        for v in [row, badge] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
         NSLayoutConstraint.activate([
             row.centerXAnchor.constraint(equalTo: centerXAnchor),
             row.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -Self.buttonRow / 2 - 1),
+            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset + 4),
+            badge.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset + 4),
+            badge.widthAnchor.constraint(equalToConstant: 18),
+            badge.heightAnchor.constraint(equalToConstant: 18),
         ])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
+
+    /// Close, shown while the pointer is over the card (macOS-thumbnail style).
+    let closeBadge = SLIconButton(icon: .close, toolTip: "Close", side: 18, iconSide: 10)
+    private let badge = NSView()
+
+    override func mouseEntered(with event: NSEvent) { badge.isHidden = false }
+    override func mouseExited(with event: NSEvent) { badge.isHidden = true }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 

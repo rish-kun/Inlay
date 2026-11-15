@@ -5,6 +5,8 @@ import Capture
 import Editor
 import Imaging
 import Overlay
+import Recognition
+import Vision
 
 /// Self-test hooks for `make bench/overlaytest/editortest/snapshot`. Compiled only into the
 /// separate Snapline-selftest.app; the shipped app has none of this.
@@ -16,7 +18,72 @@ extension AppDelegate {
         if args.contains("--editor-snapshot") { runEditorSnapshot(); return true }
         if args.contains("--settings-snapshot") { runSettingsSnapshot(); return true }
         if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
+        if args.contains("--ocr-selftest") { runOCRSelfTest(); return true }
         return false
+    }
+
+    /// `--ocr-selftest`: recognizes a full-display capture twice and prints time and memory.
+    func runOCRSelfTest() {
+        Task {
+            await capture.warmUp()
+            try? await Task.sleep(for: .seconds(1))
+            var lines = [String(format: "footprint-idle-mb=%.1f", Self.footprintMB())]
+            if ProcessInfo.processInfo.environment["SNAPLINE_OCR_VARIANTS"] != nil { await Self.visionVariants(capture: capture); exit(0) }
+            for i in 0..<2 {
+                let ms = await Self.timeOCR(capture: capture)
+                lines.append(String(format: "ocr-run-%d-ms=%.0f footprint-mb=%.1f", i + 1, ms, Self.footprintMB()))
+            }
+            try? await Task.sleep(for: .seconds(3))
+            malloc_zone_pressure_relief(nil, 0)
+            try? await Task.sleep(for: .seconds(1))
+            lines.append(String(format: "footprint-after-mb=%.1f", Self.footprintMB()))
+            print(lines.joined(separator: "\n"))
+            exit(0)
+        }
+    }
+
+    static func visionVariants(capture: CaptureService) async {
+        let display = DisplayInfo.containingMouse()
+        guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { return }
+        for (name, level, auto) in [("fast-auto", RecognizeTextRequest.RecognitionLevel.fast, true), ("fast-en", .fast, false),
+                                    ("accurate-en", .accurate, false), ("accurate-en-2", .accurate, false), ("accurate-auto", .accurate, true)] {
+            var req = RecognizeTextRequest()
+            req.recognitionLevel = level
+            if auto { req.automaticallyDetectsLanguage = true } else { req.recognitionLanguages = [Locale.Language(identifier: "en-US")] }
+            let t = ContinuousClock.now
+            let r = (try? await req.perform(on: cap.image, orientation: .up)) ?? []
+            let d = ContinuousClock.now - t
+            print(name, "ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15, "lines", r.count,
+                  String(format: "mb %.1f", footprintMB()))
+        }
+        for (name, syms) in [("qr", [BarcodeSymbology.qr]), ("qr+3", [.qr, .aztec, .dataMatrix, .pdf417]), ("qr-again", [.qr])] {
+            var req = DetectBarcodesRequest()
+            req.symbologies = syms
+            let t = ContinuousClock.now
+            let r = (try? await req.perform(on: cap.image, orientation: .up)) ?? []
+            let d = ContinuousClock.now - t
+            print(name, "ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15, "codes", r.count)
+        }
+        var full = RecognizeTextRequest()
+        full.automaticallyDetectsLanguage = true
+        full.usesLanguageCorrection = true
+        let t = ContinuousClock.now
+        _ = try? await full.perform(on: cap.image, orientation: .up)
+        let d = ContinuousClock.now - t
+        print("accurate-auto-correction ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15)
+    }
+
+    static func timeOCR(capture: CaptureService) async -> Double {
+        let display = DisplayInfo.containingMouse()
+        guard let cap = try? await capture.captureDisplay(display, showsCursor: false) else { return -1 }
+        let start = ContinuousClock.now
+        let timeout = Double(ProcessInfo.processInfo.environment["SNAPLINE_OCR_TIMEOUT"] ?? "") ?? 3
+        let r = ProcessInfo.processInfo.environment["SNAPLINE_OCR_INPROCESS"] != nil
+            ? await Recognizer.recognize(cap.image, language: nil, timeout: .seconds(timeout))
+            : await OCRProcess.recognize(cap.image, language: nil)
+        print("lines", r.lines.count)
+        let d = ContinuousClock.now - start
+        return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
     }
 
     /// `--editor-selftest`: opens and closes an editor on a full-display capture 3 times and

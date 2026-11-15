@@ -17,12 +17,15 @@ public struct EditorActions {
     public var addCapture: @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void
     /// Remembers a backdrop the user settled on, for the next editor.
     public var backdropChanged: @MainActor (Backdrop) -> Void
+    /// Copies the text / QR code found in an image (Edit ▸ Copy Text).
+    public var recognizeText: @MainActor (CGImage) -> Void
 
     public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
                 fileName: @escaping @MainActor () -> String = { "Snapline" },
                 addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
-                backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in }) {
+                backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in },
+                recognizeText: @escaping @MainActor (CGImage) -> Void = { _ in }) {
         self.copy = copy
         self.save = save
         self.saveAs = saveAs
@@ -30,6 +33,7 @@ public struct EditorActions {
         self.fileName = fileName
         self.addCapture = addCapture
         self.backdropChanged = backdropChanged
+        self.recognizeText = recognizeText
     }
 }
 
@@ -475,7 +479,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if case .add = op { canvas.setPreview(a) }
         let base = baseImage
         Task { [weak self] in
-            let boxes = await Recognizer.wordBoxes(base, in: r)
+            let boxes = await OCRProcess.wordBoxes(base, in: r)
             guard let self else { return }
             var b = a
             b.shape = .conceal(r, mode: mode, regions: boxes)
@@ -604,6 +608,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     // MARK: - Menu actions
 
     @objc func copyImage(_ sender: Any?) { exported(actions.copy) }
+
+    /// Edit ▸ Copy Text (OCR): the selection's pixels if there is one, else the whole result.
+    @objc func recognizeTextInImage(_ sender: Any?) {
+        if let r = pendingCrop, let region = baseImage.cropping(to: r) {
+            actions.recognizeText(region)
+        } else {
+            exported(actions.recognizeText)
+        }
+    }
     @objc func saveImage(_ sender: Any?) { exported(actions.save) }
     @objc func saveImageAs(_ sender: Any?) { exported(actions.saveAs) }
     @objc func pinImage(_ sender: Any?) { exported(actions.pin) }

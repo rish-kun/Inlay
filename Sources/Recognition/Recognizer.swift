@@ -131,6 +131,18 @@ public enum Recognizer {
 
     // MARK: - Timeout
 
+    /// Slow primaries (accurate-model runs) still going after their caller moved on.
+    private static let pending = OSAllocatedUnfairLock(initialState: 0)
+
+    /// Waits until late primaries finish (at most `limit`): the OCR helper stays alive for a
+    /// first-time model compile so it gets cached.
+    static func waitForPendingWork(limit: Duration) async {
+        let end = ContinuousClock.now + limit
+        while pending.withLock({ $0 }) > 0, ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     /// `primary`'s result if it arrives within `timeout` (and isn't nil), else `fallback`'s.
     /// Never waits for a slow primary: the first of result-or-timeout wins. A late primary
     /// still runs to completion (its result is dropped) so a model compile isn't wasted.
@@ -147,7 +159,12 @@ public enum Recognizer {
                 if claim { cont.resume(returning: value) }
                 return claim
             }
-            Task { _ = finish(await primary()) }
+            pending.withLock { $0 += 1 }
+            Task {
+                let value = await primary()
+                pending.withLock { $0 -= 1 }
+                _ = finish(value)
+            }
             Task {
                 try? await Task.sleep(for: timeout)
                 _ = finish(nil)

@@ -33,6 +33,8 @@ public enum MainMenu {
             item("Delete", #selector(NSText.delete(_:)), "\u{8}", []),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
+            item("Copy Text (OCR)", #selector(EditorWindowController.recognizeTextInImage(_:)), "t", [.command, .shift]),
+            .separator(),
             item("Reset Crop", #selector(EditorWindowController.resetCrop(_:)), ""),
         ]))
         let resize = NSMenu(title: "Resize")

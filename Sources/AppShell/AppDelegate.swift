@@ -79,7 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func registerHotkeys() {
         var errors: [HotkeyAction: HotkeyError] = [:]
         for action in HotkeyAction.allCases { hotkeys.unregister(action) }
-        for (action, hk) in settings.hotkeys where action != .ocr {   // OCR arrives in phase 2
+        for (action, hk) in settings.hotkeys {
             if let e = hotkeys.register(hk, for: action) { errors[action] = e }
         }
         settings.hotkeyErrors = errors
@@ -95,7 +95,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .activeWindow: kind = .activeWindow
         case .anyWindow: kind = .anyWindow
         case .delayed: kind = .delayed
-        case .ocr: return
+        case .ocr:
+            Task { await coordinator?.recognizeText() }
+            return
         }
         if kind == .activeWindow || kind == .anyWindow { Task { await capture.prefetchShareableContent() } }
         Task { await coordinator?.perform(kind, triggeredAt: t) }
@@ -108,7 +110,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if statusMenu == nil {
             statusMenu = StatusMenu(settings: settings,
                                     perform: { [weak self] kind in Task { await self?.coordinator?.perform(kind) } },
-                                    commands: .init(openFile: { [weak self] in self?.openImageFile(nil) },
+                                    commands: .init(recognizeText: { [weak self] in Task { await self?.coordinator?.recognizeText() } },
+                                                    openFile: { [weak self] in self?.openImageFile(nil) },
                                                     openFromClipboard: { [weak self] in self?.openFromClipboard(nil) },
                                                     showSettings: { [weak self] in self?.showSettings(nil) }))
         }

@@ -11,6 +11,7 @@ final class StatusMenu {
     private let commands: Commands
 
     struct Commands {
+        var recognizeText: () -> Void
         var openFile: () -> Void
         var openFromClipboard: () -> Void
         var showSettings: () -> Void
@@ -48,6 +49,9 @@ final class StatusMenu {
             capture("Capture Active Window", .activeWindow, .activeWindow),
             capture("Capture Any Window", .anyWindow, .anyWindow),
             capture("Delayed Screenshot (3s)", .delayed, .delayed),
+            .item(title: "Recognize Text/QR", shortcut: hk[.ocr]?.displayString, checked: nil) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.recognizeText() }
+            },
             .separator,
             .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
             .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },

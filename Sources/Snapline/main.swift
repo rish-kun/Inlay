@@ -1,6 +1,10 @@
 import AppKit
 import AppShell
 import Capture
+import Recognition
+
+// OCR runs in a short-lived copy of this binary so Vision's memory never stays in the app.
+if CommandLine.arguments.contains("--ocr-helper") { OCRProcess.serveAndExit() }
 
 if CommandLine.arguments.contains("--print-permissions") {
     print("screen-capture: \(CGPreflightScreenCaptureAccess() ? "granted" : "denied")")

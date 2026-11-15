@@ -4,6 +4,7 @@ import Capture
 import Editor
 import Imaging
 import Overlay
+import Recognition
 import UniformTypeIdentifiers
 import os
 
@@ -121,6 +122,24 @@ public final class CaptureCoordinator {
         }
     }
 
+    /// Recognize Text/QR: select an area, then copy its text (or QR payload).
+    public func recognizeText() async {
+        guard let (img, _) = await captureAreaOnly() else { return }
+        await recognize(img)
+    }
+
+    /// Copies the text or QR payload in `image` and says what happened.
+    func recognize(_ image: CGImage) async {
+        Toast.show("Recognizing text…")
+        let result = await OCRProcess.recognize(image, language: settings.ocrLanguage)
+        let m = OCRMessage.for(result, removeLineBreaks: settings.ocrRemoveLineBreaks)
+        if let text = m.copy {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        Toast.show(m.toast)
+    }
+
     /// An area selection whose image is returned instead of delivered (Add Capture, OCR).
     func captureAreaOnly() async -> (CGImage, CGFloat)? {
         guard !busy else { return nil }
@@ -186,6 +205,7 @@ public final class CaptureCoordinator {
                                         let config = outputConfig
                                         Task { await Output.save(image, scale: scale, config: config) }
                                     },
+                                    ocr: { [weak self] in Task { await self?.recognize(image) } },
                                     close: {}))
         case .none:
             break
@@ -207,7 +227,8 @@ public final class CaptureCoordinator {
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
             },
-            backdropChanged: { [weak self] b in self?.settings.lastBackdrop = b })
+            backdropChanged: { [weak self] b in self?.settings.lastBackdrop = b },
+            recognizeText: { [weak self] img in Task { await self?.recognize(img) } })
         let editor = EditorWindowController(image: image, scale: scale, preferences: settings.editorPreferences, actions: actions)
         let key = ObjectIdentifier(editor)
         editor.onClose = { [weak self] in self?.editors[key] = nil }

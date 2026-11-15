@@ -83,12 +83,36 @@ public final class Settings {
     public static let defaultHotkeys: [HotkeyAction: Hotkey] = [
         .fullscreen: Hotkey(keyCode: 0x12, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
         .area: Hotkey(keyCode: 0x13, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+        .ocr: Hotkey(keyCode: 0x1F, modifiers: NSEvent.ModifierFlags([.control, .option, .command]).rawValue),
     ]
 
+    /// Phase 1 stored hotkeys without recording which actions existed; its OCR slot had no
+    /// default then, so it counts as unseen and picks up the new one.
+    private static let phase1Actions: [String] = ["fullscreen", "area", "repeatArea", "activeWindow", "anyWindow", "delayed"]
+
+    /// The user's hotkeys. Actions added since they last saved get their defaults (unless
+    /// that combination is already in use); actions they cleared stay cleared.
     public var hotkeys: [HotkeyAction: Hotkey] {
-        get { decode("hotkeys") ?? Self.defaultHotkeys }
-        set { encode(newValue, "hotkeys") }
+        get {
+            guard var stored: [HotkeyAction: Hotkey] = decode("hotkeys") else { return Self.defaultHotkeys }
+            let known = Set(defaults.stringArray(forKey: "knownHotkeyActions") ?? Self.phase1Actions)
+            for action in HotkeyAction.allCases where !known.contains(action.rawValue) {
+                if let hk = Self.defaultHotkeys[action], !stored.values.contains(hk) { stored[action] = hk }
+            }
+            return stored
+        }
+        set {
+            defaults.set(HotkeyAction.allCases.map(\.rawValue), forKey: "knownHotkeyActions")
+            encode(newValue, "hotkeys")
+        }
     }
+
+    /// Text recognition language (BCP-47), or nil to detect it.
+    public var ocrLanguage: String? {
+        get { defaults.string(forKey: "ocrLanguage") }
+        set { set(newValue, "ocrLanguage") }
+    }
+    public var ocrRemoveLineBreaks: Bool { get { bool("ocrRemoveLineBreaks", false) } set { set(newValue, "ocrRemoveLineBreaks") } }
 
     public var lastArea: StoredArea? {
         get { decode("lastArea") }

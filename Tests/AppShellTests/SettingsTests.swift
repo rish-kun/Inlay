@@ -8,7 +8,8 @@ import Testing
     #expect(s.fileNameTemplate == "SCR-%Y%m%d-%T")
     #expect(s.hotkeys[.area] == Hotkey(keyCode: 0x13, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue))
     #expect(s.hotkeys[.fullscreen] == Hotkey(keyCode: 0x12, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue))
-    #expect(s.hotkeys[.ocr] == nil)
+    #expect(s.hotkeys[.ocr]?.displayString == "⌃⌥⌘O")
+    #expect(s.ocrLanguage == nil && !s.ocrRemoveLineBreaks)
     #expect(s.saveFormat == .auto && s.areaPresentation == .editor && s.thumbnailHide == .auto)
     #expect(s.captureCursor == .exclude && s.windowBackground == .transparent && s.escCopies)
     #expect(!s.hideMenuBarIcon && !s.launchAtLogin && !s.downscaleRetina && s.lastArea == nil)
@@ -38,4 +39,17 @@ import Testing
     s.escCopies = false
     NotificationCenter.default.removeObserver(token)
     #expect(flag.fired)
+}
+
+@Test @MainActor func phase1HotkeysGainTheOCRDefault() {
+    // A phase 1 user who customised hotkeys: the stored set has no OCR entry and no known-actions list.
+    let d = UserDefaults(suiteName: "t-\(UUID())")!
+    let custom: [HotkeyAction: Hotkey] = [.area: Hotkey(keyCode: 0x14, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue)]
+    d.set(try! JSONEncoder().encode(custom), forKey: "hotkeys")
+    let s = Settings(defaults: d)
+    #expect(s.hotkeys[.ocr]?.displayString == "⌃⌥⌘O")
+    #expect(s.hotkeys[.area]?.keyCode == 0x14 && s.hotkeys[.fullscreen] == nil)   // their choices stay
+    // Clearing OCR now sticks.
+    s.hotkeys[.ocr] = nil
+    #expect(Settings(defaults: d).hotkeys[.ocr] == nil)
 }
