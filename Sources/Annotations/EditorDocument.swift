@@ -10,6 +10,10 @@ public struct EditorDocument: Sendable {
     public private(set) var cropRect: CGRect
     /// Spotlight dim strength, 1…9: the dim is `spotlightDarkness × 10%` black.
     public private(set) var spotlightDarkness = 5
+    /// The exported image is the crop scaled by this (resize presets).
+    public private(set) var outputScale: CGFloat = 1
+    /// Exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
+    public static let maxOutputPixels: CGFloat = 100_000_000
 
     /// `index` remembers where a removed annotation sat, so undo restores z-order.
     private struct Entry: Sendable {
@@ -42,6 +46,7 @@ public struct EditorDocument: Sendable {
         case .update(let old, _): replace(old)
         case .crop(let old, _): cropRect = old
         case .spotlightDarkness(let old, _): spotlightDarkness = old
+        case .resize(let old, _): outputScale = old
         }
         redoStack.append(entry)
         return entry.op
@@ -52,6 +57,25 @@ public struct EditorDocument: Sendable {
         guard let entry = redoStack.popLast() else { return nil }
         undoStack.append(perform(entry.op))
         return entry.op
+    }
+
+    /// The exported image's size in pixels.
+    public var outputSize: CGSize {
+        CGSize(width: (cropRect.width * outputScale).rounded(), height: (cropRect.height * outputScale).rounded())
+    }
+
+    /// Whether exporting at `scale` stays within `maxOutputPixels`.
+    public func allowsOutputScale(_ scale: CGFloat) -> Bool {
+        cropRect.width * scale * cropRect.height * scale <= Self.maxOutputPixels
+    }
+
+    /// The document after Rasterize: annotations are baked into a new base image by the
+    /// caller, so they and the undo history go; crop and output scale stay.
+    public func rasterized() -> EditorDocument {
+        var d = EditorDocument(imageSize: imageSize, scale: scale)
+        d.cropRect = cropRect
+        d.outputScale = outputScale
+        return d
     }
 
     /// The number the next Counter gets: one past the highest so far.
@@ -84,6 +108,9 @@ public struct EditorDocument: Sendable {
             return Entry(op: op, index: nil)
         case .spotlightDarkness(_, let new):
             spotlightDarkness = min(max(new, 1), 9)
+            return Entry(op: op, index: nil)
+        case .resize(_, let new):
+            outputScale = new
             return Entry(op: op, index: nil)
         }
     }

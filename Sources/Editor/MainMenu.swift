@@ -35,6 +35,18 @@ public enum MainMenu {
             .separator(),
             item("Reset Crop", #selector(EditorWindowController.resetCrop(_:)), ""),
         ]))
+        let resize = NSMenu(title: "Resize")
+        for percent in [25, 33, 50, 100, 200, 400] {
+            let i = item("\(percent)%", #selector(EditorWindowController.resizeImage(_:)))
+            i.tag = percent
+            resize.addItem(i)
+        }
+        let resizeItem = NSMenuItem(title: "Resize", action: nil, keyEquivalent: "")
+        resizeItem.submenu = resize
+        main.addItem(submenu("Image", [
+            resizeItem,
+            item("Rasterize", #selector(EditorWindowController.rasterize(_:)), "r", [.command, .option]),
+        ]))
         main.addItem(submenu("View", [
             item("Zoom In", #selector(EditorWindowController.zoomIn(_:)), "+"),
             item("Zoom Out", #selector(EditorWindowController.zoomOut(_:)), "-"),

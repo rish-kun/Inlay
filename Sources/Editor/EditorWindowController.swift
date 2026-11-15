@@ -40,7 +40,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The highlighter keeps its own colour, from its own palette.
     public var highlighterColor = RGBAColor.highlighterPalette[0]
 
-    let baseImage: CGImage
+    private(set) var baseImage: CGImage
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
@@ -498,7 +498,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func updateInfo() {
         let c = hoverColor.map { RGBAColor(r: Double($0.r) / 255, g: Double($0.g) / 255, b: Double($0.b) / 255, a: 1) }
         topBar.setInfo(color: c, hex: hoverColor.map { ColorFormat.hex.string($0) },
-                       size: editorDocument.cropRect.size, zoom: scrollView.magnification)
+                       size: editorDocument.outputSize, zoom: scrollView.magnification)
     }
 
     private func magnificationChanged() {
@@ -535,6 +535,38 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let tv = textEditor?.textView { tv.undoManager?.redo(); return }
         editorDocument.redo()
         documentChanged()
+    }
+
+    /// Image ▸ Resize ▸ n%: the export's scale (undoable). The menu item's tag is the percent.
+    @objc func resizeImage(_ sender: Any?) {
+        guard let percent = (sender as? NSMenuItem)?.tag, percent > 0 else { return }
+        let k = percent == 33 ? 1.0 / 3 : CGFloat(percent) / 100
+        guard k != editorDocument.outputScale else { return }
+        guard editorDocument.allowsOutputScale(k) else { Toast.show("That size is too large to export"); return }
+        apply(.resize(old: editorDocument.outputScale, new: k))
+    }
+
+    /// Image ▸ Rasterize: bakes the annotations into the image so effects like Blur can act
+    /// on them. Not undoable: undo stores edits, never whole images.
+    @objc func rasterize(_ sender: Any?) {
+        finishTextEditing()
+        guard !editorDocument.annotations.isEmpty else { return }
+        var full = editorDocument
+        full.apply(.crop(old: full.cropRect, new: CGRect(origin: .zero, size: full.imageSize)))
+        full.apply(.resize(old: full.outputScale, new: 1))
+        guard let flat = Exporter.render(base: baseImage, document: full, scale: scale, assets: assets) else {
+            Toast.show("Couldn't rasterize the image")
+            return
+        }
+        select(nil)
+        editorDocument = editorDocument.rasterized()
+        concealKeys = [:]
+        canvas.sync(with: editorDocument)   // drops the old layers before the base changes
+        baseImage = flat
+        canvas.replaceImage(flat)
+        assets.purge(keeping: [])
+        documentChanged()
+        Toast.show("Rasterized — undo history cleared")
     }
 
     @objc func resetCrop(_ sender: Any?) {
@@ -578,6 +610,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case #selector(editorRedo(_:)): textEditor != nil || editorDocument.canRedo
         case #selector(delete(_:)): selectedID != nil
         case #selector(pinImage(_:)): false   // phase 2
+        case #selector(rasterize(_:)): !editorDocument.annotations.isEmpty
+        case #selector(resizeImage(_:)):
+            {
+                let k = item.tag == 33 ? 1.0 / 3 : CGFloat(item.tag) / 100
+                item.state = abs(k - editorDocument.outputScale) < 0.001 ? .on : .off
+                return true
+            }()
         default: true
         }
     }

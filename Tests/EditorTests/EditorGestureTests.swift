@@ -2,6 +2,7 @@ import AppKit
 import Testing
 import TestSupport
 import Annotations
+import Imaging
 @testable import Editor
 
 @MainActor private func makeEditor() -> EditorWindowController {
@@ -198,4 +199,17 @@ import Annotations
     e.canvas.onMouse?(.dragged(CGPoint(x: 256, y: 196), shift: false))
     e.canvas.onMouse?(.up(CGPoint(x: 256, y: 196), command: true))
     #expect(e.editorDocument.annotations.last?.shape == .rect(CGRect(x: 205, y: 64, width: 51, height: 132)))
+}
+
+@Test @MainActor func resizeAndRasterize() {
+    let e = makeEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    let half = NSMenuItem(); half.tag = 50
+    e.resizeImage(half)
+    #expect(e.exportImage()?.width == 200)
+    e.rasterize(nil)
+    #expect(e.editorDocument.annotations.isEmpty && !e.editorDocument.canUndo && e.editorDocument.outputScale == 0.5)
+    // The rectangle is now part of the image.
+    #expect(PixelReader.color(e.baseImage, at: CGPoint(x: 10, y: 30))?.g ?? 255 < 100)
 }

@@ -17,7 +17,7 @@ enum CanvasMouse {
 
 @MainActor
 final class CanvasView: NSView {
-    let image: CGImage
+    private(set) var image: CGImage
     let scale: CGFloat
     private let contentLayer = CALayer()
     private let imageLayer = CALayer()
@@ -43,7 +43,7 @@ final class CanvasView: NSView {
     private var tracking: NSTrackingArea?
 
     /// Base image and assets for layers that draw effects over the pixels below them.
-    let renderContext: RenderContext
+    private(set) var renderContext: RenderContext
 
     init(image: CGImage, scale: CGFloat, assets: ImageAssets = ImageAssets()) {
         self.image = image
@@ -146,6 +146,16 @@ final class CanvasView: NSView {
         selectionLayer.lineWidth = w
         selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * scale)), NSNumber(value: Double(3 * scale))]
         selectionLayer.isHidden = false
+    }
+
+    /// Swaps in a new base image of the same size (Rasterize). Annotation layers built on
+    /// the old one must already be gone.
+    func replaceImage(_ newImage: CGImage) {
+        image = newImage
+        renderContext = RenderContext(base: newImage, assets: renderContext.assets)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        imageLayer.contents = newImage
+        CATransaction.commit()
     }
 
     /// Image pixels per screen point at the current zoom.

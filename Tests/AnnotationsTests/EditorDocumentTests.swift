@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
 import Testing
+import TestSupport
+import Imaging
 @testable import Annotations
 
 @Test func addUndoRedo() {
@@ -55,4 +57,35 @@ import Testing
     var b = a; b.id = UUID()
     d.apply(.add(a)); d.apply(.add(b))
     #expect(d.annotation(at: CGPoint(x: 25, y: 25), tolerance: 3)?.id == b.id)
+}
+
+@Test func resizeExportsScaledImage() {
+    let base = TestImages.topRowRed(width: 100, height: 80)
+    var d = EditorDocument(imageSize: CGSize(width: 100, height: 80))
+    d.apply(.resize(old: 1, new: 0.5))
+    #expect(d.outputSize == CGSize(width: 50, height: 40))
+    let out = Exporter.render(base: base, document: d, scale: 1)!
+    #expect(out.width == 50 && out.height == 40)
+    #expect(PixelReader.color(out, at: .zero)?.g ?? 255 < 200)          // the red top row survives, upright
+    #expect(PixelReader.color(out, at: CGPoint(x: 10, y: 30))?.g == 255)
+    d.undo()
+    #expect(d.outputScale == 1 && d.outputSize == CGSize(width: 100, height: 80))
+}
+
+@Test func rasterizeKeepsCropAndClearsUndo() {
+    var d = EditorDocument(imageSize: CGSize(width: 100, height: 80), scale: 2)
+    d.apply(.add(Annotation(id: UUID(), shape: .line(from: .zero, to: CGPoint(x: 9, y: 9)), style: .default)))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 10, y: 10, width: 50, height: 40)))
+    d.apply(.resize(old: 1, new: 2))
+    let r = d.rasterized()
+    #expect(r.annotations.isEmpty && !r.canUndo && !r.canRedo)
+    #expect(r.cropRect == CGRect(x: 10, y: 10, width: 50, height: 40) && r.outputScale == 2 && r.scale == 2)
+}
+
+@Test func outputSizeIsCapped() {
+    var d = EditorDocument(imageSize: CGSize(width: 6000, height: 4000))
+    #expect(d.allowsOutputScale(4) == false)   // 384 MP
+    #expect(d.allowsOutputScale(2))            // 96 MP
+    d.apply(.resize(old: 1, new: 2))
+    #expect(d.outputSize == CGSize(width: 12000, height: 8000))
 }

@@ -73,4 +73,6 @@ public enum EditOp: Equatable, Sendable {
     case crop(old: CGRect, new: CGRect)
     /// The spotlight dim, 1…9 (tenths of black).
     case spotlightDarkness(old: Int, new: Int)
+    /// Export scale (Shottr's resize presets: 25%…400%).
+    case resize(old: CGFloat, new: CGFloat)
 }
