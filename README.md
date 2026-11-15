@@ -4,16 +4,20 @@ A fast, lightweight, open-source screenshot tool for macOS, modelled on Shottr's
 clean UI. Native Swift and AppKit, with no third-party dependencies and a
 custom-drawn UI kit (`SnaplineUI`). It idles at about 15 MB with 0% CPU.
 
-**Status:** phase 1 (core) is done:
-- fullscreen, area, window, repeat-area and delayed capture
+**Status:** phases 1 (core) and 2 (parity) are done:
+- fullscreen, area, window, repeat-area, delayed and **scrolling** capture (auto, up, manual)
 - a frozen-screen selection with a pixel loupe
-- an editor with arrow, text, rectangle, freehand, oval, line and crop, plus undo and zoom
-- copy, save and drag-out
-- a post-capture thumbnail
-- Settings
+- an editor with Shottr's full toolbar: select & crop, arrow (straight, curved, double,
+  hand-drawn), text (plain, background, outline), ruler with imprint, rectangle and oval
+  (hand-drawn, translucent and opaque fills), backdrop, freehand with shape correction,
+  magnifier, add capture, blur/pixelate/erase (also text-only), highlighter, spotlight,
+  counter, line and paste image; handles, edge snapping, resize presets and rasterize
+- colour picking (Tab, ⇧Tab, C) in four formats, with WCAG/APCA contrast
+- text and QR recognition (⌃⌥⌘O, in the thumbnail and editor)
+- pinned screenshots, copy, save and drag-out, a post-capture thumbnail
+- Settings: General, Hotkeys, Advanced; window backgrounds (wallpaper, transparent, solid, trim)
 
-Phase 2 (more tools, OCR, pin, scrolling capture, backdrop) and phase 3
-(library, S3 upload, URL scheme) are planned in
+Phase 3 (library, S3 upload, URL scheme) is planned in
 `docs/superpowers/specs/2026-11-14-shottr-clone-design.md`.
 
 ## Requirements
@@ -56,13 +60,26 @@ free; no Apple Developer account is needed.
 |---|---|
 | Fullscreen screenshot | ⇧⌘1 |
 | Area capture | ⇧⌘2 |
+| Recognize Text/QR | ⌃⌥⌘O |
+
+Scrolling captures have no default shortcut; set them in Settings → Hotkeys.
+Automatic scrolling needs Accessibility permission (asked on first use); Manual
+Scrolling Capture needs none. During a scrolling capture, Return finishes and Esc
+cancels.
 
 In the editor:
 
 | Key | Action |
 |---|---|
-| A, T, R, D, O, L, V | Arrow, Text, Rectangle, Freehand, Oval, Line, Crop |
-| Tab | Copy the colour under the cursor |
+| V, A, T, R, K, D, M, B, H, S, C, O, L | Select & Crop, Arrow, Text, Rectangle, Backdrop, Freehand, Magnifier, Blur, Highlighter, Spotlight, Counter, Oval, Line |
+| 1 / 2 (hold) | Horizontal / vertical ruler; Return or click imprints, P switches px/pt |
+| 1–9 (Spotlight) | Spotlight darkness |
+| Tab / ⇧Tab | Copy the colour under the cursor / the darkest colour near it |
+| C (with a selection) | Copy the selection's average colour |
+| ⌘P | Pin to screen |
+| ⇧⌘T | Copy text (OCR) |
+| Hold still, then release | Turn a freehand stroke into a line, rectangle or oval |
+| ⌘ while releasing | Don't snap to edges |
 | Esc | Copy and close |
 | ⌘S | Save |
 | ⌘Z | Undo |
@@ -78,9 +95,11 @@ never compiled into the real app.
 ```bash
 make bench          # raw capture latency per display
 make overlaytest    # hotkey → frozen overlay latency
-make editortest     # editor open time and memory
-make snapshot       # screenshot of the editor UI → build cache
-make settingsshot   # screenshots of Settings
+make editortest     # editor open time and memory, with every annotation kind, 10 blurs and a backdrop
+make snapshot       # editor, backdrop, thumbnail and pin screenshots → build cache
+make settingsshot   # screenshots of the three Settings tabs
+make ocrtest        # text recognition time and app memory (OCR runs in a helper process)
+make scrolltest     # scrolling capture of a generated page: stitched height and memory
 make perf           # check the running app against the efficiency budgets
 ```
 
