@@ -89,8 +89,10 @@ final class OverlayLayers {
 
         if let px = pixelSize {
             let text = "\(Int(px.width))×\(Int(px.height))"
-            if sizeText.string as? String != text {
-                sizeText.string = text
+            let old = sizeText.string as? String
+            if old != text { sizeText.string = text }
+            // Digits are monospaced: the width only changes with the character count.
+            if old?.count != text.count {
                 let textWidth = (text as NSString).size(withAttributes: [.font: Self.labelFont]).width.rounded(.up)
                 sizeLabel.bounds.size = CGSize(width: textWidth + 12, height: Self.labelHeight)
                 let lineHeight = (Self.labelFont.ascender - Self.labelFont.descender + Self.labelFont.leading).rounded(.up)
