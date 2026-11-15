@@ -72,6 +72,21 @@ public final class OverlayController {
     /// Ends the current run, if any, as cancelled.
     public func cancel() { finish(.cancelled) }
 
+    #if SNAPLINE_SELFTEST
+    /// Self-test: feeds pointer input to the active display as if the user moved/dragged.
+    /// `kind` 0 = move, 1 = down, 2 = drag, 3 = up; `p` in the display's local points.
+    public func injectForSelfTest(kind: Int, at p: CGPoint) {
+        guard let id = session?.activeID else { return }
+        let input: OverlayInput = switch kind {
+        case 1: .down(p)
+        case 2: .dragged(p, shift: false)
+        case 3: .up(p)
+        default: .moved(p)
+        }
+        handle(input, displayID: id)
+    }
+    #endif
+
     // MARK: - Presenting
 
     private func present(_ s: Session, triggeredAt: ContinuousClock.Instant) async {
@@ -93,6 +108,10 @@ public final class OverlayController {
 
     private func show(_ cap: CapturedImage, in s: Session, makeKey: Bool, triggeredAt: ContinuousClock.Instant?) {
         guard let entry = pool.panels[cap.display.id] else { return }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("overlay show begin display \(cap.display.id)")
+        defer { FlowTrace.mark("overlay show end") }
+        #endif
         let screen = Screen(display: cap.display, image: cap.image, selection: SelectionModel(bounds: CGRect(origin: .zero, size: cap.display.appKitFrame.size)))
         s.screens[cap.display.id] = screen
         entry.panel.setFrame(cap.display.appKitFrame, display: false)
@@ -104,6 +123,9 @@ public final class OverlayController {
             CATransaction.setCompletionBlock { [weak self] in
                 let d = ContinuousClock.now - triggeredAt
                 let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+                #if SNAPLINE_SELFTEST
+                FlowTrace.mark("overlay committed")
+                #endif
                 log.notice("overlay-latency-ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
                 MainActor.assumeIsolated { self?.lastLatencyMs = ms }
             }
@@ -130,6 +152,12 @@ public final class OverlayController {
 
     private func handle(_ input: OverlayInput, displayID id: CGDirectDisplayID) {
         guard let s = session, s.screens[id] != nil else { return }
+        #if SNAPLINE_SELFTEST
+        switch input {
+        case .down, .up, .key: FlowTrace.mark("overlay input \(input) on \(id)")
+        default: break
+        }
+        #endif
         switch input {
         case .moved(let p):
             focus(id, in: s)
@@ -250,6 +278,10 @@ public final class OverlayController {
 
     private func finishArea(_ id: CGDirectDisplayID, rect: CGRect, in s: Session) {
         guard let screen = s.screens[id] else { return finish(.cancelled) }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("finishArea begin")
+        defer { FlowTrace.mark("finishArea end") }
+        #endif
         let px = ScreenGeometry.pixelRect(forLocal: rect, in: screen.display)
         guard let copy = ImageCopy.region(screen.image, pixelRect: px) else { return finish(.cancelled) }
         finish(.area(copy, screen.display, localRect: rect))
@@ -257,6 +289,9 @@ public final class OverlayController {
 
     private func finish(_ result: OverlayResult) {
         guard let s = session else { return }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("overlay finish: \(result)")
+        #endif
         session = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for entry in pool.panels.values {

@@ -133,16 +133,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         self.preferences = preferences
         self.actions = actions
         editorDocument = EditorDocument(imageSize: CGSize(width: image.width, height: image.height), scale: scale)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("  init: stored properties (toolbar, bars) built")
+        #endif
         canvas = CanvasView(image: image, scale: scale, assets: assets)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("  init: canvas built")
+        #endif
 
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                               backing: .buffered, defer: false)
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
+        // No zoom-in animation: the editor should be there the moment the selection ends.
+        window.animationBehavior = .none
         window.minSize = NSSize(width: 520, height: 260)   // raised to fit the toolbar in buildLayout
         super.init(window: window)
         window.delegate = self
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("  init: window built")
+        #endif
         buildLayout(in: window)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("  init: layout built")
+        #endif
         wire()
     }
 
@@ -254,8 +268,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         magnificationChanged()
 
         Self.openCount += 1
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("editor sized")
+        #endif
         NSApp.setActivationPolicy(.regular)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("activation policy set")
+        #endif
         showWindow(nil)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("showWindow returned")
+        #endif
         window.makeFirstResponder(canvas)
         NSApp.activate()
         let opened = openedAt

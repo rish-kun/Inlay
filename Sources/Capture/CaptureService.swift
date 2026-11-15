@@ -103,6 +103,10 @@ public actor CaptureService {
     }
 
     private func screenshot(rect: CGRect, config: SCScreenshotConfiguration) async throws(CaptureError) -> CGImage {
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("capture start \(config.width)x\(config.height)")
+        defer { FlowTrace.mark("capture end") }
+        #endif
         do {
             let output = try await SCScreenshotManager.captureScreenshot(rect: rect, configuration: config)
             guard let image = output.sdrImage else { throw CaptureError.failed("no image") }

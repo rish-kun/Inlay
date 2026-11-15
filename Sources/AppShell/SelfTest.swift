@@ -22,6 +22,7 @@ extension AppDelegate {
         if args.contains("--editor-selftest") { runEditorSelfTest(); return true }
         if args.contains("--ocr-selftest") { runOCRSelfTest(); return true }
         if args.contains("--scroll-selftest") { runScrollSelfTest(); return true }
+        if args.contains("--flow-selftest") { runFlowSelfTest(); return true }
         return false
     }
 
@@ -358,6 +359,71 @@ extension AppDelegate {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+    }
+
+    /// `--flow-selftest`: a real area capture driven by injected pointer input (moves, then a
+    /// drag), timed stage by stage until the editor window is on screen (as WindowServer sees
+    /// it). SNAPLINE_IDLE=<seconds> waits first, to measure a capture after the app sat idle.
+    func runFlowSelfTest() {
+        Task {
+            await capture.warmUp()
+            let idle = ProcessInfo.processInfo.environment["SNAPLINE_IDLE"].flatMap(Double.init) ?? 1
+            try? await Task.sleep(for: .seconds(idle))
+            func cpuMs() -> Double {
+                var u = rusage(); getrusage(RUSAGE_SELF, &u)
+                return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000 + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000
+            }
+            let pid = getpid()
+            let watcher = Thread {
+                let until = Date().addingTimeInterval(20)
+                while Date() < until {
+                    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                    if list.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+                        && (($0[kCGWindowBounds as String] as? [String: Any])?["Width"] as? Double ?? 0) > 300 }) {
+                        FlowTrace.mark("EDITOR WINDOW ON SCREEN (WindowServer)")
+                        return
+                    }
+                    usleep(3000)
+                }
+            }
+            let fp0 = Self.footprintMB(), cpu0 = cpuMs()
+            FlowTrace.begin()
+            FlowTrace.mark(String(format: "trigger (footprint %.0f MB)", fp0))
+            let flow = Task { await coordinator!.perform(.area, triggeredAt: .now) }
+            try? await Task.sleep(for: .milliseconds(800))
+            if let hold = ProcessInfo.processInfo.environment["SNAPLINE_HOLD"].flatMap(Double.init) {
+                FlowTrace.mark("holding overlay still")
+                try? await Task.sleep(for: .seconds(hold))
+                FlowTrace.mark("hold over")
+            }
+            let cpu1 = cpuMs()
+            FlowTrace.mark(String(format: "overlay settled (footprint %.0f MB, cpu so far %.0f ms)", Self.footprintMB(), cpu1 - cpu0))
+            for i in 0..<120 {   // 1 s of hovering at 120 Hz
+                overlay!.injectForSelfTest(kind: 0, at: CGPoint(x: 500 + CGFloat(i) * 3, y: 700 - CGFloat(i) * 2))
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            let cpu2 = cpuMs()
+            FlowTrace.mark(String(format: "hover done: cpu %.0f ms over ~1 s of moves", cpu2 - cpu1))
+            overlay!.injectForSelfTest(kind: 1, at: CGPoint(x: 600, y: 700))
+            for i in 1...120 {
+                overlay!.injectForSelfTest(kind: 2, at: CGPoint(x: 600 + CGFloat(i) * 5, y: 700 - CGFloat(i) * 3.5))
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            let cpu3 = cpuMs()
+            FlowTrace.mark(String(format: "drag done: cpu %.0f ms over ~1 s of drag", cpu3 - cpu2))
+            watcher.start()
+            overlay!.injectForSelfTest(kind: 3, at: CGPoint(x: 1200, y: 280))
+            await flow.value
+            FlowTrace.mark("perform returned")
+            try? await Task.sleep(for: .seconds(1))
+            let cpu4 = cpuMs()
+            FlowTrace.mark(String(format: "+1 s (footprint %.0f MB, cpu since mouse-up %.0f ms incl. watcher)", Self.footprintMB(), cpu4 - cpu3))
+            try? await Task.sleep(for: .seconds(2))
+            FlowTrace.mark(String(format: "+3 s (footprint %.0f MB, cpu in last 2 s %.0f ms)", Self.footprintMB(), cpuMs() - cpu4))
+            print(FlowTrace.dump())
+            for w in NSApp.windows where w.isVisible { w.close() }
+            exit(0)
+        }
     }
 
     /// `--overlay-selftest`: opens and cancels the overlay 5 times, prints latencies, exits.

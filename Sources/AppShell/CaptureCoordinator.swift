@@ -230,6 +230,9 @@ public final class CaptureCoordinator {
     }
 
     func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind) async {
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("deliver \(image.width)x\(image.height)")
+        #endif
         let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
@@ -277,7 +280,14 @@ public final class CaptureCoordinator {
             },
             backdropChanged: { [weak self] b in self?.settings.lastBackdrop = b },
             recognizeText: { [weak self] img in Task { await self?.recognize(img) } })
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("editor init begin")
+        #endif
         let editor = EditorWindowController(image: image, scale: scale, preferences: settings.editorPreferences, actions: actions)
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("editor init end")
+        defer { FlowTrace.mark("editor show() returned") }
+        #endif
         let key = ObjectIdentifier(editor)
         editor.onClose = { [weak self] in self?.editors[key] = nil }
         editors[key] = editor
