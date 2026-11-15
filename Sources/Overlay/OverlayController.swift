@@ -293,16 +293,26 @@ public final class OverlayController {
         FlowTrace.mark("overlay finish: \(result)")
         #endif
         session = nil
-        CATransaction.begin(); CATransaction.setDisableActions(true)
         for entry in pool.panels.values {
             entry.panel.orderOut(nil)
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
-            entry.layers.setFrozen(nil, bounds: .zero, scale: 1)   // free the frozen images
         }
-        CATransaction.commit()
         s.screens = [:]
         s.continuation?.resume(returning: result)
         s.continuation = nil
+        // Dropping the frozen screens from the layers costs a commit of several ms. Pay it
+        // once the editor or thumbnail is up, not between mouse-up and showing it.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.releaseFrozenImages()
+        }
+    }
+
+    private func releaseFrozenImages() {
+        guard session == nil else { return }   // a new run has put up its own
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for entry in pool.panels.values { entry.layers.setFrozen(nil, bounds: .zero, scale: 1) }
+        CATransaction.commit()
     }
 }
