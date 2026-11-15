@@ -12,7 +12,7 @@ enum EditorWindowSizing {
     }
 
     /// The smallest editor window. Its width is a floor: the editor raises it to what its
-    /// toolbar needs for the "…" button and the size and zoom readouts (`EditorToolbar.minimumWidth`).
+    /// toolbar needs for its core tools, the "…" button and the zoom readout (`EditorToolbar.minimumWidth`).
     /// The height leaves a small capture room for the options bar.
     static let minSize = CGSize(width: 400, height: 200)
     /// Canvas padding around the image on every side.
@@ -43,5 +43,23 @@ enum EditorWindowSizing {
         frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - width)
         frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - height)
         return Layout(frame: frame, magnification: magnification)
+    }
+
+    /// How much taller a window `frame` must get for the image (`imageHeight` points on
+    /// screen) to show whole, with margins, under `chromeHeight` of bars (a bottom bar that
+    /// just appeared included): never more than `visibleFrame` has room for.
+    static func growth(frame: CGRect, imageHeight: CGFloat, chromeHeight: CGFloat, visibleFrame: CGRect,
+                       margin: CGFloat = margin) -> CGFloat {
+        let needed = imageHeight + 2 * margin - (frame.height - chromeHeight)
+        return min(max(0, (needed - 0.001).rounded(.up)), max(0, visibleFrame.height - frame.height))
+    }
+
+    /// `frame` made `height` tall with its top edge kept, moved up only as far as the bottom of
+    /// `visibleFrame` requires.
+    static func resized(_ frame: CGRect, toHeight height: CGFloat, in visibleFrame: CGRect) -> CGRect {
+        var f = frame
+        f.size.height = height
+        f.origin.y = max(visibleFrame.minY, frame.maxY - height)
+        return f
     }
 }

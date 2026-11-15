@@ -201,10 +201,33 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     var closed = 0
     popover.onClose = { closed += 1 }
     popover.show(content: SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}]), relativeTo: anchor)
-    #expect(popover.isShown && popover.installedHooks == 3)
+    #expect(popover.isShown && popover.installedHooks == 4)
     window.close()                                     // ⌘W with the popover open
     #expect(!popover.isShown && popover.installedHooks == 0 && closed == 1)
     #expect(window.childWindows?.isEmpty ?? true)
+}
+
+@Test @MainActor func popoverTakesKeysOnlyWhileItsWindowIsKeyAndClosesWhenItResigns() {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let anchor = NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30))
+    window.contentView!.addSubview(anchor)
+    let popover = SLPopover()
+    let menu = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}, .item(title: "B", shortcut: nil, checked: nil) {}])
+    popover.show(content: menu, relativeTo: anchor)
+    func key(_ code: UInt16) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    // The window isn't key (another app or window is): ↓ and Esc go on to whoever has the keyboard.
+    #expect(!window.isKeyWindow)
+    #expect(popover.keyDown(key(125)) != nil && menu.highlightedRow == nil)
+    #expect(popover.keyDown(key(53)) != nil && popover.isShown)
+    // The window going to the background closes the popover and drops its hooks.
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    #expect(!popover.isShown && popover.installedHooks == 0)
+    window.close()
 }
 
 @Test @MainActor func sliderReportsFinalOnMouseUp() {
