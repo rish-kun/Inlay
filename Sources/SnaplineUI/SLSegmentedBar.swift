@@ -29,7 +29,16 @@ public final class SLSegmentedBar: SLControl {
         case momentary
     }
 
-    public let items: [Item]
+    /// Replacing the items (e.g. a toolbar moving tools into an overflow) resizes the bar.
+    public var items: [Item] {
+        didSet {
+            hoverIndex = nil
+            pressedIndex = nil
+            invalidateIntrinsicContentSize()
+            rebuildToolTips()
+            needsDisplay = true
+        }
+    }
     public let mode: Mode
     public let look: Look
     /// Thin vertical lines between segments (Shottr's Copy | Save | Pin).
@@ -81,13 +90,14 @@ public final class SLSegmentedBar: SLControl {
         onChange?(index)
     }
 
-    private func segmentRect(_ i: Int) -> CGRect {
+    /// Segment `i`'s rect in this view (e.g. to anchor a popover to one item).
+    public func rect(forItem i: Int) -> CGRect {
         CGRect(x: CGFloat(i) * itemWidth, y: 0, width: itemWidth, height: bounds.height)
     }
 
     private func rebuildToolTips() {
         removeAllToolTips()
-        for (i, item) in items.enumerated() { addToolTip(segmentRect(i), owner: item.toolTip as NSString, userData: nil) }
+        for (i, item) in items.enumerated() { addToolTip(rect(forItem: i), owner: item.toolTip as NSString, userData: nil) }
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
@@ -136,7 +146,7 @@ public final class SLSegmentedBar: SLControl {
             NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         }
         for i in items.indices {
-            let rect = segmentRect(i)
+            let rect = rect(forItem: i)
             let enabled = isEnabled(at: i)
             let selected = mode == .selectOne && selectedIndex == i && !items[i].momentary
             if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {

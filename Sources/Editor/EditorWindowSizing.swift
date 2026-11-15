@@ -1,0 +1,42 @@
+import CoreGraphics
+
+/// Where the editor window opens and how far its image is zoomed, Shottr-style: the image
+/// at 100% when it fits in 90% of the screen (scaled to fit otherwise), the window hugging
+/// it with a small even margin, never below a modest minimum, centred on the screen's
+/// visible frame and always fully inside it.
+enum EditorWindowSizing {
+    struct Layout: Equatable {
+        /// Window frame in screen coordinates (equal to the content rect: the title bar is drawn inside).
+        var frame: CGRect
+        var magnification: CGFloat
+    }
+
+    static let minSize = CGSize(width: 600, height: 240)
+    /// Canvas padding around the image on every side.
+    static let margin: CGFloat = 8
+    /// The share of the visible frame the window may take before the image is scaled down.
+    static let screenFraction: CGFloat = 0.9
+
+    /// - Parameters:
+    ///   - imageSize: the image in points (pixels ÷ backing scale).
+    ///   - chromeHeight: the bars above and below the canvas.
+    ///   - visibleFrame: the visible frame of the screen the window opens on.
+    static func layout(imageSize: CGSize, chromeHeight: CGFloat, visibleFrame: CGRect,
+                       minSize: CGSize = minSize, margin: CGFloat = margin) -> Layout {
+        let maxW = (visibleFrame.width * screenFraction).rounded(.down)
+        let maxH = (visibleFrame.height * screenFraction).rounded(.down)
+        let roomW = max(1, maxW - 2 * margin), roomH = max(1, maxH - chromeHeight - 2 * margin)
+        let w = max(1, imageSize.width), h = max(1, imageSize.height)
+        let magnification = min(1, roomW / w, roomH / h)
+        // A minimum larger than the screen gives way to the screen.
+        // Whole points, rounded up (ignoring float noise) so the scaled image always fits.
+        func whole(_ v: CGFloat) -> CGFloat { (v - 0.001).rounded(.up) }
+        let width = min(visibleFrame.width, max(minSize.width, whole(w * magnification + 2 * margin)))
+        let height = min(visibleFrame.height, max(minSize.height, whole(h * magnification + 2 * margin + chromeHeight)))
+        let origin = CGPoint(x: (visibleFrame.midX - width / 2).rounded(), y: (visibleFrame.midY - height / 2).rounded())
+        var frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
+        frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - width)
+        frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - height)
+        return Layout(frame: frame, magnification: magnification)
+    }
+}

@@ -147,7 +147,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window.isReleasedWhenClosed = false
         // No zoom-in animation: the editor should be there the moment the selection ends.
         window.animationBehavior = .none
-        window.minSize = NSSize(width: 520, height: 260)   // raised to fit the toolbar in buildLayout
+        window.minSize = EditorWindowSizing.minSize   // the toolbar moves tools into its overflow to fit
         super.init(window: window)
         window.delegate = self
         #if SNAPLINE_SELFTEST
@@ -200,17 +200,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             backdropBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         topBar.select(currentTool)
-        // Tools land task by task; the rest stay visible but disabled until then.
-        for entry in EditorToolbar.entries where !Self.implemented(entry) { topBar.setEnabled(false, entry) }
-        window.minSize.width = max(window.minSize.width, bar.leadingStack.fittingSize.width + 40)
         updateOptionsBarVisibility()
-    }
-
-    static func implemented(_ entry: ToolbarEntry) -> Bool {
-        switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur, .ruler, .backdrop].contains(t)
-        case .addCapture, .pasteImage: true
-        }
     }
 
     /// Shottr shows the bottom bar only for drawing tools or while a shape is selected.
@@ -252,19 +242,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Opens the window sized to the image (at most 80% of the screen under the cursor).
+    /// Opens the window hugging the image at 100% (scaled to fit when it doesn't), centred on
+    /// the screen under the cursor; see `EditorWindowSizing`.
     public func show() {
         guard let window else { return }
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let chrome = SLTheme.titleBarHeight + (optionsBar.isHidden ? 0 : OptionsBar.height) + (backdropBar.isHidden ? 0 : BackdropBar.height)
-        let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - chrome
-        let img = canvas.bounds.size
-        let fit = min(1, maxW / img.width, maxH / img.height)
-        let content = CGSize(width: max(window.minSize.width, img.width * fit), height: max(200, img.height * fit) + chrome)
-        window.setContentSize(content)
-        window.setFrameOrigin(CGPoint(x: visible.midX - window.frame.width / 2, y: visible.midY - window.frame.height / 2))
-        scrollView.magnification = fit
+        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible)
+        window.setFrame(layout.frame, display: false)
+        topBar.fit(width: layout.frame.width)
+        scrollView.magnification = layout.magnification
         magnificationChanged()
 
         Self.openCount += 1
@@ -288,6 +276,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             Self.perfLog.notice("editor-open-ms=\(ms, format: .fixed(precision: 1), privacy: .public)")
         }
     }
+
+    public func windowDidResize(_ notification: Notification) {
+        if let window { topBar.fit(width: window.frame.width) }
+    }
+
+    #if SNAPLINE_SELFTEST
+    /// Zoom and toolbar state, for the UX report.
+    public var uxSummary: String {
+        String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readout-level=%d", scrollView.magnification,
+               topBar.inlineCount, topBar.overflowCount, topBar.readoutLevel)
+    }
+
+    /// Presses the toolbar's "…" button, for the UX snapshots.
+    public func pressToolOverflow() { topBar.tools.press(at: topBar.inlineCount) }
+    #endif
 
     public func windowDidResignKey(_ notification: Notification) {
         // A key-up can be lost while another window is key; don't leave a ruler stuck on.
