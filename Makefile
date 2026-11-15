@@ -5,7 +5,7 @@ export SNAPLINE_BUILD_DIR := $(B)
 APP := $(B)/Snapline.app
 SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest uxshots
+.PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest uxshots
 
 app:
 	bash scripts/build-app.sh
@@ -17,6 +17,14 @@ selftest-app:
 
 test:
 	swift test --scratch-path "$(B)/spm-test" $(if $(FILTER),--filter "$(FILTER)")
+
+# `make test` with the full log in test.log, and each suite's Swift Testing summary line (plus any
+# failing test) in test.txt, for handing over. Fails when the tests do.
+verify:
+	@mkdir -p "$(B)"; $(MAKE) --no-print-directory test > "$(B)/test.log" 2>&1; status=$$?; \
+	grep -E 'Test run with|Test .*(recorded an issue|failed after)' "$(B)/test.log" > "$(B)/test.txt"; \
+	[ $$status -eq 0 ] || { grep -E 'error:' "$(B)/test.log" | head -20 >> "$(B)/test.txt"; echo "make test failed (exit $$status)" >> "$(B)/test.txt"; }; \
+	cat "$(B)/test.txt"; echo "wrote $(B)/test.txt"; exit $$status
 
 run:
 	open "$(APP)"
@@ -50,8 +58,9 @@ snapshot: selftest-app
 scrolltest: selftest-app
 	rm -f "$(B)/scroll.txt"; open -n -W --stdout "$(B)/scroll.txt" "$(SAPP)" --args --scroll-selftest; cat "$(B)/scroll.txt"; rm -rf "$(SAPP)"
 
+# The timeline goes to flow.txt, the file handed over with each round's artefacts.
 flowtest: selftest-app
-	rm -f "$(B)/flow.txt"; open -n -W --stdout "$(B)/flow.txt" "$(SAPP)" --args --flow-selftest; cat "$(B)/flow.txt"; rm -rf "$(SAPP)"
+	rm -f "$(B)/flow.txt"; open -n -W --stdout "$(B)/flow.txt" "$(SAPP)" --args --flow-selftest; cat "$(B)/flow.txt"; echo "wrote $(B)/flow.txt"; rm -rf "$(SAPP)"
 
 # UI screenshots from drawn mock images only (never real screen content), for design review.
 uxshots: selftest-app

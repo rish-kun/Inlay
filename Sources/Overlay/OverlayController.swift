@@ -310,7 +310,14 @@ public final class OverlayController {
     private func finish(_ result: OverlayResult) {
         guard let s = session else { return }
         #if SNAPLINE_SELFTEST
-        FlowTrace.mark("overlay finish: \(result)")
+        // One line per result: a CGImage's description runs to several and names the display's colour profile.
+        let summary = switch result {
+        case .area(let img, let d, _, _): "area \(img.width)x\(img.height) on display \(d.id)"
+        case .window(let id): "window \(id)"
+        case .cancelled: "cancelled"
+        case .failed(let e): "failed \(e)"
+        }
+        FlowTrace.mark("overlay finish: \(summary)")
         #endif
         session = nil
         for entry in pool.panels.values {
