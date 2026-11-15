@@ -6,8 +6,9 @@ import SnaplineUI
 /// The editor's compact top bar, laid out like Shottr's: Copy | Save | Pin · drag-out handle ·
 /// the main tools and a "…" button holding the rest … colour under the cursor, image size and
 /// zoom as two-line readouts. As the window narrows the colour readout gives way first, then
-/// tools move into the overflow, and only then the size and zoom readouts (see `fit`). Built
-/// from SnaplineUI controls in an `SLTitleBar`, 52 pt tall with a 32 pt tool pitch like Shottr's.
+/// tools move into the overflow down to the core five, and only then the size readout; zoom
+/// always stays (see `fit`). Built from SnaplineUI controls in an `SLTitleBar`, 52 pt tall
+/// with a 32 pt tool pitch like Shottr's.
 @MainActor
 final class EditorToolbar {
     enum Action: Int { case copy, save, pin }
@@ -28,6 +29,9 @@ final class EditorToolbar {
     /// window hugging Shottr's reference capture (843 pt) still fits every readout.
     /// The rest always live in the overflow.
     nonisolated static let maxInline = 9
+    /// The tools that never leave the bar: Select, Arrow, Text, Ruler and Rectangle (Shottr's
+    /// first five). The window's minimum width keeps room for them, the "…" and the zoom.
+    nonisolated static let minInline = 5
 
     let actions = SLSegmentedBar(items: [
         .init(icon: .copy, toolTip: "Copy (Esc or ⌘C)"),
@@ -50,8 +54,11 @@ final class EditorToolbar {
     private var barWidth: CGFloat = 0
     /// Entries shown in the bar; the "…" item follows them.
     private(set) var inlineCount = 0
-    /// 0: all readouts; each step hides one more (colour and contrast, then size, then zoom).
+    /// 0: all readouts; 1: colour and contrast hidden; 2: the size hidden too (zoom always shows).
     private(set) var readoutLevel = 0
+    /// Called when `minimumWidth` changes (the zoom readout's text got wider or narrower).
+    var onMinimumWidthChange: ((CGFloat) -> Void)?
+    private var reportedMinimumWidth: CGFloat = 0
     /// The open overflow menu, if any.
     private(set) weak var overflowMenu: SLMenuPanel?
 
@@ -107,8 +114,12 @@ final class EditorToolbar {
     func select(_ tool: Tool) {
         self.tool = tool
         let i = Self.entries.firstIndex(of: .tool(tool)) ?? 0
-        // A tool living in the overflow lights up the "…" button.
+        // A tool living in the overflow lights up the "…" button, which then shows that tool.
         tools.selectedIndex = min(i, inlineCount)
+        let more: SLSegmentedBar.Item = i >= inlineCount
+            ? .init(icon: tool.icon, toolTip: "More Tools (\(tool.title))", showsChevron: true)
+            : .init(icon: .more, toolTip: "More Tools")
+        if tools.items.last != more { tools.items[tools.items.count - 1] = more }
     }
 
     // MARK: Fitting
@@ -119,14 +130,16 @@ final class EditorToolbar {
         refit()
     }
 
-    /// The narrowest bar that still shows the "…" button and the size and zoom readouts
-    /// (with every tool in the overflow): the editor window's minimum width.
-    var minimumWidth: CGFloat { (fixedWidth + SLTheme.toolbarItemWidth + readoutWidths()[1]).rounded(.up) }
+    /// The narrowest bar that still shows the core tools, the "…" button and the zoom
+    /// readout: the editor window's minimum width.
+    var minimumWidth: CGFloat {
+        (fixedWidth + CGFloat(Self.minInline + 1) * SLTheme.toolbarItemWidth + readoutWidths()[2]).rounded(.up)
+    }
 
     private func refit() {
         guard barWidth > 0 else { return }
         let f = Self.fit(available: barWidth - fixedWidth, itemWidth: SLTheme.toolbarItemWidth,
-                         readoutWidths: readoutWidths(), maxInline: Self.maxInline)
+                         readoutWidths: readoutWidths(), maxInline: Self.maxInline, minInline: Self.minInline)
         if f.inline != inlineCount { setInline(f.inline) }
         readoutLevel = f.readoutLevel
         applyReadoutLevel()
@@ -139,13 +152,13 @@ final class EditorToolbar {
         select(tool)
     }
 
-    /// The readouts' widths at each level (all; size and zoom; zoom; none), widest first.
+    /// The readouts' widths at each level (all; size and zoom; zoom), widest first.
     private func readoutWidths() -> [CGFloat] {
         let divider = 2 * Self.infoSpacing + 1   // a divider and the space on each side
         var color = swatch.intrinsicContentSize.width + Self.swatchSpacing + colorInfo.intrinsicContentSize.width
         if contrastShown { color += divider + contrastInfo.intrinsicContentSize.width }
         let size = sizeInfo.intrinsicContentSize.width, zoom = zoomInfo.intrinsicContentSize.width
-        return [color + divider + size + divider + zoom, size + divider + zoom, zoom, 0]
+        return [color + divider + size + divider + zoom, size + divider + zoom, zoom]
     }
 
     private func applyReadoutLevel() {
@@ -153,7 +166,6 @@ final class EditorToolbar {
         colorInfo.isHidden = readoutLevel >= 1
         contrastInfo.isHidden = readoutLevel >= 1 || !contrastShown
         sizeInfo.isHidden = readoutLevel >= 2
-        zoomInfo.isHidden = readoutLevel >= 3
         // A divider only separates two visible readouts.
         var anyBefore = !colorInfo.isHidden
         for (d, item) in zip(dividers, [contrastInfo, sizeInfo, zoomInfo]) {
@@ -164,17 +176,15 @@ final class EditorToolbar {
 
     /// How a bar with `available` points for its tools and readouts degrades: everything shows
     /// when it fits; otherwise the colour readout goes, then tools move into the overflow one
-    /// by one, and only with every tool there do the size and then the zoom readouts go. The
-    /// "…" item always shows. `readoutWidths` are per level, as from `readoutWidths()`.
-    nonisolated static func fit(available: CGFloat, itemWidth: CGFloat, readoutWidths: [CGFloat], maxInline: Int)
+    /// by one down to `minInline`, and only then does the size readout go. The zoom readout,
+    /// the "…" item and the first `minInline` tools always show (the window's minimum width
+    /// keeps room for them). `readoutWidths` are per level, as from `readoutWidths()`.
+    nonisolated static func fit(available: CGFloat, itemWidth: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int)
         -> (inline: Int, readoutLevel: Int) {
         if CGFloat(maxInline + 1) * itemWidth + readoutWidths[0] <= available { return (maxInline, 0) }
-        if readoutWidths.count > 1 {
-            let n = Int(((available - readoutWidths[1]) / itemWidth).rounded(.down)) - 1
-            if n >= 0 { return (min(maxInline, n), 1) }
-        }
-        let level = readoutWidths.indices.dropFirst(2).first { itemWidth + readoutWidths[$0] <= available }
-        return (0, level ?? readoutWidths.count - 1)
+        let n = Int(((available - readoutWidths[1]) / itemWidth).rounded(.down)) - 1
+        if n >= minInline { return (min(maxInline, n), 1) }
+        return (minInline, 2)
     }
 
     // MARK: Overflow
@@ -221,7 +231,13 @@ final class EditorToolbar {
         let refits = sizeText != sizeInfo.value || zoomText.count != zoomInfo.value.count
         sizeInfo.value = sizeText
         zoomInfo.value = zoomText
-        if refits { refit() }
+        guard refits else { return }
+        refit()
+        let minimum = minimumWidth
+        if minimum != reportedMinimumWidth {
+            reportedMinimumWidth = minimum
+            onMinimumWidthChange?(minimum)
+        }
     }
 }
 

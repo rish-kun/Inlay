@@ -3,7 +3,10 @@ import AppKit
 /// Snapline's own title bar: the system titlebar is made transparent (traffic lights kept,
 /// re-centred vertically) and this view draws the bar and hosts kit controls.
 public final class SLTitleBar: NSView {
-    public static let trafficLightsInset: CGFloat = 84
+    /// How far the traffic lights sit right of where AppKit puts them, as in Shottr.
+    public static let trafficLightsShift: CGFloat = 9
+    /// Where the leading controls start: clear of the (shifted) traffic lights.
+    public static let trafficLightsInset: CGFloat = 84 + trafficLightsShift
 
     private let leading = NSStackView()
     /// The leading stack, for custom spacing between groups.
@@ -12,6 +15,8 @@ public final class SLTitleBar: NSView {
     private let trailing = NSStackView()
     private let bottomLine = SLSeparator()
     private var observers: [NSObjectProtocol] = []
+    /// Each traffic light's x before it was shifted, so repeated layouts don't move it further.
+    private var trafficLightX: [NSWindow.ButtonType: CGFloat] = [:]
 
     public init(leading l: [NSView], center c: [NSView], trailing t: [NSView]) {
         super.init(frame: .zero)
@@ -97,7 +102,8 @@ public final class SLTitleBar: NSView {
         centerTrafficLights()
     }
 
-    /// Moves the close/minimise/zoom buttons to the vertical centre of the taller bar.
+    /// Moves the close/minimise/zoom buttons to the vertical centre of the taller bar, and
+    /// `trafficLightsShift` right.
     private func centerTrafficLights() {
         guard let window, !window.styleMask.contains(.fullScreen),
               let close = window.standardWindowButton(.closeButton),
@@ -109,7 +115,9 @@ public final class SLTitleBar: NSView {
         container.frame = f
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             guard let b = window.standardWindowButton(kind) else { continue }
-            b.setFrameOrigin(NSPoint(x: b.frame.minX, y: (h - b.frame.height) / 2))
+            let x = trafficLightX[kind] ?? b.frame.minX
+            trafficLightX[kind] = x
+            b.setFrameOrigin(NSPoint(x: x + Self.trafficLightsShift, y: (h - b.frame.height) / 2))
         }
     }
 }

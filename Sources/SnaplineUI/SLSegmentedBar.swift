@@ -10,12 +10,16 @@ public final class SLSegmentedBar: SLControl {
         case toolbar
     }
 
-    public struct Item: Sendable {
+    public struct Item: Sendable, Equatable {
         public var icon: SLIcon
         public var toolTip: String
-        public init(icon: SLIcon, toolTip: String) {
+        /// A small chevron beside the icon: the segment stands in for a menu's chosen entry
+        /// (a toolbar's "…" showing the active overflow tool).
+        public var showsChevron: Bool
+        public init(icon: SLIcon, toolTip: String, showsChevron: Bool = false) {
             self.icon = icon
             self.toolTip = toolTip
+            self.showsChevron = showsChevron
         }
     }
 
@@ -156,8 +160,25 @@ public final class SLSegmentedBar: SLControl {
                 SLTheme.toolbarDivider.setFill()
                 NSRect(x: rect.minX - 0.5, y: rect.midY - 8, width: 1, height: 16).fill()
             }
-            let iconRect = CGRect(x: rect.midX - iconSide / 2, y: rect.midY - iconSide / 2, width: iconSide, height: iconSide)
-            items[i].icon.draw(in: iconRect, color: SLTheme.label.withAlphaComponent(enabled ? 1 : 0.3), context: ctx)
+            let color = SLTheme.label.withAlphaComponent(enabled ? 1 : 0.3)
+            guard items[i].showsChevron else {
+                let iconRect = CGRect(x: rect.midX - iconSide / 2, y: rect.midY - iconSide / 2, width: iconSide, height: iconSide)
+                items[i].icon.draw(in: iconRect, color: color, context: ctx)
+                continue
+            }
+            // A slightly smaller icon, nudged left, with the chevron in the chip's lower right.
+            let side = iconSide - 2
+            items[i].icon.draw(in: CGRect(x: rect.midX - side / 2 - 3, y: rect.midY - side / 2 + 1, width: side, height: side),
+                               color: color, context: ctx)
+            let c = CGPoint(x: rect.midX + 9, y: rect.midY - 7)
+            ctx.saveGState()
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(1.4)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.addLines(between: [CGPoint(x: c.x - 2.5, y: c.y + 1.3), CGPoint(x: c.x, y: c.y - 1.2), CGPoint(x: c.x + 2.5, y: c.y + 1.3)])
+            ctx.strokePath()
+            ctx.restoreGState()
         }
     }
 

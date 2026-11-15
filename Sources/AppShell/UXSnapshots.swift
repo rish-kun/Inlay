@@ -29,10 +29,15 @@ extension AppDelegate {
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
             // Plus the medium image in an editor narrowed to 640 pt with the options bar showing
-            // (the view keeps its top-left), and narrowed to the window's minimum width.
-            for (name, w, h) in cases + [("narrow", 1686, 970), ("minimum", 1686, 970)] {
+            // (the view keeps its top-left and margin), and narrowed to the window's minimum width;
+            // the medium image with the Arrow tool (the window grows for the options bar); and the
+            // small image with Counter, a tool from the overflow, which the "…" button then shows.
+            let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180)]
+            for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
+                if name == "optionsbar" { editor.currentTool = .arrow }
+                if name == "overflowtool" { editor.currentTool = .counter }
                 if name == "narrow" || name == "minimum", let win = editor.window {
                     if name == "narrow" { editor.currentTool = .rectangle }
                     try? await Task.sleep(for: .milliseconds(100))

@@ -44,7 +44,7 @@ extension EditorWindowController {
 
     func setRulerUnits(points: Bool) {
         rulerInPoints = points
-        optionsBar.rulerUnits.selectedIndex = points ? 1 : 0
+        builtOptionsBar?.rulerUnits.selectedIndex = points ? 1 : 0
         updateRuler()
     }
 }
