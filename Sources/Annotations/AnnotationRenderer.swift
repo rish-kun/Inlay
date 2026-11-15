@@ -24,6 +24,28 @@ public enum AnnotationRenderer {
             let ink = a.style.color.prefersDarkText ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1)
             drawCentered("\(n)", at: c, fontSize: radius * 1.1, color: ink, in: ctx)
             return
+        case .image(let asset, let r):
+            guard let img = context?.assets[asset] else { return }
+            ctx.interpolationQuality = .high
+            drawUpright(img, in: r, ctx: ctx)
+            return
+        case .magnifier(let c, let radius, let zoom):
+            let lens = CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius)
+            if let base = context?.base {
+                ctx.saveGState()
+                ctx.addEllipse(in: lens)
+                ctx.clip()
+                ctx.interpolationQuality = .none
+                // The whole base scaled `zoom`× about the lens centre; the clip keeps the lens.
+                let w = CGFloat(base.width) * zoom, h = CGFloat(base.height) * zoom
+                drawUpright(base, in: CGRect(x: c.x - c.x * zoom, y: c.y - c.y * zoom, width: w, height: h), ctx: ctx)
+                ctx.restoreGState()
+            }
+            ctx.addEllipse(in: lens)
+            ctx.setLineWidth(2 * scale)
+            ctx.setStrokeColor(a.style.color.cgColor)
+            ctx.strokePath()
+            return
         default:
             break
         }
@@ -82,6 +104,15 @@ public enum AnnotationRenderer {
         ctx.translateBy(x: -r.minX, y: -r.minY)
         draw(a, in: ctx, scale: scale, context: context)
         return ctx.makeImage().map { ($0, r) }
+    }
+
+    /// Draws `image` the right way up into `rect` of a y-down context.
+    private static func drawUpright(_ image: CGImage, in rect: CGRect, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        ctx.restoreGState()
     }
 
     /// One dim over `imageRect` with a hole per spotlight (even-odd), `darkness` tenths of black.

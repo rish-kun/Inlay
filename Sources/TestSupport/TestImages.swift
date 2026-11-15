@@ -34,6 +34,17 @@ public enum TestImages {
         }
     }
 
+    /// The top half (rows 0..<height/2) is `top`, the rest `bottom`.
+    public static func halves(width: Int, height: Int, top: (UInt8, UInt8, UInt8), bottom: (UInt8, UInt8, UInt8)) -> CGImage {
+        make(width: width, height: height) { ctx in
+            ctx.setFillColor(color(bottom.0, bottom.1, bottom.2, 255))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(color(top.0, top.1, top.2, 255))
+            // CGContext is y-up: the top half is the upper y range.
+            ctx.fill(CGRect(x: 0, y: height - height / 2, width: width, height: height / 2))
+        }
+    }
+
     /// Flat "UI-like" content: blocks of at most 16 distinct colours.
     public static func flatUI(width: Int, height: Int) -> CGImage {
         make(width: width, height: height) { ctx in

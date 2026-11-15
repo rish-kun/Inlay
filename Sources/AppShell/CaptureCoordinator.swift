@@ -96,6 +96,20 @@ public final class CaptureCoordinator {
         }
     }
 
+    /// An area selection whose image is returned instead of delivered (Add Capture, OCR).
+    func captureAreaOnly() async -> (CGImage, CGFloat)? {
+        guard !busy else { return nil }
+        guard Permissions.screenCaptureGranted else { OnboardingWindow.show(); return nil }
+        busy = true
+        defer { busy = false }
+        let cursor = Self.showsCursor(settings.captureCursor, kind: .area)
+        switch await overlay.run(mode: .area, showsCursor: cursor, triggeredAt: .now) {
+        case .area(let img, let d, _): return (img, d.scale)
+        case .failed(let e): handle(e); return nil
+        default: return nil
+        }
+    }
+
     private func handle(_ error: Error) {
         if (error as? CaptureError) == .permissionDenied {
             OnboardingWindow.show()
@@ -164,7 +178,10 @@ public final class CaptureCoordinator {
             },
             saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
             pin: { _ in },
-            fileName: { [weak self] in self?.fileName() ?? "Snapline" })
+            fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+            addCapture: { [weak self] done in
+                Task { @MainActor in done(await self?.captureAreaOnly()) }
+            })
         let editor = EditorWindowController(image: image, scale: scale, escCopies: settings.escCopies, actions: actions)
         let key = ObjectIdentifier(editor)
         editor.onClose = { [weak self] in self?.editors[key] = nil }

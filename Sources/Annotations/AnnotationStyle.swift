@@ -75,4 +75,7 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     /// Counter disc radius, in points.
     public var counterRadius: CGFloat { Self.counterRadii[step] }
     private static let counterRadii: [CGFloat] = [9, 10, 12, 14, 17, 20, 26, 32]
+    /// Magnifier zoom for the size step.
+    public var magnifierZoom: CGFloat { Self.magnifierZooms[step] }
+    private static let magnifierZooms: [CGFloat] = [1.5, 2, 2.5, 3, 4, 5, 6, 8]
 }

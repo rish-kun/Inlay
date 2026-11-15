@@ -131,6 +131,11 @@ final class ToolController {
             case .highlighter: shape = .highlight(r)
             default: shape = .spotlight(r, oval: style.spotlightOval)
             }
+        case .magnifier:
+            // Drag out from the lens centre.
+            let radius = hypot(end.x - start.x, end.y - start.y)
+            guard radius >= Self.minimumSize * 2 else { return nil }
+            shape = .magnifier(center: start, radius: radius, zoom: style.magnifierZoom)
         case .freehand:
             var pts = points
             if pts.last != end { pts.append(end) }

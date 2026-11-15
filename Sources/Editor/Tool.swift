@@ -82,6 +82,8 @@ extension Tool {
         case .highlight: self = .highlighter
         case .counter: self = .counter
         case .spotlight: self = .spotlight
+        case .magnifier: self = .magnifier
+        case .image: self = .crop   // pasted images have no style options
         }
     }
 }

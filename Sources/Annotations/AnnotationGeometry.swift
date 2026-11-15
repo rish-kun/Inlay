@@ -25,7 +25,8 @@ public enum AnnotationGeometry {
             let p = CGPath(ellipseIn: r, transform: nil)
             return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
         case .freehand(let pts): return smoothPath(pts)
-        case .text, .highlight, .counter, .spotlight: return nil
+        case .magnifier(let c, let r, _): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        case .text, .highlight, .counter, .spotlight, .image: return nil
         }
     }
 
@@ -43,7 +44,8 @@ public enum AnnotationGeometry {
                 heads.addPath(arrowPath(tip: from, direction: startDir, width: w, maxLength: chord(from, to)))
             }
             return heads
-        case .highlight(let r): return CGPath(rect: r, transform: nil)
+        case .highlight(let r), .image(_, let r): return CGPath(rect: r, transform: nil)
+        case .magnifier(let c, let r, _): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
         case .counter(let c, _):
             let r = a.style.counterRadius * scale
             return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)

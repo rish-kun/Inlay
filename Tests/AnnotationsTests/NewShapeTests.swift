@@ -76,3 +76,60 @@ private func white(_ w: Int = 100, _ h: Int = 100) -> CGImage { TestImages.solid
     #expect(AnnotationEditing.handles(for: c).isEmpty)
     #expect(AnnotationEditing.moved(c, dx: 1, dy: 1).shape == .counter(center: CGPoint(x: 1, y: 1), number: 2))
 }
+
+@Test func magnifierExportZoomsAboutItsCenter() {
+    let base = TestImages.halves(width: 100, height: 100, top: (0, 0, 0), bottom: (255, 255, 255))
+    var d = EditorDocument(imageSize: CGSize(width: 100, height: 100))
+    d.apply(.add(Annotation(id: UUID(), shape: .magnifier(center: CGPoint(x: 50, y: 50), radius: 20, zoom: 2), style: .default)))
+    let out = Exporter.render(base: base, document: d, scale: 1)!
+    // 8 px below the centre shows the source 4 px below it (white); 8 px above shows black.
+    #expect(PixelReader.color(out, at: CGPoint(x: 50, y: 58))?.r == 255)
+    #expect(PixelReader.color(out, at: CGPoint(x: 50, y: 42))?.r == 0)
+    // Outside the lens the image is untouched: 15 px below the centre is white in the base…
+    // …and inside the lens at +15 the source is +7.5 (still white), so check the border instead.
+    let rim = PixelReader.color(out, at: CGPoint(x: 50, y: 30.5))!
+    #expect(rim == RGBA8(r: 255, g: 12, b: 1, a: 255))
+}
+
+@Test func magnifierHasSquareBox() {
+    let m = Annotation(id: UUID(), shape: .magnifier(center: CGPoint(x: 50, y: 50), radius: 20, zoom: 2), style: .default)
+    #expect(m.shape.box == CGRect(x: 30, y: 30, width: 40, height: 40))
+    let r = AnnotationEditing.reshaped(m, handle: .corner(2), to: CGPoint(x: 100, y: 90), constrain: false)
+    #expect(r.shape == .magnifier(center: CGPoint(x: 65, y: 65), radius: 35, zoom: 2))
+}
+
+@Test func imageAnnotationExportsUpright() {
+    let assets = ImageAssets()
+    let id = assets.add(TestImages.topRowRed(width: 20, height: 20))
+    var d = EditorDocument(imageSize: CGSize(width: 100, height: 100))
+    d.apply(.add(Annotation(id: UUID(), shape: .image(asset: id, rect: CGRect(x: 10, y: 10, width: 20, height: 20)), style: .default)))
+    let out = Exporter.render(base: white(), document: d, scale: 1, assets: assets)!
+    #expect(PixelReader.color(out, at: CGPoint(x: 15, y: 10)) == RGBA8(r: 255, g: 0, b: 0, a: 255))
+    #expect(PixelReader.color(out, at: CGPoint(x: 15, y: 29)) == RGBA8(r: 255, g: 255, b: 255, a: 255))
+}
+
+@Test func imageCornerKeepsAspect() {
+    let a = Annotation(id: UUID(), shape: .image(asset: UUID(), rect: CGRect(x: 0, y: 0, width: 200, height: 100)), style: .default)
+    let b = AnnotationEditing.reshaped(a, handle: .corner(2), to: CGPoint(x: 300, y: 100), constrain: false)
+    #expect(b.shape.box == CGRect(x: 0, y: 0, width: 300, height: 150))
+    let c = AnnotationEditing.reshaped(a, handle: .corner(2), to: CGPoint(x: 300, y: 100), constrain: true)
+    #expect(c.shape.box == CGRect(x: 0, y: 0, width: 300, height: 100))
+}
+
+@Test func assetsPurgeKeepsReferenced() {
+    let assets = ImageAssets()
+    let keep = assets.add(white(2, 2)), drop = assets.add(white(2, 2))
+    assets.purge(keeping: [keep])
+    #expect(assets[keep] != nil && assets[drop] == nil)
+}
+
+@Test func magnifierPatchMatchesExport() {
+    let base = TestImages.halves(width: 100, height: 100, top: (0, 0, 0), bottom: (255, 255, 255))
+    let m = Annotation(id: UUID(), shape: .magnifier(center: CGPoint(x: 50, y: 50), radius: 20, zoom: 2), style: .default)
+    guard let patch = AnnotationRenderer.patch(for: m, context: RenderContext(base: base, assets: ImageAssets()), scale: 1) else {
+        Issue.record(); return
+    }
+    let o = patch.rect.origin
+    #expect(PixelReader.color(patch.image, at: CGPoint(x: 50 - o.x, y: 58 - o.y))?.r == 255)
+    #expect(PixelReader.color(patch.image, at: CGPoint(x: 50 - o.x, y: 42 - o.y))?.r == 0)
+}

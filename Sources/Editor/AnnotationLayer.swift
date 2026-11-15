@@ -51,10 +51,22 @@ final class AnnotationLayer {
     }
 
     private func apply(_ a: Annotation) {
+        if case .image(let asset, let rect) = a.shape {
+            // The asset itself is the layer's contents: no copy.
+            stroke.path = nil
+            fill.path = nil
+            let layer = patchLayer ?? makePatchLayer()
+            layer.magnificationFilter = .linear
+            layer.contents = context?.assets[asset]
+            layer.frame = rect
+            layer.isHidden = false
+            return
+        }
         if a.shape.usesPatch, let context {
             stroke.path = nil
             fill.path = nil
             let layer = patchLayer ?? makePatchLayer()
+            layer.magnificationFilter = .nearest
             if let patch = AnnotationRenderer.patch(for: a, context: context, scale: scale) {
                 layer.contents = patch.image
                 layer.frame = patch.rect
@@ -115,7 +127,7 @@ extension Shape {
     /// Effects that depend on the pixels under them, shown as a pre-composited patch.
     var usesPatch: Bool {
         switch self {
-        case .highlight: true
+        case .highlight, .magnifier: true
         default: false
         }
     }

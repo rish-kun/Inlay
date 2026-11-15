@@ -12,15 +12,19 @@ public struct EditorActions {
     public var pin: @MainActor (CGImage) -> Void
     /// File name (without extension) for drag-out, from the user's template.
     public var fileName: @MainActor () -> String
+    /// Runs an area capture for Add Capture and hands back the image and its scale (nil if cancelled).
+    public var addCapture: @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void
 
     public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
-                fileName: @escaping @MainActor () -> String = { "Snapline" }) {
+                fileName: @escaping @MainActor () -> String = { "Snapline" },
+                addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) }) {
         self.copy = copy
         self.save = save
         self.saveAs = saveAs
         self.pin = pin
         self.fileName = fileName
+        self.addCapture = addCapture
     }
 }
 
@@ -37,6 +41,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     let baseImage: CGImage
     let scale: CGFloat
+    /// Pasted images and added captures, for this editor's lifetime.
+    let assets = ImageAssets()
     let escCopies: Bool
     let actions: EditorActions
     let canvas: CanvasView
@@ -62,7 +68,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         self.escCopies = escCopies
         self.actions = actions
         editorDocument = EditorDocument(imageSize: CGSize(width: image.width, height: image.height), scale: scale)
-        canvas = CanvasView(image: image, scale: scale)
+        canvas = CanvasView(image: image, scale: scale, assets: assets)
 
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                               backing: .buffered, defer: false)
@@ -119,8 +125,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     static func implemented(_ entry: ToolbarEntry) -> Bool {
         switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter].contains(t)
-        case .addCapture, .pasteImage: false
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier].contains(t)
+        case .addCapture, .pasteImage: true
         }
     }
 
@@ -142,6 +148,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             }
         }
         topBar.onTool = { [weak self] tool in self?.currentTool = tool }
+        topBar.onAddCapture = { [weak self] in self?.addCaptureFromScreen() }
+        topBar.onPasteImage = { [weak self] in self?.pasteImage(nil) }
         optionsBar.onStyleChange = { [weak self] style in self?.optionsChanged(style) }
         canvas.onHover = { [weak self] p in self?.hover(p) }
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
@@ -213,7 +221,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// The final image: crop plus annotations, at native pixels.
     public func exportImage() -> CGImage? {
-        Exporter.render(base: baseImage, document: editorDocument, scale: scale)
+        Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets)
     }
 
     private func toolChanged() {
@@ -368,7 +376,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         textEditor = editor
     }
 
-    private func finishTextEditing() {
+    func finishTextEditing() {
         textEditor?.finish()
     }
 

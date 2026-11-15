@@ -35,7 +35,16 @@ public enum AnnotationEditing {
     public static func reshaped(_ a: Annotation, handle: Handle, to p: CGPoint, constrain: Bool) -> Annotation {
         var out = a
         if let box = a.shape.box {
-            out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: constrain))
+            switch a.shape {
+            case .magnifier:
+                out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: true))
+            case .image:
+                // Images keep their proportions unless Shift frees them.
+                let aspect = constrain || box.height == 0 ? nil : box.width / box.height
+                out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: false, aspect: aspect))
+            default:
+                out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: constrain))
+            }
             return out
         }
         switch a.shape {
@@ -65,7 +74,8 @@ public enum AnnotationEditing {
         switch a.shape {
         case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
         case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
-        case .rect, .oval, .highlight, .spotlight: out.shape = a.shape.withBox(a.shape.box!.offsetBy(dx: dx, dy: dy))
+        case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(a.shape.box!.offsetBy(dx: dx, dy: dy))
+        case .magnifier(let c, let r, let z): out.shape = .magnifier(center: m(c), radius: r, zoom: z)
         case .freehand(let pts): out.shape = .freehand(pts.map(m))
         case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
         case .counter(let c, let n): out.shape = .counter(center: m(c), number: n)
