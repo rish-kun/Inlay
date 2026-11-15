@@ -21,6 +21,8 @@ public final class OverlayController {
     private let pool = OverlayPanelPool()
     private let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private var session: Session?
+    /// Reads the pixel under the pointer for the loupe's hex label.
+    private let probe = PixelProbe()
 
     /// Latency of the most recent run, hotkey → frozen overlay committed (ms).
     public private(set) var lastLatencyMs: Double?
@@ -252,7 +254,7 @@ public final class OverlayController {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
         let d = screen.display
         let pixel = CGPoint(x: (p.x * d.scale).rounded(.down), y: ((screen.bounds.height - p.y) * d.scale).rounded(.down))
-        let hex = PixelReader.color(screen.image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
+        let hex = probe.color(screen.image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
         CATransaction.begin(); CATransaction.setDisableActions(true)
         entry.layers.loupe.isHidden = false
         entry.layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: p, size: LoupeLayer.size, bounds: screen.bounds, safeTop: d.safeTopInset)
@@ -303,6 +305,7 @@ public final class OverlayController {
             entry.panel.overlayView.onInput = nil
         }
         s.screens = [:]
+        probe.reset()
         s.continuation?.resume(returning: result)
         s.continuation = nil
         // Dropping the frozen screens from the layers costs a commit of several ms. Pay it

@@ -76,7 +76,7 @@ public enum PixelReader {
         return out
     }
 
-    private static func unpremultiplied(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> RGBA8 {
+    static func unpremultiplied(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> RGBA8 {
         guard a != 0, a != 255 else { return RGBA8(r: r, g: g, b: b, a: a) }
         func u(_ c: UInt8) -> UInt8 { UInt8(min(255, (Int(c) * 255 + Int(a) / 2) / Int(a))) }
         return RGBA8(r: u(r), g: u(g), b: u(b), a: a)
