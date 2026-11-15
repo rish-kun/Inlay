@@ -367,7 +367,8 @@ extension AppDelegate {
 
     /// `--flow-selftest`: a real area capture driven by injected pointer input (moves, then a
     /// drag), timed stage by stage until the editor window is on screen (as WindowServer sees
-    /// it). SNAPLINE_IDLE=<seconds> waits first, to measure a capture after the app sat idle.
+    /// it); with the thumbnail chosen, through the card and an injected Enter.
+    /// SNAPLINE_IDLE=<seconds> waits first, to measure a capture after the app sat idle.
     func runFlowSelfTest() {
         Task {
             await capture.warmUp()
@@ -378,11 +379,20 @@ extension AppDelegate {
                 return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000 + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000
             }
             let pid = getpid()
+            // With the thumbnail (the default), mouse-up shows the card and Enter opens the editor.
+            let viaCard = settings.areaPresentation == .thumbnail
+            let cardLayer = Int(CGWindowLevelForKey(.floatingWindow))
             let watcher = Thread {
                 let until = Date().addingTimeInterval(20)
+                var cardSeen = !viaCard
                 while Date() < until {
-                    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-                    if list.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+                    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                        .filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }
+                    if !cardSeen, list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == cardLayer }) {
+                        FlowTrace.mark("CARD ON SCREEN (WindowServer)")
+                        cardSeen = true
+                    }
+                    if list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0
                         && (($0[kCGWindowBounds as String] as? [String: Any])?["Width"] as? Double ?? 0) > 300 }) {
                         FlowTrace.mark("EDITOR WINDOW ON SCREEN (WindowServer)")
                         return
@@ -392,7 +402,7 @@ extension AppDelegate {
             }
             let fp0 = Self.footprintMB(), cpu0 = cpuMs()
             FlowTrace.begin()
-            FlowTrace.mark(String(format: "trigger (footprint %.0f MB)", fp0))
+            FlowTrace.mark(String(format: "trigger (footprint %.0f MB), after area capture: %@", fp0, viaCard ? "thumbnail" : "editor"))
             let flow = Task { await coordinator!.perform(.area, triggeredAt: .now) }
             try? await Task.sleep(for: .milliseconds(800))
             if let hold = ProcessInfo.processInfo.environment["SNAPLINE_HOLD"].flatMap(Double.init) {
@@ -419,6 +429,11 @@ extension AppDelegate {
             overlay!.injectForSelfTest(kind: 3, at: CGPoint(x: 1200, y: 280))
             await flow.value
             FlowTrace.mark("perform returned")
+            if viaCard {
+                try? await Task.sleep(for: .milliseconds(500))
+                FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via self-test hook", Self.footprintMB()))
+                ThumbnailPanel.injectKeyForSelfTest(36)
+            }
             try? await Task.sleep(for: .seconds(1))
             let cpu4 = cpuMs()
             FlowTrace.mark(String(format: "+1 s (footprint %.0f MB, cpu since mouse-up %.0f ms incl. watcher)", Self.footprintMB(), cpu4 - cpu3))

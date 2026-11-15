@@ -6,8 +6,9 @@ import os
 public enum OverlayMode: Sendable { case area, window }
 
 public enum OverlayResult: Sendable {
-    /// The selected region, copied out of the frozen capture (no second capture).
-    case area(CGImage, DisplayInfo, localRect: CGRect)
+    /// The selected region, copied out of the frozen capture (no second capture), and where
+    /// the pointer was when it was committed (display-local points).
+    case area(CGImage, DisplayInfo, localRect: CGRect, end: CGPoint)
     case window(CGWindowID)
     case cancelled
     case failed(CaptureError)
@@ -193,7 +194,7 @@ public final class OverlayController {
                 return
             }
             s.screens[id]!.selection.mouseUp(at: p)
-            if let rect = s.screens[id]!.selection.rect { finishArea(id, rect: rect, in: s) } else { refresh(id, in: s) }
+            if let rect = s.screens[id]!.selection.rect { finishArea(id, rect: rect, end: p, in: s) } else { refresh(id, in: s) }
         case .key(let code, let flags):
             key(code, flags: flags, in: s)
         }
@@ -205,7 +206,10 @@ public final class OverlayController {
         case 53: finish(.cancelled)                                     // Esc
         case 36, 76:                                                     // Return, Enter
             if s.mode == .window, let w = s.hovered { finish(.window(w.id)) }
-            else if let rect = s.screens[id]?.selection.rect { finishArea(id, rect: rect, in: s) }
+            else if let rect = s.screens[id]?.selection.rect, let frame = s.screens[id]?.display.appKitFrame {
+                let mouse = NSEvent.mouseLocation
+                finishArea(id, rect: rect, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s)
+            }
         case 49:                                                         // Space
             s.mode = s.mode == .area ? .window : .area
             s.hovered = nil
@@ -276,7 +280,7 @@ public final class OverlayController {
 
     // MARK: - Finishing
 
-    private func finishArea(_ id: CGDirectDisplayID, rect: CGRect, in s: Session) {
+    private func finishArea(_ id: CGDirectDisplayID, rect: CGRect, end: CGPoint, in s: Session) {
         guard let screen = s.screens[id] else { return finish(.cancelled) }
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("finishArea begin")
@@ -284,7 +288,7 @@ public final class OverlayController {
         #endif
         let px = ScreenGeometry.pixelRect(forLocal: rect, in: screen.display)
         guard let copy = ImageCopy.region(screen.image, pixelRect: px) else { return finish(.cancelled) }
-        finish(.area(copy, screen.display, localRect: rect))
+        finish(.area(copy, screen.display, localRect: rect, end: end))
     }
 
     private func finish(_ result: OverlayResult) {

@@ -26,6 +26,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
         coordinator?.hotkeys = hotkeys
+        ThumbnailPanel.prepare()
         warmUpCapture()
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in

@@ -40,15 +40,30 @@ extension AppDelegate {
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
-            // The post-capture thumbnail, on its own.
-            let img = Self.mockUI(width: 1686, height: 970)
-            ThumbnailPanel.show(image: img, scale: scale, hide: .manual, fileName: { "x" },
-                                actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
-            try? await Task.sleep(for: .milliseconds(500))
-            if let thumb = NSApp.windows.first(where: { $0.isVisible && $0 is NSPanel && $0.level == .floating }) {
-                note("thumbnail frame=\(thumb.frame) mouse=\(NSEvent.mouseLocation)")
+            // The post-capture card: bottom right (no selection end), then at simulated selection
+            // ends near each corner and the centre of the visible frame, then tall and wide captures.
+            let vf = screen.visibleFrame
+            let ends: [(String, CGPoint?, Int, Int)] = [
+                ("thumbnail", nil, 1686, 970),
+                ("thumbnail-center", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
+                ("thumbnail-topleft", CGPoint(x: vf.minX + 30, y: vf.maxY - 30), 1686, 970),
+                ("thumbnail-topright", CGPoint(x: vf.maxX - 30, y: vf.maxY - 30), 1686, 970),
+                ("thumbnail-bottomleft", CGPoint(x: vf.minX + 30, y: vf.minY + 30), 1686, 970),
+                ("thumbnail-bottomright", CGPoint(x: vf.maxX - 30, y: vf.minY + 30), 1686, 970),
+                ("thumbnail-tall", CGPoint(x: vf.midX, y: vf.midY), 700, 2600),
+                ("thumbnail-wide", CGPoint(x: vf.midX, y: vf.midY), 2800, 260),
+            ]
+            for (name, end, w, h) in ends {
+                ThumbnailPanel.show(image: Self.mockUI(width: w, height: h), scale: scale, anchor: end, hide: .manual, fileName: { "x" },
+                                    actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
+                let f = thumb.frame
+                let onScreen = vf.contains(f) ? "inside visible frame" : "OUTSIDE visible frame"
+                let pointer = end.map { f.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
+                note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer)")
                 if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false) {
-                    write(t, "thumbnail.png")
+                    write(t, "\(name).png")
                 }
             }
             ThumbnailPanel.dismiss()

@@ -43,9 +43,13 @@ public enum SLTheme {
     public static let fieldBackground = dynamic(light: NSColor(white: 1, alpha: 1), dark: rgb(0x3E3E40))
     /// Unchecked checkboxes and radio buttons.
     public static let toggleOff = dynamic(light: NSColor(white: 1, alpha: 1), dark: rgb(0x444447))
-    /// The post-capture thumbnail card.
+    /// Floating cards (scroll-capture HUD, pins).
     public static let cardBackground = NSColor(srgbRed: 0.247, green: 0.259, blue: 0.275, alpha: 0.97)
     public static let cardBorder = NSColor(white: 1, alpha: 0.3)
+    /// The post-capture thumbnail card (as dark as Shottr's), its hairline, and the well behind its image.
+    public static let thumbnailBackground = rgb(0x31333B)
+    public static let thumbnailBorder = NSColor(white: 1, alpha: 0.24)
+    public static let thumbnailWell = NSColor(white: 0, alpha: 0.3)
     public static let hudBackground = NSColor(white: 0.08, alpha: 0.88)
     public static let hudText = NSColor(white: 0.95, alpha: 1)
 

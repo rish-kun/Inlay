@@ -85,10 +85,10 @@ public final class CaptureCoordinator {
     private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
         if mode == .window { await capture.prefetchShareableContent() }
         switch await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: triggeredAt) {
-        case .area(let img, let d, let localRect):
+        case .area(let img, let d, let localRect, let end):
             let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
             settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
-            await deliver(img, scale: d.scale, kind: kind)
+            await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY))
         case .window(let id):
             do {
                 let img = try await windowImage(id)
@@ -117,7 +117,7 @@ public final class CaptureCoordinator {
         }
         let d: DisplayInfo, localRect: CGRect
         switch await overlay.run(mode: .area, showsCursor: false, triggeredAt: triggeredAt) {
-        case .area(_, let display, let rect): (d, localRect) = (display, rect)
+        case .area(_, let display, let rect, _): (d, localRect) = (display, rect)
         case .failed(let e): handle(e); return
         default: return
         }
@@ -195,7 +195,7 @@ public final class CaptureCoordinator {
         defer { busy = false }
         let cursor = Self.showsCursor(settings.captureCursor, kind: .area)
         switch await overlay.run(mode: .area, showsCursor: cursor, triggeredAt: .now) {
-        case .area(let img, let d, _): return (img, d.scale)
+        case .area(let img, let d, _, _): return (img, d.scale)
         case .failed(let e): handle(e); return nil
         default: return nil
         }
@@ -229,7 +229,8 @@ public final class CaptureCoordinator {
         if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
     }
 
-    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind) async {
+    /// `anchor`: where an area selection ended (global AppKit points); the thumbnail appears there.
+    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil) async {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("deliver \(image.width)x\(image.height)")
         #endif
@@ -246,7 +247,7 @@ public final class CaptureCoordinator {
         case .editor:
             openEditor(image, scale: scale)
         case .thumbnail:
-            ThumbnailPanel.show(image: image, scale: scale, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+            ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
                                 actions: ThumbnailActions(
                                     edit: { [weak self] in self?.openEditor(image, scale: scale) },
                                     copy: { Task { await Output.copy(image); Toast.show("Copied") } },

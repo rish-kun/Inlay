@@ -9,7 +9,9 @@ import Testing
     let pane = GeneralSettingsPane(settings: s)
     pane.saveAfterCapture.performPress()
     #expect(s.afterCaptureSave)
-    pane.areaPresentation.select(0, fromUser: true)                  // Shottr order: Thumbnail, Editor
+    pane.areaPresentation.select(1, fromUser: true)                  // Shottr order: Thumbnail, Editor
+    #expect(s.areaPresentation == .editor)
+    pane.areaPresentation.select(0, fromUser: true)
     #expect(s.areaPresentation == .thumbnail)
     pane.windowBackground.select(3, fromUser: true)
     #expect(s.windowBackground == .trimShadow)

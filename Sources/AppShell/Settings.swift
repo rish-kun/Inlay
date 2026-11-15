@@ -40,7 +40,7 @@ public final class Settings {
     public var launchAtLogin: Bool { get { bool("launchAtLogin", false) } set { set(newValue, "launchAtLogin") } }
     public var hideMenuBarIcon: Bool { get { bool("hideMenuBarIcon", false) } set { set(newValue, "hideMenuBarIcon") } }
 
-    public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .editor) } set { set(newValue.rawValue, "areaPresentation") } }
+    public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }
     public var saveFormat: SaveFormat { get { raw("saveFormat", .auto) } set { set(newValue.rawValue, "saveFormat") } }
     public var captureCursor: CaptureCursor { get { raw("captureCursor", .exclude) } set { set(newValue.rawValue, "captureCursor") } }

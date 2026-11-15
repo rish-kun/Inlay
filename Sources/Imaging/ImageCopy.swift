@@ -22,4 +22,18 @@ public enum ImageCopy {
         ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
         return ctx.makeImage()
     }
+
+    /// A copy of `image` shrunk to fit within `maxPixels` (aspect kept), for previews that
+    /// shouldn't hold the full-resolution bitmap. Returns `image` itself when it already fits.
+    public static func downscaled(_ image: CGImage, toFit maxPixels: CGSize) -> CGImage {
+        let s = min(1, maxPixels.width / CGFloat(image.width), maxPixels.height / CGFloat(image.height))
+        guard s < 1 else { return image }
+        let w = max(1, Int((CGFloat(image.width) * s).rounded())), h = max(1, Int((CGFloat(image.height) * s).rounded()))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: rgbColorSpace(for: image),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return image }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? image
+    }
 }

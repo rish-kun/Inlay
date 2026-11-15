@@ -10,7 +10,7 @@ import Testing
     #expect(s.hotkeys[.fullscreen] == Hotkey(keyCode: 0x12, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue))
     #expect(s.hotkeys[.ocr]?.displayString == "⌃⌥⌘O")
     #expect(s.ocrLanguage == nil && !s.ocrRemoveLineBreaks)
-    #expect(s.saveFormat == .auto && s.areaPresentation == .editor && s.thumbnailHide == .auto)
+    #expect(s.saveFormat == .auto && s.areaPresentation == .thumbnail && s.thumbnailHide == .auto)
     #expect(s.captureCursor == .exclude && s.windowBackground == .transparent && s.escCopies)
     #expect(!s.hideMenuBarIcon && !s.launchAtLogin && !s.downscaleRetina && s.lastArea == nil)
 }
