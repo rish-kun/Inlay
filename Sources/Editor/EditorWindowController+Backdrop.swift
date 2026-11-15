@@ -19,7 +19,7 @@ extension EditorWindowController {
         guard let b = editorDocument.backdrop else { return }
         apply(.backdrop(old: b, new: nil))
         currentTool = .crop
-        zoomToFit(nil)
+        showWholeImage()
     }
 
     /// Loads the desktop picture (downscaled and blurred, off the main thread) the first

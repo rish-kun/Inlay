@@ -96,27 +96,29 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     }
 }
 
-@Test func toolbarDropsColourThenToolsDownToTheCoreThenSize() {
+@Test func toolbarDropsColourThenToolsThenTightensThenRulerThenSize() {
     // Readouts per level: all; size and zoom; zoom.
-    let widths: [CGFloat] = [290, 140, 40]
-    func fit(_ available: CGFloat) -> (Int, Int) {
-        let f = EditorToolbar.fit(available: available, itemWidth: 32, readoutWidths: widths, maxInline: 12, minInline: 5)
-        return (f.inline, f.readoutLevel)
+    let widths: [CGFloat] = [290, 140, 44]
+    func fit(_ w: CGFloat) -> EditorToolbar.Fit {
+        EditorToolbar.fit(width: w, readoutWidths: widths, maxInline: 9, minInline: 4)
     }
-    #expect(fit(800) == (12, 0))   // 13 items × 32 = 416, plus every readout
-    #expect(fit(706) == (12, 0))
-    #expect(fit(705) == (12, 1))   // colour hidden, every tool still in the bar
-    #expect(fit(556) == (12, 1))
-    #expect(fit(555) == (11, 1))   // then tools move into the overflow
-    #expect(fit(332) == (5, 1))    // down to the core five and "…", with size and zoom
-    #expect(fit(331) == (5, 2))    // only now does the size go; the zoom always stays
-    #expect(fit(232) == (5, 2))
-    #expect(fit(10) == (5, 2))     // narrower than the window allows: still the core tools
-    // As the bar narrows, nothing ever comes back.
-    var last = fit(900)
-    for a in stride(from: 899, through: 0, by: -1) {
-        let f = fit(CGFloat(a))
-        #expect(f.0 <= last.0 && f.1 >= last.1, "\(a)")
+    let regular = EditorToolbar.Metrics.regular, compact = EditorToolbar.Metrics.compact
+    func need(_ n: Int, _ m: EditorToolbar.Metrics, _ level: Int) -> CGFloat {
+        EditorToolbar.requiredWidth(inline: n, metrics: m, readout: widths[level])
+    }
+    #expect(fit(2000) == .init(inline: 9, readoutLevel: 0, metrics: regular))
+    #expect(fit(need(9, regular, 0)) == .init(inline: 9, readoutLevel: 0, metrics: regular))
+    #expect(fit(need(9, regular, 0) - 1) == .init(inline: 9, readoutLevel: 1, metrics: regular))   // colour gone first
+    #expect(fit(need(5, regular, 1)) == .init(inline: 5, readoutLevel: 1, metrics: regular))       // tools down to five
+    #expect(fit(need(5, regular, 1) - 1) == .init(inline: 5, readoutLevel: 1, metrics: compact))   // then the bar tightens
+    #expect(fit(need(5, compact, 1) - 1) == .init(inline: 4, readoutLevel: 1, metrics: compact))   // then Ruler goes
+    #expect(fit(need(4, compact, 1) - 1) == .init(inline: 4, readoutLevel: 2, metrics: compact))   // and only then the size
+    #expect(fit(10) == .init(inline: 4, readoutLevel: 2, metrics: compact))   // narrower than the window allows
+    // Every step needs less room than the one before, so nothing comes back as the bar narrows.
+    var last = fit(2000)
+    for w in stride(from: 1999, through: 0, by: -1) {
+        let f = fit(CGFloat(w))
+        #expect(f.inline <= last.inline && f.readoutLevel >= last.readoutLevel && f.metrics.pitch <= last.metrics.pitch, "\(w)")
         last = f
     }
 }
@@ -138,31 +140,64 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     #expect(e.topBar.inlineCount == EditorToolbar.maxInline && e.topBar.readoutLevel == 0)
     e.topBar.fit(width: 640)                   // colour gone, size and zoom kept, some tools
     #expect(e.topBar.readoutLevel == 1 && e.topBar.inlineCount > EditorToolbar.minInline && e.topBar.inlineCount < EditorToolbar.maxInline)
+    #expect(e.topBar.metrics == .regular)
     let minimum = e.topBar.minimumWidth
-    #expect(minimum >= EditorWindowSizing.minSize.width && minimum <= 520)
-    e.topBar.fit(width: minimum)                // the minimum window: the core tools, "…" and the zoom
-    #expect(e.topBar.readoutLevel == 2 && e.topBar.inlineCount == EditorToolbar.minInline)
+    #expect(minimum >= 420 && minimum <= 445)
+    e.topBar.fit(width: minimum)                // the minimum window: the four core tools, "…" and the zoom, tightened
+    #expect(e.topBar.readoutLevel == 2 && e.topBar.inlineCount == EditorToolbar.minInline && e.topBar.metrics == .compact)
+    #expect(e.topBar.inlineEntries == [.tool(.crop), .tool(.arrow), .tool(.text), .tool(.rectangle)])
     #expect(e.topBar.zoomInfo.isHidden == false && e.topBar.sizeInfo.isHidden && e.topBar.colorInfo.isHidden)
     #expect(e.topBar.overflowCount == EditorToolbar.entries.count - EditorToolbar.minInline)
     #expect(e.topBar.tools.items.count == EditorToolbar.minInline + 1)
+    #expect(e.topBar.tools.itemWidth == 30 && e.topBar.actions.itemWidth == 30)
+    e.topBar.fit(width: 859)                    // wide again: Shottr's pitch
+    #expect(e.topBar.tools.itemWidth == SLTheme.toolbarItemWidth && e.topBar.metrics == .regular)
+}
+
+@Test @MainActor func rulerMovesToTheOverflowBeforeTheSizeReadoutGoes() {
+    let e = makeEditor()
+    e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 320, height: 180), zoom: 1)
+    var sawRulerOutWithSize = false
+    for w in stride(from: 700, through: Int(e.topBar.minimumWidth), by: -1) {
+        e.topBar.fit(width: CGFloat(w))
+        let rulerInline = e.topBar.inlineEntries.contains(.tool(.ruler))
+        if !rulerInline, e.topBar.readoutLevel == 1 { sawRulerOutWithSize = true }
+        if e.topBar.readoutLevel == 2 { #expect(!rulerInline, "\(w)") }   // the size never goes while Ruler is still in the bar
+    }
+    #expect(sawRulerOutWithSize)
+    e.currentTool = .ruler                      // from the keyboard: the "…" shows it
+    #expect(e.topBar.tools.selectedIndex == e.topBar.inlineCount && e.topBar.tools.items.last?.icon == .ruler)
+    e.currentTool = .rectangle                  // still inline, fourth
+    #expect(e.topBar.tools.selectedIndex == 3)
 }
 
 @Test func coreToolsAreAmongTheOnesThatNeverLeaveTheBar() {
-    let core = EditorToolbar.entries.prefix(EditorToolbar.minInline)
-    for t in [Tool.crop, .arrow, .text, .rectangle] { #expect(core.contains(.tool(t)), "\(t)") }
+    #expect(EditorToolbar.inlineEntries(EditorToolbar.minInline) == [.tool(.crop), .tool(.arrow), .tool(.text), .tool(.rectangle)])
+    // Above the core, the bar shows Shottr's order, Ruler fifth.
+    #expect(EditorToolbar.inlineEntries(5) == Array(EditorToolbar.entries.prefix(5)))
+    #expect(EditorToolbar.inlineEntries(5)[3] == .tool(.ruler))
     #expect(EditorToolbar.minInline < EditorToolbar.maxInline)
 }
 
-@Test @MainActor func minimumWidthFollowsTheZoomReadoutLive() {
+@Test @MainActor func minimumWidthNeverChangesWithTheZoom() {
     let e = makeEditor()
     let window = e.window!
-    e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 320, height: 180), zoom: 1)
-    #expect(window.minSize.width == max(EditorWindowSizing.minSize.width, e.topBar.minimumWidth))
-    let before = window.minSize.width
-    e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 320, height: 180), zoom: 16)   // "1600%" is wider than "100%"
-    #expect(window.minSize.width > before && window.minSize.width == e.topBar.minimumWidth)
-    e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 120, height: 80), zoom: 1)     // a crop: back to "100%"
-    #expect(window.minSize.width == before)
+    let minimum = window.minSize.width
+    #expect(minimum == max(EditorWindowSizing.minSize.width, e.topBar.minimumWidth))
+    // Pinching from 10% to 1600%, and cropping: the minimum, and the layout at it, hold still.
+    e.topBar.fit(width: minimum)
+    let layout = (e.topBar.inlineCount, e.topBar.readoutLevel)
+    for (zoom, size) in [(0.1, CGSize(width: 320, height: 180)), (1, CGSize(width: 320, height: 180)), (9.99, CGSize(width: 320, height: 180)),
+                         (16, CGSize(width: 320, height: 180)), (1, CGSize(width: 120, height: 80))] as [(CGFloat, CGSize)] {
+        e.topBar.setInfo(color: nil, hex: nil, size: size, zoom: zoom)
+        #expect(window.minSize.width == minimum && e.topBar.minimumWidth == minimum)
+        #expect((e.topBar.inlineCount, e.topBar.readoutLevel) == layout, "\(zoom)")
+    }
+    // The widest zoom text fits the slot the minimum keeps for it.
+    e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 320, height: 180), zoom: 16)
+    #expect(e.topBar.zoomInfo.value == "1600%")
+    #expect(EditorToolbar.requiredWidth(inline: EditorToolbar.minInline, metrics: .compact,
+                                        readout: e.topBar.zoomInfo.intrinsicContentSize.width) <= minimum)
 }
 
 @Test @MainActor func moreButtonShowsTheActiveOverflowTool() {
@@ -180,23 +215,109 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     #expect(more().icon == .magnifier && more().showsChevron)
 }
 
-@Test func windowGrowsForABottomBarWithinTheScreen() {
-    // Shottr's reference capture hugging its 553 pt window: the 48 pt options bar adds 48 pt.
-    let frame = CGRect(x: 531, y: 294, width: 859, height: 553)
-    #expect(EditorWindowSizing.growth(frame: frame, imageHeight: 485, chromeHeight: 52 + 48, visibleFrame: main) == 48)
+/// The inset visible frame's height on the `make uxshots` screen: the tallest a grown window gets.
+private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
+
+private func grow(base: CGFloat, image: CGFloat, bar: CGFloat, userSized: Bool = false) -> CGFloat {
+    EditorWindowSizing.barGrowth(baseHeight: base, imageHeight: image, barHeight: bar, titleHeight: chrome, maxHeight: maxHeight, userSized: userSized)
+}
+
+@Test func windowGrowsByWhatTheBarTakesWithinTheScreen() {
+    // Shottr's reference capture hugging its 553 pt window: the 48 pt options bar adds 48 pt,
+    // the 92 pt backdrop bar 92, and no bar nothing.
+    #expect(grow(base: 553, image: 485, bar: 48) == 48)
+    #expect(grow(base: 553, image: 485, bar: 92) == 92)
+    #expect(grow(base: 553, image: 485, bar: 0) == 0)
     // A small capture in a window with room to spare grows only by what it lacks.
-    let small = CGRect(x: 760, y: 471, width: 503, height: 200)
-    #expect(EditorWindowSizing.growth(frame: small, imageHeight: 90, chromeHeight: 52 + 48, visibleFrame: main) == 6)
-    #expect(EditorWindowSizing.growth(frame: small, imageHeight: 40, chromeHeight: 52 + 48, visibleFrame: main) == 0)
-    // A window already as tall as the screen allows doesn't grow.
-    let full = CGRect(x: 243, y: 103, width: 1435, height: 935)
-    #expect(EditorWindowSizing.growth(frame: full, imageHeight: 867, chromeHeight: 52 + 48, visibleFrame: main.insetBy(dx: 0, dy: 12)) == 0)
-    // Growing keeps the top edge, and at the bottom of the screen moves up instead.
+    #expect(grow(base: 200, image: 90, bar: 48) == 6)
+    #expect(grow(base: 200, image: 40, bar: 48) == 0)
+    // The large capture, fitted to the inset screen, doesn't grow into the inset; it scrolls.
+    #expect(grow(base: 935, image: 867, bar: 48) == 0)
+    // A tall window part-way: grows only as far as the inset allows.
+    #expect(grow(base: 900, image: 832, bar: 48) == 35)
+}
+
+@Test func windowDoesNotGrowForAnImageTheUserZoomedOrSizedPastIt() {
+    // Shottr's reference capture zoomed to 250% (1212 pt tall) in its 553 pt window: no growth.
+    #expect(grow(base: 553, image: 1212.5, bar: 48, userSized: true) == 0)
+    #expect(grow(base: 553, image: 1212.5, bar: 92, userSized: true) == 0)
+    // Sized by hand to 400 pt, which the 485 pt image overflows: no growth either.
+    #expect(grow(base: 400, image: 485, bar: 48, userSized: true) == 0)
+    // Sized by hand taller than the image needs: grows only by what the bar leaves it short.
+    #expect(grow(base: 580, image: 485, bar: 48, userSized: true) == 21)
+    #expect(grow(base: 700, image: 485, bar: 48, userSized: true) == 0)
+    // Zoomed out: the image fits with room to spare, so nothing.
+    #expect(grow(base: 553, image: 300, bar: 48, userSized: true) == 0)
+    // The editor's own change (a backdrop's padding) that outgrows the window does grow it.
+    #expect(grow(base: 200, image: 186, bar: 92) == 146)
+}
+
+@Test func switchingBarsGivesBackTheSurplus() {
+    // Heights measured from the window's height before any bar growth, as the editor does:
+    // options (48) → backdrop (92) → options → none, for Shottr's reference capture.
+    let base: CGFloat = 553
+    var height = base
+    for (bar, expected) in [(48, 601), (92, 645), (48, 601), (0, 553)] as [(CGFloat, CGFloat)] {
+        height = base + grow(base: base, image: 485, bar: bar)
+        #expect(height == expected, "bar \(bar)")
+    }
+}
+
+@Test func backdropZoomShowsTheFramedImageWholeAtUpTo100Percent() {
+    // A small capture with a backdrop (256×186 pt) in the narrowest window: 100%, not enlarged.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 256, height: 186), width: 443, maxHeight: maxHeight, chromeHeight: 52 + 128) == 1)
+    // Shottr's reference with a backdrop (939×581 pt) in its 859 pt window: as wide as fits, margins kept.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 939, height: 581), width: 859, maxHeight: maxHeight, chromeHeight: 52 + 92) == 843.0 / 939)
+    // A tall framed image: as tall as the screen's inset allows.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 400, height: 2000), width: 859, maxHeight: maxHeight, chromeHeight: 52 + 92)
+            == (maxHeight - 52 - 92 - 16) / 2000)
+}
+
+@Test func grownWindowKeepsItsTopEdgeOrMovesUpAtTheScreenBottom() {
+    let frame = CGRect(x: 531, y: 294, width: 859, height: 553)
     let grown = EditorWindowSizing.resized(frame, toHeight: 601, in: main)
     #expect(grown.maxY == frame.maxY && grown.height == 601 && main.contains(grown))
     let low = CGRect(x: 100, y: 100, width: 600, height: 500)
     let up = EditorWindowSizing.resized(low, toHeight: 548, in: main)
     #expect(up.minY == main.minY && up.height == 548 && main.contains(up))
+}
+
+@Test func backdropGroupsFlowOntoRows() {
+    #expect(BackdropBar.flow([100, 100, 100], spacing: 10, available: 320) == [0, 0, 0])
+    #expect(BackdropBar.flow([100, 100, 100], spacing: 10, available: 319) == [0, 0, 1])
+    #expect(BackdropBar.flow([400, 50, 50], spacing: 10, available: 300) == [0, 1, 1])   // too wide for any row: its own
+    #expect(BackdropBar.height(rows: 2) == 92 && BackdropBar.height(rows: 3) == 128)
+}
+
+@Test @MainActor func backdropBarNeverClipsDownToTheMinimumWidth() {
+    let e = makeEditor()
+    let bar = BackdropBar()
+    for width in stride(from: 1600, through: e.window!.minSize.width, by: -7) {
+        bar.fit(width: width)
+        bar.frame = CGRect(x: 0, y: 0, width: width, height: bar.barHeight)
+        bar.layout()
+        for v in bar.subviews where !v.isHidden && !(v is SLSeparator) {
+            #expect(v.frame.minX >= BackdropBar.horizontalInset - 0.5 && v.frame.maxX <= width - BackdropBar.horizontalInset + 0.5, "\(width)")
+            #expect(v.frame.minY >= 0 && v.frame.maxY <= bar.barHeight, "\(width)")
+        }
+    }
+    bar.fit(width: 1435)                       // the large capture's window: Shottr's two rows, every slider labelled
+    #expect(bar.rows == 2 && !bar.collapsed && !bar.padding.isHidden && !bar.inner.isHidden && bar.sliderPicker.isHidden)
+    bar.fit(width: 859)                        // Shottr's reference: still two rows, the sliders behind a picker
+    #expect(bar.rows == 2 && bar.collapsed && !bar.sliderPicker.isHidden && !bar.padding.isHidden && bar.inner.isHidden)
+    bar.fit(width: e.window!.minSize.width)    // the narrowest window: a third row
+    #expect(bar.rows == 3 && bar.collapsed)
+    bar.sliderPicker.select(4, fromUser: true) // picking "Image corners" shows its slider instead
+    #expect(bar.padding.isHidden && !bar.inner.isHidden)
+}
+
+@Test @MainActor func everyToolsOptionsFitTheMinimumWidth() {
+    let e = makeEditor()
+    let bar = OptionsBar()
+    for tool in Tool.allCases {
+        bar.configure(tool: tool, style: .default)
+        #expect(bar.contentWidth <= e.window!.minSize.width, "\(tool): \(bar.contentWidth)")
+    }
 }
 
 @Test func viewportScrollsAMarginPastTheImageEdges() {

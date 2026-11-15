@@ -45,13 +45,27 @@ enum EditorWindowSizing {
         return Layout(frame: frame, magnification: magnification)
     }
 
-    /// How much taller a window `frame` must get for the image (`imageHeight` points on
-    /// screen) to show whole, with margins, under `chromeHeight` of bars (a bottom bar that
-    /// just appeared included): never more than `visibleFrame` has room for.
-    static func growth(frame: CGRect, imageHeight: CGFloat, chromeHeight: CGFloat, visibleFrame: CGRect,
-                       margin: CGFloat = margin) -> CGFloat {
-        let needed = imageHeight + 2 * margin - (frame.height - chromeHeight)
-        return min(max(0, (needed - 0.001).rounded(.up)), max(0, visibleFrame.height - frame.height))
+    /// How much taller than `baseHeight` (its height before any growth for a bottom bar) a
+    /// window must be for the image (`imageHeight` points on screen) to show whole, with
+    /// margins, between `titleHeight` of title bar and a `barHeight` bottom bar (0: none), the
+    /// window staying at most `maxHeight` tall.
+    ///
+    /// An image that fit the window gets at most the bar's height: the viewport space the bar
+    /// takes. One that already overflowed because the user zoomed in or sized the window
+    /// (`userSized`) gets nothing; the bar just covers a little more of it.
+    static func barGrowth(baseHeight: CGFloat, imageHeight: CGFloat, barHeight: CGFloat, titleHeight: CGFloat,
+                          maxHeight: CGFloat, userSized: Bool, margin: CGFloat = margin) -> CGFloat {
+        let viewport = baseHeight - titleHeight, needed = imageHeight + 2 * margin
+        if barHeight <= 0 || (userSized && needed > viewport + 0.5) { return 0 }
+        let lack = needed - (viewport - barHeight)
+        return min(max(0, (lack - 0.001).rounded(.up)), max(0, maxHeight - baseHeight))
+    }
+
+    /// The zoom that shows a `canvas`-point image whole, with margins, in a window `width` wide
+    /// and at most `maxHeight` tall under `chromeHeight` of bars: never above 100%.
+    static func zoomToShow(_ canvas: CGSize, width: CGFloat, maxHeight: CGFloat, chromeHeight: CGFloat,
+                           margin: CGFloat = margin) -> CGFloat {
+        max(0.01, min(1, (width - 2 * margin) / max(canvas.width, 1), (maxHeight - chromeHeight - 2 * margin) / max(canvas.height, 1)))
     }
 
     /// `frame` made `height` tall with its top edge kept, moved up only as far as the bottom of

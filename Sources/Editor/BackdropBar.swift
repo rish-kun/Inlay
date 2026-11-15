@@ -2,12 +2,27 @@ import AppKit
 import Annotations
 import SnaplineUI
 
-/// The Backdrop tool's bottom panel (Shottr's backdrop view). Top row: fill presets,
-/// gradient type, randomize, reverse, remove. Bottom row: padding, shadow, inset and the two
-/// corner radii, plus the aspect. Slider drags preview live; a release commits.
+/// The Backdrop tool's bottom panel (Shottr's backdrop view): fill presets, gradient type,
+/// randomize, reverse and remove, then padding, shadow, inset and the two corner radii, and
+/// the aspect. Slider drags preview live; a release commits.
+///
+/// The groups flow left to right and wrap onto further rows in a narrow window (the bar grows
+/// a row at a time), and when the five labelled sliders don't fit on one row they collapse into
+/// a dropdown that picks which one the single visible slider sets. Nothing is ever clipped.
 @MainActor
 final class BackdropBar: NSView {
-    static let height: CGFloat = 92
+    nonisolated static let rowHeight: CGFloat = 28
+    nonisolated static let rowSpacing: CGFloat = 8
+    nonisolated static let verticalInset: CGFloat = 14
+    static let horizontalInset: CGFloat = 14
+    /// Space between groups on a row.
+    static let groupSpacing: CGFloat = 16
+    static let sliderWidth: CGFloat = 96
+    /// The bar's height for `rows` rows (92 pt for the two of a wide window).
+    nonisolated static func height(rows: Int) -> CGFloat {
+        CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * rowSpacing + 2 * verticalInset
+    }
+
     /// `final` is false while a slider is being dragged (preview only).
     var onChange: ((Backdrop, _ final: Bool) -> Void)?
     var onRemove: (() -> Void)?
@@ -25,6 +40,21 @@ final class BackdropBar: NSView {
     let outer = SLSlider(range: 0...40)
     let inner = SLSlider(range: 0...40)
     let aspect = SLDropdown(options: Backdrop.Aspect.allCases.map(\.title))
+    static let sliderTitles = ["Padding", "Shadow", "Inset", "Corners", "Image corners"]
+    private var sliders: [SLSlider] { [padding, shadowSlider, inset, outer, inner] }
+    private let sliderLabels = BackdropBar.sliderTitles.map { SLLabel($0, style: .small) }
+    private let aspectLabel = SLLabel("Aspect", style: .small)
+    /// In a narrow bar: which slider shows.
+    let sliderPicker = SLDropdown(options: BackdropBar.sliderTitles)
+
+    /// The sliders are collapsed into `sliderPicker` and one slider.
+    private(set) var collapsed = false
+    private(set) var rows = 2
+    /// Each view's frame within the bar, from the last `fit`.
+    private var frames: [(NSView, CGRect)] = []
+    private var fittedWidth: CGFloat = 0
+    private var heightConstraint: NSLayoutConstraint?
+    private let separator = SLSeparator()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,39 +86,23 @@ final class BackdropBar: NSView {
             b.aspect = Backdrop.Aspect.allCases[i]
             commit(b)
         }
+        aspect.toolTip = "Aspect ratio"
+        sliderPicker.onChange = { [weak self] _ in self?.refit() }
+        for (s, title) in zip(sliders, Self.sliderTitles) { s.toolTip = title }
 
-        let presetRow = NSStackView(views: swatches)
-        presetRow.spacing = 6
-        let top = NSStackView(views: [presetRow, kind, randomize, reverse, remove])
-        top.spacing = 12
-        top.setCustomSpacing(18, after: presetRow)
-        func labelled(_ title: String, _ control: NSView) -> NSView {
-            let l = SLLabel(title, style: .small)
-            let s = NSStackView(views: [l, control])
-            s.spacing = 6
-            return s
-        }
-        for s in [padding, shadowSlider, inset, outer, inner] { s.widthAnchor.constraint(equalToConstant: 96).isActive = true }
-        let bottom = NSStackView(views: [labelled("Padding", padding), labelled("Shadow", shadowSlider), labelled("Inset", inset),
-                                         labelled("Corners", outer), labelled("Image corners", inner), labelled("Aspect", aspect)])
-        bottom.spacing = 18
-        let column = NSStackView(views: [top, bottom])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 10
-        let separator = SLSeparator()
-        for v in [separator, column] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
+        let controls: [NSView] = swatches + [kind, randomize, reverse, remove] + zip(sliderLabels, sliders).flatMap { [$0, $1] as [NSView] }
+            + [sliderPicker, aspectLabel, aspect]
+        controls.forEach(addSubview)
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(separator)
+        let height = heightAnchor.constraint(equalToConstant: Self.height(rows: rows))
+        heightConstraint = height
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.height),
+            height,
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            column.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         configure(backdrop)
     }
@@ -100,6 +114,89 @@ final class BackdropBar: NSView {
         SLTheme.barBackground.setFill()
         bounds.fill()
     }
+
+    // MARK: Layout
+
+    /// A run of views laid out side by side, `gaps[i]` before view `i + 1`.
+    @MainActor private struct Group {
+        var views: [NSView]
+        var gaps: [CGFloat]
+        init(_ views: [NSView], gap: CGFloat) { self.views = views; gaps = Array(repeating: gap, count: max(views.count - 1, 0)) }
+        init(_ views: [NSView], gaps: [CGFloat]) { self.views = views; self.gaps = gaps }
+        var width: CGFloat { views.reduce(0) { $0 + BackdropBar.width(of: $1) } + gaps.reduce(0, +) }
+    }
+
+    private static func width(of v: NSView) -> CGFloat { v is SLSlider ? sliderWidth : ceil(v.intrinsicContentSize.width) }
+
+    /// The groups in the order they flow, for the sliders `collapsed` or not.
+    private func groups(collapsed: Bool) -> [Group] {
+        let sliderGroup = collapsed
+            ? Group([sliderPicker, sliders[sliderPicker.selectedIndex]], gap: 8)
+            : Group(zip(sliderLabels, sliders).flatMap { [$0, $1] as [NSView] }, gaps: (0..<9).map { $0.isMultiple(of: 2) ? 6 : 18 })
+        let aspectGroup = collapsed ? Group([aspect], gap: 0) : Group([aspectLabel, aspect], gap: 6)
+        return [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0), sliderGroup, aspectGroup]
+    }
+
+    /// Greedy left-to-right flow: the row each of `widths` lands on, `spacing` apart, in
+    /// `available` points (an item wider than that gets a row to itself).
+    nonisolated static func flow(_ widths: [CGFloat], spacing: CGFloat, available: CGFloat) -> [Int] {
+        var rows: [Int] = [], row = 0, x: CGFloat = 0
+        for w in widths {
+            if x > 0, x + spacing + w > available { row += 1; x = 0 }
+            x += (x > 0 ? spacing : 0) + w
+            rows.append(row)
+        }
+        return rows
+    }
+
+    /// Lays the controls out for a bar `width` wide; true when that changed the bar's height.
+    @discardableResult
+    func fit(width: CGFloat) -> Bool {
+        guard width > 0 else { return false }   // a window not yet sized
+        fittedWidth = width
+        let available = width - 2 * Self.horizontalInset
+        // The labelled sliders and the aspect share the second row when they fit there.
+        let wide = groups(collapsed: false)
+        collapsed = wide[3].width + Self.groupSpacing + wide[4].width > available
+        let shown = groups(collapsed: collapsed)
+        let visible = Set(shown.flatMap(\.views).map(ObjectIdentifier.init))
+        for v in subviews where v !== separator { v.isHidden = !visible.contains(ObjectIdentifier(v)) }
+        let rowOf = Self.flow(shown.map(\.width), spacing: Self.groupSpacing, available: available)
+        let oldRows = rows
+        rows = (rowOf.last ?? 0) + 1
+        let height = Self.height(rows: rows)
+        frames = []
+        var x = Self.horizontalInset, row = 0
+        for (group, r) in zip(shown, rowOf) {
+            if r != row { row = r; x = Self.horizontalInset }
+            // Rows run top to bottom; the bar isn't flipped.
+            let midY = height - Self.verticalInset - CGFloat(r) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
+            for (i, v) in group.views.enumerated() {
+                let w = Self.width(of: v), h = v.intrinsicContentSize.height
+                frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: w, height: h)))
+                x += w + (i < group.gaps.count ? group.gaps[i] : Self.groupSpacing)
+            }
+        }
+        heightConstraint?.constant = height
+        needsLayout = true
+        return rows != oldRows
+    }
+
+    private func refit() { fit(width: fittedWidth) }
+
+    var barHeight: CGFloat { Self.height(rows: rows) }
+
+    override func layout() {
+        super.layout()
+        for (v, f) in frames { v.frame = f }
+    }
+
+    #if SNAPLINE_SELFTEST
+    /// Whether any shown control reaches past the bar's edges, for the UX report.
+    var clipsControls: Bool {
+        subviews.contains { $0 !== separator && !$0.isHidden && !bounds.insetBy(dx: -0.5, dy: -0.5).contains($0.frame) }
+    }
+    #endif
 
     /// Shows `b` in the controls without reporting a change.
     func configure(_ b: Backdrop) {

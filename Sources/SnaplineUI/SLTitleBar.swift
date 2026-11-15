@@ -4,9 +4,9 @@ import AppKit
 /// re-centred vertically) and this view draws the bar and hosts kit controls.
 public final class SLTitleBar: NSView {
     /// How far the traffic lights sit right of where AppKit puts them, as in Shottr.
-    public static let trafficLightsShift: CGFloat = 9
+    public nonisolated static let trafficLightsShift: CGFloat = 9
     /// Where the leading controls start: clear of the (shifted) traffic lights.
-    public static let trafficLightsInset: CGFloat = 84 + trafficLightsShift
+    public nonisolated static let trafficLightsInset: CGFloat = 84 + trafficLightsShift
 
     private let leading = NSStackView()
     /// The leading stack, for custom spacing between groups.
