@@ -14,8 +14,10 @@ final class LoupeLayer {
     private let zoom = CALayer()
     private let centerBox = CALayer()
     private let centerRing = CALayer()
-    private let label = CATextLayer()
+    private let label = GlyphLabel(characters: "#0123456789ABCDEF", font: .monospacedSystemFont(ofSize: 11, weight: .medium),
+                                   color: SLTheme.hudText)
     private var imageSize: CGSize = .zero
+    private var scale: CGFloat = 1
 
     init() {
         layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "frame": NSNull()]
@@ -42,13 +44,7 @@ final class LoupeLayer {
         layer.addSublayer(centerRing)
         layer.addSublayer(centerBox)
 
-        label.frame = CGRect(x: 0, y: 3, width: Self.zoomSide, height: 14)
-        label.fontSize = 11
-        label.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
-        label.alignmentMode = .center
-        label.foregroundColor = SLTheme.hudText.cgColor
-        label.actions = ["string": NSNull()]
-        layer.addSublayer(label)
+        layer.addSublayer(label.layer)
     }
 
     var isHidden: Bool {
@@ -61,16 +57,25 @@ final class LoupeLayer {
         set { layer.frame = newValue }
     }
 
-    func setImage(_ image: CGImage?, scale: CGFloat) {
+    func setImage(_ image: CGImage?) {
         zoom.contents = image
         imageSize = image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
-        label.contentsScale = scale
+    }
+
+    /// The display's scale (device pixels per point), for the hex label.
+    func setScale(_ scale: CGFloat) {
+        self.scale = scale
+        label.setScale(scale)
     }
 
     /// `pixel` is the cursor position in top-left image pixels.
     func show(pixel: CGPoint, hex: String) {
         guard imageSize != .zero else { return }
         zoom.contentsRect = OverlayGeometry.loupeContentsRect(cursorPixel: pixel, imageSize: imageSize)
-        if label.string as? String != hex { label.string = hex }   // re-renders the text only when it changes
+        guard hex != label.text else { return }
+        label.set(hex)
+        // Centred under the zoom, its top 17 pt up as before; on whole device pixels.
+        let x = ((Self.zoomSide - label.width) / 2 * scale).rounded() / scale
+        label.layer.frame = CGRect(x: x, y: 17 - label.lineHeight, width: label.width, height: label.lineHeight)
     }
 }

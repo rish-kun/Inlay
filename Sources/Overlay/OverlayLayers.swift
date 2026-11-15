@@ -12,16 +12,19 @@ final class OverlayLayers {
     private let border = CALayer()
     private let handles = (0..<8).map { _ in CALayer() }
     private let sizeLabel = CALayer()
-    private let sizeText = CATextLayer()
+    private let sizeText = GlyphLabel(characters: "0123456789×", font: OverlayLayers.labelFont, color: SLTheme.hudText)
     let loupe = LoupeLayer()
     private var scale: CGFloat = 1
+    /// The size text's width the label was last laid out for.
+    private var labelTextWidth: CGFloat = -1
 
     private static let handleSide: CGFloat = 7
     private static let dimColor = NSColor(white: 0, alpha: 0.35).cgColor
     private static let labelFont = SLTheme.infoFont
     private static let labelHeight: CGFloat = 18
 
-    init(root: CALayer) {
+    /// `scale`: the display's, so the labels' glyphs are rendered now rather than when the overlay comes up.
+    init(root: CALayer, scale: CGFloat) {
         image.contentsGravity = .resize
         image.magnificationFilter = .nearest
         root.addSublayer(image)
@@ -39,27 +42,28 @@ final class OverlayLayers {
         }
         sizeLabel.backgroundColor = SLTheme.hudBackground.cgColor
         sizeLabel.cornerRadius = 4
-        sizeText.font = Self.labelFont
-        sizeText.fontSize = Self.labelFont.pointSize
-        sizeText.foregroundColor = SLTheme.hudText.cgColor
-        sizeText.alignmentMode = .center
-        sizeLabel.addSublayer(sizeText)
+        sizeLabel.addSublayer(sizeText.layer)
         root.addSublayer(sizeLabel)
         root.addSublayer(loupe.layer)
-        for l in [image, border, sizeLabel, sizeText] + dims + handles { l.actions = Self.noActions }
+        for l in [image, border, sizeLabel] + dims + handles { l.actions = Self.noActions }
+        self.scale = scale
+        sizeText.setScale(scale)
+        loupe.setScale(scale)
     }
 
     private static let noActions: [String: any CAAction] = [
         "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
-        "hidden": NSNull(), "string": NSNull(), "borderColor": NSNull(), "backgroundColor": NSNull(),
+        "hidden": NSNull(), "borderColor": NSNull(), "backgroundColor": NSNull(),
     ]
 
     func setFrozen(_ img: CGImage?, bounds: CGRect, scale: CGFloat) {
         image.frame = bounds
         image.contents = img
+        loupe.setImage(img)
+        guard img != nil else { return }   // released: keep the scale and glyphs for next time
         self.scale = scale
-        sizeText.contentsScale = scale
-        loupe.setImage(img, scale: scale)
+        sizeText.setScale(scale)
+        loupe.setScale(scale)
     }
 
     /// `selection` in local points. `highlight` styles it as a hovered window instead of an area.
@@ -89,14 +93,15 @@ final class OverlayLayers {
 
         if let px = pixelSize {
             let text = "\(Int(px.width))×\(Int(px.height))"
-            let old = sizeText.string as? String
-            if old != text { sizeText.string = text }
+            sizeText.set(text)
             // Digits are monospaced: the width only changes with the character count.
-            if old?.count != text.count {
-                let textWidth = (text as NSString).size(withAttributes: [.font: Self.labelFont]).width.rounded(.up)
-                sizeLabel.bounds.size = CGSize(width: textWidth + 12, height: Self.labelHeight)
-                let lineHeight = (Self.labelFont.ascender - Self.labelFont.descender + Self.labelFont.leading).rounded(.up)
-                sizeText.frame = CGRect(x: 0, y: ((Self.labelHeight - lineHeight) / 2).rounded(), width: textWidth + 12, height: lineHeight)
+            if sizeText.width != labelTextWidth {
+                labelTextWidth = sizeText.width
+                let labelWidth = sizeText.width.rounded(.up) + 12
+                sizeLabel.bounds.size = CGSize(width: labelWidth, height: Self.labelHeight)
+                let x = OverlayGeometry.pixelSnapped(CGPoint(x: (labelWidth - sizeText.width) / 2, y: 0), scale: scale).x
+                sizeText.layer.frame = CGRect(x: x, y: ((Self.labelHeight - sizeText.lineHeight) / 2).rounded(),
+                                              width: sizeText.width, height: sizeText.lineHeight)
             }
             let frame = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: sizeLabel.bounds.size, bounds: bounds)
             sizeLabel.frame = CGRect(origin: OverlayGeometry.pixelSnapped(frame.origin, scale: scale), size: frame.size)

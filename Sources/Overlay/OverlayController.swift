@@ -331,7 +331,7 @@ extension OverlayController {
         let panel = OverlayPanel(frame: CGRect(x: (vf.midX - size.width / 2).rounded(), y: (vf.midY - size.height / 2).rounded(),
                                                width: size.width, height: size.height))
         panel.level = .floating
-        let layers = OverlayLayers(root: panel.overlayView.layer!)
+        let layers = OverlayLayers(root: panel.overlayView.layer!, scale: scale)
         let bounds = CGRect(origin: .zero, size: size)
         let display = DisplayInfo(id: 0, appKitFrame: bounds, scale: scale, safeTopInset: 0)
         let sel = CGRect(x: size.width * 0.2, y: size.height * 0.35, width: size.width * 0.43, height: size.height * 0.4)
