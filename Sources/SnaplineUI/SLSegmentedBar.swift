@@ -13,9 +13,12 @@ public final class SLSegmentedBar: SLControl {
     public struct Item: Sendable {
         public var icon: SLIcon
         public var toolTip: String
-        public init(icon: SLIcon, toolTip: String) {
+        /// In a `.selectOne` bar, a momentary item acts as a button and never becomes selected.
+        public var momentary: Bool
+        public init(icon: SLIcon, toolTip: String, momentary: Bool = false) {
             self.icon = icon
             self.toolTip = toolTip
+            self.momentary = momentary
         }
     }
 
@@ -74,7 +77,7 @@ public final class SLSegmentedBar: SLControl {
     /// Activates a segment as if clicked.
     public func press(at index: Int) {
         guard items.indices.contains(index), isEnabled(at: index) else { return }
-        if mode == .selectOne { selectedIndex = index }
+        if mode == .selectOne, !items[index].momentary { selectedIndex = index }
         onChange?(index)
     }
 
@@ -135,7 +138,7 @@ public final class SLSegmentedBar: SLControl {
         for i in items.indices {
             let rect = segmentRect(i)
             let enabled = isEnabled(at: i)
-            let selected = mode == .selectOne && selectedIndex == i
+            let selected = mode == .selectOne && selectedIndex == i && !items[i].momentary
             if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
                 let chip = look == .toolbar
                     ? CGRect(x: rect.midX - 14, y: rect.midY - 14, width: 28, height: 28).intersection(rect.insetBy(dx: 1, dy: 0))

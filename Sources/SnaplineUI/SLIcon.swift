@@ -7,6 +7,9 @@ public enum SLIcon: CaseIterable, Sendable {
     case copy, save, pin, drag, document, close, edit, gear, keyboard, upload
     case lineSolid, lineDashed, fillNone, fillTranslucent, fillOpaque
     case chevronDown, chevronUpDown, check, menuBar
+    case ruler, backdrop, magnifier, addCapture, blur, highlighter, spotlight, counter, pasteImage, ocr
+    case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
+    case pixelate, erase, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt
 
     private static let grid: CGFloat = 20
     private static let stroke: CGFloat = 1.5
@@ -140,7 +143,139 @@ public enum SLIcon: CaseIterable, Sendable {
             line([(3, 7), (3, 3), (7, 3)]); line([(13, 3), (17, 3), (17, 7)])
             line([(17, 13), (17, 17), (13, 17)]); line([(7, 17), (3, 17), (3, 13)])
             f.addEllipse(in: CGRect(x: 7.5, y: 7.5, width: 5, height: 5))
+        case .ruler:
+            // Shottr's ruler: "12" over a bracket with ticks.
+            line([(2.5, 11), (2.5, 16.5), (17.5, 16.5), (17.5, 11)])
+            line([(6.25, 16.5), (6.25, 14)]); line([(10, 16.5), (10, 12.5)]); line([(13.75, 16.5), (13.75, 14)])
+            glyphs("12", size: 8, center: CGPoint(x: 10, y: 6), into: f)
+        case .backdrop:
+            rrect(2.5, 2.5, 15, 15, 3.5, into: s)
+            rrect(6, 6.5, 8, 7, 1.5, into: s)
+        case .magnifier:
+            s.addEllipse(in: CGRect(x: 3, y: 3, width: 10.5, height: 10.5))
+            line([(12, 12), (17, 17)])
+            line([(8.25, 6), (8.25, 10.5)]); line([(6, 8.25), (10.5, 8.25)])
+        case .addCapture:
+            for (a, b) in [((3, 3), (6, 3)), ((8.5, 3), (11.5, 3)), ((14, 3), (17, 3)), ((17, 3), (17, 6)), ((17, 8.5), (17, 11.5)),
+                           ((17, 14), (17, 17)), ((14, 17), (17, 17)), ((8.5, 17), (11.5, 17)), ((3, 17), (6, 17)),
+                           ((3, 14), (3, 17)), ((3, 8.5), (3, 11.5)), ((3, 3), (3, 6))] as [((CGFloat, CGFloat), (CGFloat, CGFloat))] {
+                line([a, b])
+            }
+            line([(10, 7), (10, 13)]); line([(7, 10), (13, 10)])
+        case .blur:
+            // A drop: a point at the top joined by tangents to a circle.
+            s.move(to: CGPoint(x: 10, y: 2.5))
+            s.addLine(to: CGPoint(x: 14.33, y: 10))
+            s.addArc(center: CGPoint(x: 10, y: 12.5), radius: 5, startAngle: -.pi / 6, endAngle: .pi * 7 / 6, clockwise: false)
+            s.closeSubpath()
+        case .highlighter:
+            let m = CGMutablePath()
+            m.addRoundedRect(in: CGRect(x: 7, y: 1.5, width: 6, height: 10), cornerWidth: 1, cornerHeight: 1)
+            m.move(to: CGPoint(x: 7, y: 11.5)); m.addLine(to: CGPoint(x: 8.5, y: 15.5))
+            m.addLine(to: CGPoint(x: 11.5, y: 15.5)); m.addLine(to: CGPoint(x: 13, y: 11.5))
+            let t = CGAffineTransform(translationX: 11.5, y: 8).rotated(by: .pi / 4).translatedBy(x: -10, y: -8.5)
+            s.addPath(m, transform: t)
+            line([(2.5, 17.5), (8, 17.5)])
+        case .spotlight:
+            for i in 0..<4 {
+                let a = CGFloat(i) * 4
+                line([(3 + a, 2.5), (5 + a, 2.5)]); line([(3 + a, 17.5), (5 + a, 17.5)])
+                line([(2.5, 3 + a), (2.5, 5 + a)]); line([(17.5, 3 + a), (17.5, 5 + a)])
+            }
+            s.addEllipse(in: CGRect(x: 6, y: 6, width: 8, height: 8))
+        case .counter:
+            s.addEllipse(in: CGRect(x: 2.75, y: 2.75, width: 14.5, height: 14.5))
+            line([(8.4, 7.4), (10.4, 6), (10.4, 14)])
+        case .pasteImage:
+            rrect(2.5, 4, 15, 12, 2, into: s)
+            line([(5, 13.5), (8.5, 9.5), (11, 12), (12.6, 10.5), (15, 13.5)])
+            f.addEllipse(in: CGRect(x: 11.8, y: 6.2, width: 2.6, height: 2.6))
+        case .ocr:
+            line([(2.5, 6.5), (2.5, 2.5), (6.5, 2.5)]); line([(13.5, 2.5), (17.5, 2.5), (17.5, 6.5)])
+            line([(17.5, 13.5), (17.5, 17.5), (13.5, 17.5)]); line([(6.5, 17.5), (2.5, 17.5), (2.5, 13.5)])
+            glyphs("a", size: 11, center: CGPoint(x: 10, y: 9.6), into: f)
+        case .arrowCurved:
+            s.move(to: CGPoint(x: 4, y: 16.5))
+            s.addQuadCurve(to: CGPoint(x: 12.5, y: 5.5), control: CGPoint(x: 4.5, y: 6))
+            poly([(16.5, 5.5), (12, 2.8), (12, 8.2)], into: f)
+        case .arrowDouble:
+            line([(6.8, 13.2), (13.2, 6.8)])
+            poly([(16.5, 3.5), (9.6, 5.4), (14.6, 10.4)], into: f)
+            poly([(3.5, 16.5), (10.4, 14.6), (5.4, 9.6)], into: f)
+        case .arrowHand:
+            s.move(to: CGPoint(x: 4, y: 16))
+            s.addCurve(to: CGPoint(x: 15, y: 5), control1: CGPoint(x: 9, y: 14), control2: CGPoint(x: 8.5, y: 9))
+            line([(9.8, 4.8), (15, 5), (14.6, 10.2)])
+        case .fillHandDrawn:
+            line([(4, 4.6), (16.2, 4), (15.6, 16), (4.4, 15.6), (4, 4.6)])
+            line([(4.8, 3.8), (15.4, 4.9), (16.1, 15.4), (3.8, 16.2)])
+        case .textPlain:
+            line([(5, 16), (10, 4), (15, 16)]); line([(7, 12), (13, 12)])
+        case .textBackground:
+            rrect(2.5, 3, 15, 14, 3, into: s)
+            line([(6.5, 14), (10, 6), (13.5, 14)]); line([(7.9, 11), (12.1, 11)])
+        case .textOutline:
+            let a = CGMutablePath()
+            a.move(to: CGPoint(x: 5, y: 16)); a.addLine(to: CGPoint(x: 10, y: 4)); a.addLine(to: CGPoint(x: 15, y: 16))
+            a.move(to: CGPoint(x: 7, y: 12)); a.addLine(to: CGPoint(x: 13, y: 12))
+            s.addPath(a.copy(strokingWithWidth: 3.2, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        case .pixelate:
+            rrect(3, 3, 14, 14, 2, into: s)
+            for y in 0..<3 { for x in 0..<3 where (x + y) % 2 == 0 {
+                f.addRect(CGRect(x: 4.5 + CGFloat(x) * 3.7, y: 4.5 + CGFloat(y) * 3.7, width: 3.6, height: 3.6))
+            } }
+        case .erase:
+            let m = CGMutablePath()
+            m.addRoundedRect(in: CGRect(x: 4, y: 7, width: 12, height: 6.5), cornerWidth: 1.2, cornerHeight: 1.2)
+            m.move(to: CGPoint(x: 9, y: 7)); m.addLine(to: CGPoint(x: 9, y: 13.5))
+            let t = CGAffineTransform(translationX: 10, y: 9).rotated(by: -.pi / 4).translatedBy(x: -10, y: -10.25)
+            s.addPath(m, transform: t)
+            line([(3, 17.5), (17, 17.5)])
+        case .pixelateText:
+            line([(3, 4.5), (17, 4.5)]); line([(3, 15.5), (12, 15.5)])
+            for x in 0..<4 { f.addRect(CGRect(x: 3 + CGFloat(x) * 3.6, y: CGFloat(x % 2 == 0 ? 7.6 : 9.4), width: 3.4, height: 3.4)) }
+        case .eraseText:
+            line([(3, 4.5), (17, 4.5)]); line([(3, 10), (6.5, 10)]); line([(14, 10), (17, 10)]); line([(3, 15.5), (17, 15.5)])
+            rrect(8, 7.5, 4.5, 5, 1, into: s)
+        case .shapeRect:
+            rrect(3.5, 5, 13, 10, 1.5, into: s)
+        case .shapeOval:
+            s.addEllipse(in: CGRect(x: 3, y: 5, width: 14, height: 10))
+        case .randomize:
+            rrect(3, 3, 14, 14, 3, into: s)
+            for (x, y) in [(7, 7), (13, 7), (10, 10), (7, 13), (13, 13)] as [(CGFloat, CGFloat)] {
+                f.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+            }
+        case .reverse:
+            line([(4, 7), (16, 7)]); line([(13, 4.5), (16, 7), (13, 9.5)])
+            line([(16, 13), (4, 13)]); line([(7, 10.5), (4, 13), (7, 15.5)])
+        case .unitsPx:
+            glyphs("px", size: 12, center: CGPoint(x: 10, y: 9.5), into: f)
+        case .unitsPt:
+            glyphs("pt", size: 12, center: CGPoint(x: 10, y: 9.5), into: f)
         }
         return (s, f)
+    }
+
+    /// System-font glyph outlines (not SF Symbols) centred at `center` on the y-down grid.
+    private func glyphs(_ string: String, size: CGFloat, center: CGPoint, into p: CGMutablePath) {
+        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)!
+        let attr = NSAttributedString(string: string, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        let ctLine = CTLineCreateWithAttributedString(attr)
+        let glyphPath = CGMutablePath()
+        for run in (CTLineGetGlyphRuns(ctLine) as? [CTRun]) ?? [] {
+            let n = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: n), positions = [CGPoint](repeating: .zero, count: n)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: n), &glyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: n), &positions)
+            for i in 0..<n {
+                guard let g = CTFontCreatePathForGlyph(font, glyphs[i], nil) else { continue }
+                glyphPath.addPath(g, transform: CGAffineTransform(translationX: positions[i].x, y: positions[i].y))
+            }
+        }
+        // Glyphs are y-up; flip into the y-down grid around the visual centre.
+        let box = glyphPath.boundingBoxOfPath
+        let t = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: center.x - box.midX, ty: center.y + box.midY)
+        p.addPath(glyphPath, transform: t)
     }
 }

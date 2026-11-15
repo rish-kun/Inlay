@@ -1,42 +1,69 @@
 import Annotations
 
-/// Phase-1 editor tools, in Shottr's toolbar order, with Shottr's keys. `.crop` is Shottr's
-/// first tool, Select & Crop: drag on empty space to crop, drag a shape to move it.
+/// Editor tools in Shottr's toolbar order, with Shottr's keys. `.crop` is Shottr's first
+/// tool, Select & Crop: drag on empty space to crop, drag a shape to move it. Add Capture
+/// and Paste Image are toolbar actions, not tools (see `ToolbarEntry`).
 public enum Tool: CaseIterable, Sendable {
-    case crop, arrow, text, rectangle, freehand, oval, line
+    case crop, arrow, text, ruler, rectangle, backdrop, freehand, magnifier, blur, highlighter, spotlight, counter, oval, line
 
-    public var key: Character {
+    /// The single-letter shortcut; the ruler has none (it uses 1 and 2).
+    public var key: Character? {
         switch self {
+        case .crop: "V"
         case .arrow: "A"
         case .text: "T"
+        case .ruler: nil
         case .rectangle: "R"
+        case .backdrop: "K"
         case .freehand: "D"
+        case .magnifier: "M"
+        case .blur: "B"
+        case .highlighter: "H"
+        case .spotlight: "S"
+        case .counter: "C"
         case .oval: "O"
         case .line: "L"
-        case .crop: "V"
         }
     }
 
     public var title: String {
         switch self {
+        case .crop: "Select & Crop"
         case .arrow: "Arrow"
         case .text: "Text"
+        case .ruler: "Ruler"
         case .rectangle: "Rectangle"
-        case .freehand: "Freehand"
+        case .backdrop: "Backdrop"
+        case .freehand: "Freehand Drawing"
+        case .magnifier: "Magnifier"
+        case .blur: "Blur/Erase"
+        case .highlighter: "Highlighter"
+        case .spotlight: "Spotlight"
+        case .counter: "Counter"
         case .oval: "Oval"
         case .line: "Line"
-        case .crop: "Select & Crop"
         }
     }
 
+    /// Shottr's tooltip style: "Arrow (A)", "Ruler (1 or 2)".
+    public var toolTip: String { "\(title) (\(key.map(String.init) ?? "1 or 2"))" }
+
     public static func forKey(_ c: Character) -> Tool? {
-        allCases.first { $0.key == Character(c.uppercased()) }
+        let up = Character(c.uppercased())
+        return allCases.first { $0.key == up }
     }
 
     public var showsLineStyle: Bool { [.arrow, .rectangle, .oval, .line, .freehand].contains(self) }
     public var showsFill: Bool { self == .rectangle || self == .oval }
     /// Whether the bottom options bar shows for this tool with nothing selected.
     public var showsOptions: Bool { self != .crop }
+}
+
+/// One item in the editor toolbar's tool strip.
+public enum ToolbarEntry: Equatable, Sendable {
+    case tool(Tool)
+    case addCapture
+    case pasteImage
 }
 
 extension Tool {

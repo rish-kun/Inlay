@@ -158,3 +158,13 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     i.value = "3840×2160px"
     #expect(i.intrinsicContentSize.width > narrow && i.intrinsicContentSize.height == 30)
 }
+
+@Test @MainActor func momentaryItemDoesNotChangeSelection() {
+    let bar = SLSegmentedBar(items: [.init(icon: .arrow, toolTip: "A"), .init(icon: .pasteImage, toolTip: "Paste", momentary: true)],
+                             mode: .selectOne, look: .toolbar)
+    var fired: [Int] = []
+    bar.onChange = { fired.append($0) }
+    bar.press(at: 1)
+    #expect(fired == [1])
+    #expect(bar.selectedIndex == 0)
+}

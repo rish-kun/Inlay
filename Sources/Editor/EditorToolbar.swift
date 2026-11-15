@@ -11,6 +11,15 @@ final class EditorToolbar {
 
     var onAction: ((Action) -> Void)?
     var onTool: ((Tool) -> Void)?
+    var onAddCapture: (() -> Void)?
+    var onPasteImage: (() -> Void)?
+
+    /// The tool strip, in Shottr's order (Select & Crop first).
+    nonisolated static let entries: [ToolbarEntry] = [
+        .tool(.crop), .tool(.arrow), .tool(.text), .tool(.ruler), .tool(.rectangle), .tool(.backdrop), .tool(.freehand),
+        .tool(.magnifier), .addCapture, .tool(.blur), .tool(.highlighter), .tool(.spotlight), .tool(.counter),
+        .tool(.oval), .tool(.line), .pasteImage,
+    ]
 
     let wordmark = SLWordmark()
     let actions = SLSegmentedBar(items: [
@@ -18,8 +27,7 @@ final class EditorToolbar {
         .init(icon: .save, toolTip: "Save (⌘S)"),
         .init(icon: .pin, toolTip: "Pin to Screen (⌘P)"),
     ], mode: .momentary, look: .toolbar)
-    let tools = SLSegmentedBar(items: Tool.allCases.map { .init(icon: $0.icon, toolTip: "\($0.title) (\($0.key))") },
-                               mode: .selectOne, look: .toolbar)
+    let tools = SLSegmentedBar(items: EditorToolbar.entries.map(\.item), mode: .selectOne, look: .toolbar)
     let dragHandle = DragHandleView()
     private let swatch = SLSwatch(color: .black, side: 22)
     let colorInfo = SLInfoItem(value: "#000000", caption: "Tab to copy")
@@ -30,7 +38,14 @@ final class EditorToolbar {
         actions.showsDividers = true
         actions.setEnabled(false, at: Action.pin.rawValue)   // pinning arrives in phase 2
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
-        tools.onChange = { [weak self] i in self?.onTool?(Tool.allCases[i]) }
+        tools.onChange = { [weak self] i in
+            guard let self else { return }
+            switch Self.entries[i] {
+            case .tool(let t): onTool?(t)
+            case .addCapture: onAddCapture?()
+            case .pasteImage: onPasteImage?()
+            }
+        }
         swatch.isEnabled = false
     }
 
@@ -39,6 +54,13 @@ final class EditorToolbar {
         let info = NSStackView(views: [swatch, colorInfo, sizeInfo, zoomInfo])
         info.spacing = 24
         info.setCustomSpacing(6, after: swatch)
+        // As the window narrows, the readouts give way: zoom first, then size, then colour.
+        info.detachesHiddenViews = true
+        info.setVisibilityPriority(.init(300), for: zoomInfo)
+        info.setVisibilityPriority(.init(400), for: sizeInfo)
+        info.setVisibilityPriority(.init(500), for: colorInfo)
+        info.setVisibilityPriority(.init(500), for: swatch)
+        info.setClippingResistancePriority(.defaultLow, for: .horizontal)
         let bar = SLTitleBar.install(in: window, leading: [wordmark, actions, dragHandle, tools], center: [], trailing: [info])
         bar.leadingStack.setCustomSpacing(18, after: wordmark)
         bar.leadingStack.setCustomSpacing(10, after: actions)
@@ -47,7 +69,11 @@ final class EditorToolbar {
     }
 
     func select(_ tool: Tool) {
-        tools.selectedIndex = Tool.allCases.firstIndex(of: tool) ?? 0
+        tools.selectedIndex = Self.entries.firstIndex(of: .tool(tool)) ?? 0
+    }
+
+    func setEnabled(_ enabled: Bool, _ entry: ToolbarEntry) {
+        if let i = Self.entries.firstIndex(of: entry) { tools.setEnabled(enabled, at: i) }
     }
 
     /// Updates the readouts. A nil colour (cursor off the image) keeps the last one shown.
@@ -61,14 +87,31 @@ final class EditorToolbar {
     }
 }
 
+extension ToolbarEntry {
+    var item: SLSegmentedBar.Item {
+        switch self {
+        case .tool(let t): .init(icon: t.icon, toolTip: t.toolTip)
+        case .addCapture: .init(icon: .addCapture, toolTip: "Add Capture", momentary: true)
+        case .pasteImage: .init(icon: .pasteImage, toolTip: "Paste Image", momentary: true)
+        }
+    }
+}
+
 extension Tool {
     var icon: SLIcon {
         switch self {
         case .crop: .select
         case .arrow: .arrow
         case .text: .text
+        case .ruler: .ruler
         case .rectangle: .rectangle
+        case .backdrop: .backdrop
         case .freehand: .freehand
+        case .magnifier: .magnifier
+        case .blur: .blur
+        case .highlighter: .highlighter
+        case .spotlight: .spotlight
+        case .counter: .counter
         case .oval: .oval
         case .line: .line
         }

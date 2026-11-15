@@ -101,7 +101,7 @@ final class ToolController {
             let box = pts.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
             guard box.width >= Self.minimumSize || box.height >= Self.minimumSize else { return nil }
             shape = .freehand(pts)
-        case .text, .crop:
+        default:
             return nil
         }
         return Annotation(id: UUID(), shape: shape, style: style)

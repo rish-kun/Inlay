@@ -44,10 +44,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Scroll view bottom: to the options bar while it shows, else to the window edge.
     private var canvasToBar: NSLayoutConstraint?
     private var canvasToEdge: NSLayoutConstraint?
-    private var hoverColor: RGBA8?
+    var hoverColor: RGBA8?
     private var gesture: ToolController?
-    private var selectedID: UUID?
-    private var pendingCrop: CGRect?
+    var selectedID: UUID?
+    var pendingCrop: CGRect?
     private var textEditor: TextEditingController?
     private var suppressRestyle = false
     private let openedAt = ContinuousClock.now
@@ -66,7 +66,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                               backing: .buffered, defer: false)
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 520, height: 260)
+        window.minSize = NSSize(width: 520, height: 260)   // raised to fit the toolbar in buildLayout
         super.init(window: window)
         window.delegate = self
         buildLayout(in: window)
@@ -109,7 +109,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             optionsBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         topBar.select(currentTool)
+        // Tools land task by task; the rest stay visible but disabled until then.
+        for entry in EditorToolbar.entries where !Self.implemented(entry) { topBar.setEnabled(false, entry) }
+        window.minSize.width = max(window.minSize.width, bar.leadingStack.fittingSize.width + 40)
         updateOptionsBarVisibility()
+    }
+
+    static func implemented(_ entry: ToolbarEntry) -> Bool {
+        switch entry {
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line].contains(t)
+        case .addCapture, .pasteImage: false
+        }
     }
 
     /// Shottr shows the bottom bar only for drawing tools or while a shape is selected.
@@ -152,7 +162,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - chrome
         let img = canvas.bounds.size
         let fit = min(1, maxW / img.width, maxH / img.height)
-        let content = CGSize(width: max(520, img.width * fit), height: max(200, img.height * fit) + chrome)
+        let content = CGSize(width: max(window.minSize.width, img.width * fit), height: max(200, img.height * fit) + chrome)
         window.setContentSize(content)
         window.setFrameOrigin(CGPoint(x: visible.midX - window.frame.width / 2, y: visible.midY - window.frame.height / 2))
         scrollView.magnification = fit
@@ -257,7 +267,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    private func select(_ a: Annotation?) {
+    func select(_ a: Annotation?) {
         selectedID = a?.id
         if let a {
             suppressRestyle = true
@@ -280,13 +290,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         apply(.update(old: a, new: b))
     }
 
-    private func setPendingCrop(_ r: CGRect?) {
+    func setPendingCrop(_ r: CGRect?) {
         let clamped = r?.intersection(CGRect(origin: .zero, size: editorDocument.imageSize))
         pendingCrop = (clamped?.isNull ?? true) ? nil : clamped?.integral
         canvas.setCropOverlay(pendingCrop)
     }
 
-    private func commitCrop() {
+    func commitCrop() {
         guard let r = pendingCrop else { return }
         setPendingCrop(nil)
         if r != editorDocument.cropRect { apply(.crop(old: editorDocument.cropRect, new: r)) }
@@ -324,41 +334,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func magnificationChanged() {
         canvas.setMagnification(scrollView.magnification, backingScale: window?.backingScaleFactor ?? 2)
         updateInfo()
-    }
-
-    // MARK: - Keyboard
-
-    /// Canvas keys: Tab copies the hex colour under the cursor; Shottr's tool letters;
-    /// Delete removes the selection; Return applies a pending crop; Esc clears crop/selection.
-    func handleKey(_ event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        switch event.keyCode {
-        case 48 where mods.isEmpty:
-            guard let c = hoverColor else { return true }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(ColorFormat.hex.string(c), forType: .string)
-            return true
-        case 51, 117:
-            delete(nil)
-            return true
-        case 36, 76:
-            commitCrop()
-            return true
-        case 53:
-            if pendingCrop != nil { setPendingCrop(nil); return true }
-            if selectedID != nil { select(nil); return true }
-            // Shottr: Esc copies (if enabled) and closes.
-            if escCopies { copyImage(nil) }
-            window?.performClose(nil)
-            return true
-        default:
-            break
-        }
-        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch) {
-            currentTool = tool
-            return true
-        }
-        return false
     }
 
     @objc func delete(_ sender: Any?) {
