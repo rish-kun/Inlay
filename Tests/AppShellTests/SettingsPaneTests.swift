@@ -51,3 +51,37 @@ import Testing
     #expect(pane.assign(nil, to: .area) == nil && s.hotkeys[.area] == nil)
     #expect(pane.errorText(for: .delayed) == nil)
 }
+
+@Test @MainActor func advancedPaneWritesSettings() {
+    let s = freshSettings()
+    let pane = AdvancedSettingsPane(settings: s)
+    pane.colorFormat.select(2, fromUser: true)
+    #expect(s.colorFormat == .cssRGBA)
+    pane.contrast.select(1, fromUser: true)
+    #expect(s.contrastMode == .apca)
+    pane.convertToSRGB.performPress()
+    #expect(!s.convertToSRGB)
+    pane.ocrLanguage.select(1, fromUser: true)
+    #expect(s.ocrLanguage == "en-US")
+    pane.ocrLanguage.select(0, fromUser: true)
+    #expect(s.ocrLanguage == nil)
+    pane.removeLineBreaks.performPress()
+    #expect(s.ocrRemoveLineBreaks)
+}
+
+@Test @MainActor func generalPaneScrollingOptions() {
+    let s = freshSettings()
+    let pane = GeneralSettingsPane(settings: s)
+    #expect(pane.scrollMaxHeight.stringValue == 20_000.formatted() && pane.scrollSpeed.step == 2)
+    pane.scrollMaxHeight.commitForTesting("50 000")
+    #expect(s.scrollMaxHeight == 50_000)
+    pane.scrollMaxHeight.commitForTesting("12")
+    #expect(s.scrollMaxHeight == 1_000 && pane.scrollMaxHeight.stringValue == 1_000.formatted())
+    pane.scrollSpeed.setStepFromUser(0)
+    #expect(s.scrollSpeed == 0)
+}
+
+@Test @MainActor func hotkeysPaneListsTheNewActions() {
+    let actions = HotkeysSettingsPane.actions.map(\.0)
+    #expect(actions.contains(.ocr) && actions.contains(.scrolling) && actions.contains(.scrollingUp) && actions.contains(.manualScrolling))
+}

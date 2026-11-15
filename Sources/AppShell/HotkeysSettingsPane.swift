@@ -14,6 +14,8 @@ final class HotkeysSettingsPane: NSView {
     static let actions: [(HotkeyAction, String)] = [
         (.fullscreen, "Fullscreen Screenshot"), (.area, "Area Capture"), (.repeatArea, "Repeat Area Capture"),
         (.activeWindow, "Capture Active Window"), (.anyWindow, "Capture Any Window"), (.delayed, "Delayed Screenshot (3s)"),
+        (.ocr, "Recognize Text/QR"), (.scrolling, "Scrolling Capture"), (.scrollingUp, "Scrolling Capture (Up)"),
+        (.manualScrolling, "Manual Scrolling Capture"),
     ]
 
     init(settings: Settings, hotkeys: HotkeyCenter?) {

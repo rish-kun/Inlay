@@ -4,7 +4,14 @@ import AppKit
 /// (a borderless inner field); everything visible around it is drawn by the kit.
 public final class SLTextField: NSView, NSTextFieldDelegate {
     public var onChange: ((String) -> Void)?
+    /// Editing ended (Return, Tab or focus moved away).
+    public var onCommit: ((String) -> Void)?
     private let field = NSTextField()
+
+    public var alignment: NSTextAlignment {
+        get { field.alignment }
+        set { field.alignment = newValue }
+    }
     private var isEditing = false { didSet { needsDisplay = true } }
 
     public var stringValue: String {
@@ -39,7 +46,16 @@ public final class SLTextField: NSView, NSTextFieldDelegate {
     public override var intrinsicContentSize: NSSize { NSSize(width: 200, height: 26) }
 
     public func controlTextDidBeginEditing(_ obj: Notification) { isEditing = true }
-    public func controlTextDidEndEditing(_ obj: Notification) { isEditing = false }
+    public func controlTextDidEndEditing(_ obj: Notification) {
+        isEditing = false
+        onCommit?(field.stringValue)
+    }
+
+    /// Commits as if editing ended (tests).
+    public func commitForTesting(_ text: String) {
+        field.stringValue = text
+        onCommit?(text)
+    }
     public func controlTextDidChange(_ obj: Notification) { onChange?(field.stringValue) }
 
     public override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }

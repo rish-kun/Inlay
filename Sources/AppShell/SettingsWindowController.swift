@@ -8,7 +8,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static var current: SettingsWindowController?
 
     private let window: NSWindow
-    private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .keyboard, title: "Hotkeys")])
+    private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .keyboard, title: "Hotkeys"), (icon: .advanced, title: "Advanced")])
     private let header = Header()
     private let titleLabel = SLLabel("Settings", style: .title)
     private let settings = Settings.shared
@@ -58,7 +58,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func showPane(_ i: Int) {
         pane?.removeFromSuperview()
-        let p: NSView = i == 0 ? GeneralSettingsPane(settings: settings) : HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
+        let p: NSView = switch i {
+        case 0: GeneralSettingsPane(settings: settings)
+        case 1: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
+        default: AdvancedSettingsPane(settings: settings)
+        }
         p.translatesAutoresizingMaskIntoConstraints = false
         let content = window.contentView!
         content.addSubview(p)

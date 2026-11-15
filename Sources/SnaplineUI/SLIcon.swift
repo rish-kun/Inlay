@@ -9,7 +9,7 @@ public enum SLIcon: CaseIterable, Sendable {
     case chevronDown, chevronUpDown, check, menuBar
     case ruler, backdrop, magnifier, addCapture, blur, highlighter, spotlight, counter, pasteImage, ocr
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
-    case pixelate, erase, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt
+    case pixelate, erase, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
 
     private static let grid: CGFloat = 20
     private static let stroke: CGFloat = 1.5
@@ -249,6 +249,12 @@ public enum SLIcon: CaseIterable, Sendable {
         case .reverse:
             line([(4, 7), (16, 7)]); line([(13, 4.5), (16, 7), (13, 9.5)])
             line([(16, 13), (4, 13)]); line([(7, 10.5), (4, 13), (7, 15.5)])
+        case .advanced:
+            // Three sliders.
+            for (y, x) in [(5.0, 12.5), (10.0, 6.5), (15.0, 10.5)] as [(CGFloat, CGFloat)] {
+                line([(3, y), (x - 2.2, y)]); line([(x + 2.2, y), (17, y)])
+                s.addEllipse(in: CGRect(x: x - 2.2, y: y - 2.2, width: 4.4, height: 4.4))
+            }
         case .unitsPx:
             glyphs("px", size: 12, center: CGPoint(x: 10, y: 9.5), into: f)
         case .unitsPt:

@@ -16,6 +16,9 @@ final class GeneralSettingsPane: NSView {
     static let areaOrder: [AreaPresentation] = [.thumbnail, .editor]
     let areaPresentation = SLRadioGroup(options: ["Thumbnail", "Editor"])
     let thumbnailHide = SLDropdown(options: ["Automatically (click outside)", "Manually (close button)"])
+    let scrollMaxHeight = SLTextField()
+    let scrollSpeed = SLStepSlider(steps: 4)
+
     /// The Solid Color background's colour (shown while that tile is chosen).
     let solidColor = SLSwatch(color: .white, side: 18)
     private let solidPopover = SLPopover()
@@ -80,6 +83,8 @@ final class GeneralSettingsPane: NSView {
         folderField.text = (settings.saveFolder.path as NSString).abbreviatingWithTildeInPath
         templateField.stringValue = settings.fileNameTemplate
         templatePreview.text = preview(settings.fileNameTemplate)
+        scrollMaxHeight.stringValue = settings.scrollMaxHeight.formatted()
+        scrollSpeed.step = settings.scrollSpeed
     }
 
     private func wire() {
@@ -113,6 +118,14 @@ final class GeneralSettingsPane: NSView {
         folderField.onPress = { [weak self] in self?.pickFolder() }
         folderField.toolTip = "Click to choose the screenshots folder"
         templateField.onChange = { [weak self] in self?.templateChanged($0) }
+        scrollMaxHeight.alignment = .right
+        scrollMaxHeight.onCommit = { [weak self] text in
+            let digits = text.filter(\.isNumber)
+            if let v = Int(digits) { s.scrollMaxHeight = v }
+            self?.scrollMaxHeight.stringValue = s.scrollMaxHeight.formatted()
+        }
+        scrollSpeed.toolTip = "How far each automatic scroll step goes"
+        scrollSpeed.onChange = { s.scrollSpeed = $0 }
     }
 
     func templateChanged(_ template: String) {
@@ -151,6 +164,8 @@ final class GeneralSettingsPane: NSView {
         }
         func sep() -> [NSView] { [SLSeparator(), NSGridCell.emptyContentView] }
         folderField.widthAnchor.constraint(equalToConstant: 216).isActive = true
+        scrollMaxHeight.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        scrollSpeed.widthAnchor.constraint(equalToConstant: 216).isActive = true
         templateField.widthAnchor.constraint(equalToConstant: 216).isActive = true
         let rows: [[NSView]] = [
             [label("Screenshots folder"), folderField],
@@ -158,6 +173,9 @@ final class GeneralSettingsPane: NSView {
             [label("File name"), templateField],
             [NSGridCell.emptyContentView, templatePreview],
             [label("Resize retina screenshots"), downscale],
+            sep(),
+            [label("Scrolling screenshot max height"), hstack([scrollMaxHeight, SLLabel("px")], spacing: 8)],
+            [label("Scrolling screenshot speed"), scrollSpeed],
             sep(),
             [label("Autostart"), launchAtLogin],
             [label("After screenshot"), hstack([showAfterCapture, copyAfterCapture, saveAfterCapture])],
