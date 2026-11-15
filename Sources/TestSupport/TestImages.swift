@@ -61,6 +61,67 @@ public enum TestImages {
         }
     }
 
+    /// A deterministic "web page": a pale background with lines of dark word-like blocks
+    /// (12 px tall) separated by 6–20 px gaps, with a few tinted sections.
+    public static func page(width: Int, height: Int, seed: UInt64 = 7) -> CGImage {
+        var state = seed
+        func next(_ n: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(max(n, 1)))
+        }
+        return make(width: width, height: height) { ctx in
+            ctx.setFillColor(color(250, 250, 248, 255))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            var y = 0
+            while y < height {
+                if next(9) == 0 {   // a tinted section band
+                    let h = 30 + next(60)
+                    ctx.setFillColor(color(UInt8(200 + next(40)), UInt8(210 + next(40)), UInt8(220 + next(30)), 255))
+                    ctx.fill(CGRect(x: 0, y: height - y - h, width: width, height: h))
+                    y += h
+                    continue
+                }
+                var x = 10 + next(20)
+                let g = UInt8(20 + next(80))
+                ctx.setFillColor(color(g, g, g, 255))
+                while x < width - 20 {
+                    let w = 8 + next(50)
+                    ctx.fill(CGRect(x: x, y: height - y - 12, width: min(w, width - 20 - x), height: 12))
+                    x += w + 6 + next(8)
+                }
+                y += 12 + 6 + next(15)
+            }
+        }
+    }
+
+    /// Viewport frames over `page` scrolled to each offset, each with a constant header and
+    /// footer band (sticky UI) and, optionally, a constant sidebar on the left.
+    public static func frames(page: CGImage, viewport: Int, offsets: [Int], stickyHeader: Int = 0, stickyFooter: Int = 0, sidebar: Int = 0) -> [CGImage] {
+        let w = page.width
+        let body = viewport - stickyHeader - stickyFooter
+        return offsets.map { offset in
+            make(width: w, height: viewport) { ctx in
+                // Page rows [offset, offset + body) land in frame rows [header, header + body) (top-left).
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: 0, y: stickyFooter, width: w, height: body))
+                ctx.draw(page, in: CGRect(x: 0, y: CGFloat(viewport - stickyHeader + offset - page.height), width: CGFloat(w), height: CGFloat(page.height)))
+                ctx.restoreGState()
+                ctx.setFillColor(color(40, 90, 200, 255))
+                ctx.fill(CGRect(x: 0, y: viewport - stickyHeader, width: w, height: stickyHeader))
+                ctx.setFillColor(color(255, 255, 255, 255))
+                for i in stride(from: 8, to: w - 30, by: 60) { ctx.fill(CGRect(x: i, y: viewport - stickyHeader + 10, width: 30, height: max(0, stickyHeader - 20))) }
+                ctx.setFillColor(color(60, 60, 60, 255))
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: stickyFooter))
+                if sidebar > 0 {
+                    ctx.setFillColor(color(235, 225, 210, 255))
+                    ctx.fill(CGRect(x: 0, y: stickyFooter, width: sidebar, height: body))
+                    ctx.setFillColor(color(90, 70, 50, 255))
+                    for i in stride(from: 20, to: body - 20, by: 37) { ctx.fill(CGRect(x: 10, y: stickyFooter + i, width: sidebar - 20, height: 9)) }
+                }
+            }
+        }
+    }
+
     /// Flat "UI-like" content: blocks of at most 16 distinct colours.
     public static func flatUI(width: Int, height: Int) -> CGImage {
         make(width: width, height: height) { ctx in

@@ -19,6 +19,8 @@ let package = Package(
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Annotations", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Imaging", swiftSettings: settings),
+        // Scrolling capture: frame matching, stitching and the capture session.
+        .target(name: "ScrollCapture", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         // Floating pinned screenshots.
         .target(name: "Pin", dependencies: ["Editor", "SnaplineUI"], swiftSettings: settings),
         // Vision OCR and QR detection.
@@ -33,6 +35,7 @@ let package = Package(
         .testTarget(name: "EditorTests", dependencies: ["Editor", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
         .testTarget(name: "PinTests", dependencies: ["Pin"], swiftSettings: settings),
+        .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "TestSupport", "Imaging"], swiftSettings: settings),
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport", "Recognition"], swiftSettings: settings),
     ]

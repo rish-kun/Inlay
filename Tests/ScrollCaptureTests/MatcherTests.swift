@@ -1,0 +1,63 @@
+import CoreGraphics
+import Testing
+import TestSupport
+@testable import ScrollCapture
+
+private let page = TestImages.page(width: 400, height: 3000)
+
+private func profiles(_ frames: [CGImage]) -> [LumaProfile] { frames.map { LumaProfile(image: $0) } }
+
+@Test func findsExactShift() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [0, 237]))
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 237)
+}
+
+@Test func findsShiftWithStickyBands() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [400, 637], stickyHeader: 40, stickyFooter: 30))
+    let m = ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)
+    #expect(m?.shift == 237)
+    #expect((m?.stickyTop ?? 0) >= 40 && (m?.stickyTop ?? 99) <= 70)   // blank page rows can join the band
+    #expect((m?.stickyBottom ?? 0) >= 30 && (m?.stickyBottom ?? 99) <= 60)
+}
+
+@Test func fixedSidebarDoesNotBreakMatching() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [100, 301], sidebar: 90))
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 201)
+}
+
+@Test func identicalFramesShiftZero() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [300, 300]))
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 0)
+}
+
+@Test func unrelatedFramesReturnNil() {
+    let a = TestImages.frames(page: page, viewport: 600, offsets: [0])[0]
+    let b = TestImages.frames(page: TestImages.page(width: 400, height: 3000, seed: 99), viewport: 600, offsets: [0])[0]
+    #expect(ScrollMatcher.match(previous: LumaProfile(image: a), current: LumaProfile(image: b), direction: .down) == nil)
+}
+
+@Test func blankOverlapIsNotAMatch() {
+    let blank = TestImages.solid(width: 400, height: 600, rgba: (250, 250, 248, 255))
+    let p = LumaProfile(image: blank)
+    #expect(ScrollMatcher.match(previous: p, current: p, direction: .down)?.shift == 0)   // nothing moved…
+    let shifted = profiles(TestImages.frames(page: TestImages.solid(width: 400, height: 3000, rgba: (250, 250, 248, 255)), viewport: 600, offsets: [0, 100]))
+    #expect(ScrollMatcher.match(previous: shifted[0], current: shifted[1], direction: .down)?.shift ?? 0 == 0)   // …and blank can't show movement
+}
+
+@Test func upDirectionFindsShift() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [500, 263]))
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .up)?.shift == 237)
+}
+
+@Test func expectedStepNarrowsTheSearch() {
+    let p = profiles(TestImages.frames(page: page, viewport: 600, offsets: [0, 300]))
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down, expected: 280)?.shift == 300)
+}
+
+@Test func matcherIsFastEnough() {
+    let big = TestImages.page(width: 1200, height: 6000)
+    let p = profiles(TestImages.frames(page: big, viewport: 1600, offsets: [0, 777]))
+    let start = ContinuousClock.now
+    #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 777)
+    #expect(ContinuousClock.now - start < .milliseconds(150))   // debug build ceiling
+}
