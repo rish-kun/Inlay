@@ -45,6 +45,22 @@ public enum TestImages {
         }
     }
 
+    /// A light grey (#F0F0F0) page with two dark (#30343C) panels, top-left origin:
+    /// `panelA` and `panelB`. High-contrast edges for snapping and ruler tests.
+    public static let panelA = CGRect(x: 40, y: 30, width: 120, height: 80)
+    public static let panelB = CGRect(x: 200, y: 60, width: 60, height: 140)
+    public static func panels(width: Int = 300, height: Int = 240) -> CGImage {
+        make(width: width, height: height) { ctx in
+            ctx.setFillColor(color(0xF0, 0xF0, 0xF0, 255))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(color(0x30, 0x34, 0x3C, 255))
+            for r in [panelA, panelB] {
+                // y-up context: flip the top-left rect.
+                ctx.fill(CGRect(x: r.minX, y: CGFloat(height) - r.maxY, width: r.width, height: r.height))
+            }
+        }
+    }
+
     /// Flat "UI-like" content: blocks of at most 16 distinct colours.
     public static func flatUI(width: Int, height: Int) -> CGImage {
         make(width: width, height: height) { ctx in

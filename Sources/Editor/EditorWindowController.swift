@@ -59,6 +59,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var pendingCrop: CGRect?
     private var textEditor: TextEditingController?
     private var suppressRestyle = false
+    /// Whether a crop was pending when the current click began (a click then just clears it).
+    private var hadPendingCrop = false
+    /// Edges snap within 6 pt.
+    private var snapRadius: Int { Int((6 * scale).rounded()) }
+
+    /// Shapes whose box snaps to edges in the image when drawn.
+    static func snappingShapes(_ s: Shape) -> Bool {
+        switch s {
+        case .rect, .oval, .highlight, .spotlight, .conceal: true
+        default: false
+        }
+    }
     /// What each blur's current patch was computed from (annotation + stack below).
     private var concealKeys: [UUID: Int] = [:]
     private static let concealQueue = DispatchQueue(label: "dev.snapline.conceal", qos: .userInitiated)
@@ -287,13 +299,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 return
             }
             select(hit)
+            hadPendingCrop = pendingCrop != nil
             if currentTool == .crop { setPendingCrop(nil) }
-            let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber)
+            let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber, scale: scale)
             _ = g.mouseDown(p, shift: shift, hit: hit)
             gesture = g
-        case .dragged(let p, let shift):
+        case .dragged(let p, let shift, let time):
             guard let g = gesture else { return }
-            switch g.mouseDragged(p, shift: shift) {
+            switch g.mouseDragged(p, shift: shift, time: time) {
             case .preview(let a):
                 canvas.setPreview(a)
                 if a.shape.isSpotlight { canvas.setSpotlights(editorDocument.annotations + [a], darkness: editorDocument.spotlightDarkness) }
@@ -307,12 +320,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             case .cropPreview(let r): canvas.setCropOverlay(r.intersection(CGRect(origin: .zero, size: editorDocument.imageSize)))
             case .none: break
             }
-        case .up(let p):
+        case .up(let p, let command, let time):
             guard let g = gesture else { return }
             gesture = nil
-            let op = g.mouseUp(p)
+            var op = g.mouseUp(p, time: time)
             canvas.setPreview(nil)
-            if currentTool == .crop { setPendingCrop(g.pendingCrop) }
+            let snaps = !command && !g.usedShift
+            if currentTool == .crop {
+                if let r = g.pendingCrop {
+                    setPendingCrop(snaps ? EdgeSnapper.snap(r, in: baseImage, radius: snapRadius) : r)
+                } else if op == nil, !hadPendingCrop, selectedID == nil {
+                    // A plain click on empty space selects the uniform region under it.
+                    setPendingCrop(EdgeSnapper.floodBounds(at: p, in: baseImage))
+                }
+            }
+            if snaps, case .add(var a)? = op, let box = a.shape.box, Self.snappingShapes(a.shape) {
+                a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
+                op = .add(a)
+            }
             if let op { commit(op) } else { canvas.sync(with: editorDocument); refreshSelection() }
         }
     }

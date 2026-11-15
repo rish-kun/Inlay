@@ -9,8 +9,10 @@ import SnaplineUI
 /// Mouse input on the canvas, in image pixels.
 enum CanvasMouse {
     case down(CGPoint, shift: Bool, clicks: Int)
-    case dragged(CGPoint, shift: Bool)
-    case up(CGPoint)
+    /// `time` is the event timestamp (seconds), for hold detection.
+    case dragged(CGPoint, shift: Bool, time: TimeInterval = 0)
+    /// `command` skips snapping.
+    case up(CGPoint, command: Bool = false, time: TimeInterval = 0)
 }
 
 @MainActor
@@ -316,11 +318,11 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        onMouse?(.dragged(imagePoint(from: event), shift: event.modifierFlags.contains(.shift)))
+        onMouse?(.dragged(imagePoint(from: event), shift: event.modifierFlags.contains(.shift), time: event.timestamp))
     }
 
     override func mouseUp(with event: NSEvent) {
-        onMouse?(.up(imagePoint(from: event)))
+        onMouse?(.up(imagePoint(from: event), command: event.modifierFlags.contains(.command), time: event.timestamp))
     }
 
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: .crosshair) }

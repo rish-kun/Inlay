@@ -30,15 +30,26 @@ final class ToolController {
     /// One id per drawing gesture, so the preview and the committed shape match
     /// (hand-drawn wobble is seeded from the id).
     private let gestureID = UUID()
+    private var heldStill = false
     private static let minimumSize: CGFloat = 2
 
     /// The number a Counter click places.
     let counterNumber: Int
 
-    init(tool: Tool, style: AnnotationStyle, counterNumber: Int = 1) {
+    /// Image pixels the pointer may wander while still counting as held still (3 pt).
+    let holdTolerance: CGFloat
+    /// Whether Shift was down at the end of the gesture (constrained shapes aren't snapped).
+    private(set) var usedShift = false
+    private var holdAnchor: CGPoint?
+    private var lastMoveTime: TimeInterval = 0
+    /// How long the pointer must rest before release to turn a freehand stroke into a shape.
+    static let holdToCorrect: TimeInterval = 0.5
+
+    init(tool: Tool, style: AnnotationStyle, counterNumber: Int = 1, scale: CGFloat = 1) {
         self.tool = tool
         self.style = style
         self.counterNumber = counterNumber
+        holdTolerance = 3 * scale
     }
 
     func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil) -> ToolFeedback {
@@ -54,7 +65,14 @@ final class ToolController {
         return .none
     }
 
-    func mouseDragged(_ p: CGPoint, shift: Bool) -> ToolFeedback {
+    func mouseDragged(_ p: CGPoint, shift: Bool, time: TimeInterval = 0) -> ToolFeedback {
+        usedShift = shift
+        if let anchor = holdAnchor, hypot(p.x - anchor.x, p.y - anchor.y) <= holdTolerance {
+            // Resting: keep the time the pointer arrived here.
+        } else {
+            holdAnchor = p
+            lastMoveTime = time
+        }
         switch gesture {
         case .creating(let start, _, var points, _):
             if let last = points.last, hypot(p.x - last.x, p.y - last.y) >= 1.5 { points.append(p) }
@@ -83,7 +101,8 @@ final class ToolController {
         return AnnotationEditing.reshaped(a, handle: h, to: target, constrain: shift)
     }
 
-    func mouseUp(_ p: CGPoint) -> EditOp? {
+    func mouseUp(_ p: CGPoint, time: TimeInterval = 0) -> EditOp? {
+        heldStill = time > 0 && lastMoveTime > 0 && time - lastMoveTime >= Self.holdToCorrect
         defer { gesture = nil }
         switch gesture {
         case .creating(let start, _, let points, let shift):
@@ -145,7 +164,8 @@ final class ToolController {
             if pts.last != end { pts.append(end) }
             let box = pts.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
             guard box.width >= Self.minimumSize || box.height >= Self.minimumSize else { return nil }
-            shape = .freehand(pts)
+            // Hold still before releasing and the stroke becomes the shape it resembles.
+            shape = heldStill ? (ShapeRecognizer.recognize(pts) ?? .freehand(pts)) : .freehand(pts)
         default:
             return nil
         }

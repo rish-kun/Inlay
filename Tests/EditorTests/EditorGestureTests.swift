@@ -146,3 +146,56 @@ import Annotations
     for _ in 0..<80 where e.editorDocument.annotations.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
     #expect(e.editorDocument.annotations.isEmpty)
 }
+
+@MainActor private func panelsEditor() -> EditorWindowController {
+    _ = NSApplication.shared
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    return EditorWindowController(image: TestImages.panels(), scale: 1, escCopies: true,
+                                  actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+}
+
+@MainActor private func strokeRect(_ e: EditorWindowController, hold: Bool) {
+    var pts: [CGPoint] = []
+    for x in stride(from: 20, through: 140, by: 6) { pts.append(CGPoint(x: x, y: 150)) }
+    for y in stride(from: 150, through: 210, by: 6) { pts.append(CGPoint(x: 140, y: y)) }
+    for x in stride(from: 140, through: 20, by: -6) { pts.append(CGPoint(x: x, y: 210)) }
+    for y in stride(from: 210, through: 152, by: -6) { pts.append(CGPoint(x: 20, y: y)) }
+    e.canvas.onMouse?(.down(pts[0], shift: false, clicks: 1))
+    for (i, p) in pts.enumerated() { e.canvas.onMouse?(.dragged(p, shift: false, time: 10 + Double(i) * 0.01)) }
+    let end = 10 + Double(pts.count) * 0.01
+    e.canvas.onMouse?(.up(pts.last!, time: hold ? end + 0.6 : end + 0.05))
+}
+
+@Test @MainActor func freehandHeldStillBecomesARectangle() {
+    let e = panelsEditor()
+    e.currentTool = .freehand
+    strokeRect(e, hold: true)
+    guard case .rect(let r)? = e.editorDocument.annotations.first?.shape else { Issue.record("\(String(describing: e.editorDocument.annotations.first?.shape))"); return }
+    #expect(abs(r.width - 120) <= 4 && abs(r.height - 60) <= 4)
+}
+
+@Test @MainActor func quickReleaseKeepsFreehand() {
+    let e = panelsEditor()
+    e.currentTool = .freehand
+    strokeRect(e, hold: false)
+    guard case .freehand? = e.editorDocument.annotations.first?.shape else { Issue.record(); return }
+}
+
+@Test @MainActor func clickInSelectAndCropSelectsAPanel() {
+    let e = panelsEditor()
+    drag(e, CGPoint(x: 100, y: 70), CGPoint(x: 100, y: 70))
+    #expect(e.selectionRect() == TestImages.panelA)
+    #expect(key(e, 36))
+    #expect(e.editorDocument.cropRect == TestImages.panelA)
+}
+
+@Test @MainActor func drawnRectSnapsUnlessCommandIsHeld() {
+    let e = panelsEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 44, y: 34), CGPoint(x: 156, y: 106))
+    #expect(e.editorDocument.annotations.last?.shape == .rect(TestImages.panelA))
+    e.canvas.onMouse?(.down(CGPoint(x: 205, y: 64), shift: false, clicks: 1))
+    e.canvas.onMouse?(.dragged(CGPoint(x: 256, y: 196), shift: false))
+    e.canvas.onMouse?(.up(CGPoint(x: 256, y: 196), command: true))
+    #expect(e.editorDocument.annotations.last?.shape == .rect(CGRect(x: 205, y: 64, width: 51, height: 132)))
+}
