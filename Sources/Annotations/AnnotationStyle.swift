@@ -40,6 +40,10 @@ public enum LineStyle: String, Codable, Sendable { case solid, dashed }
 public enum FillMode: String, Codable, Sendable, CaseIterable { case none, handDrawn, translucent, opaque }
 public enum ArrowKind: String, Codable, Sendable, CaseIterable { case straight, curved, double, handDrawn }
 public enum TextStyle: String, Codable, Sendable, CaseIterable { case plain, background, outline }
+/// Blur/Erase modes, in Shottr's order and naming.
+public enum ConcealMode: String, Codable, Sendable, CaseIterable { case blur, pixelate, erase, pixelateText, eraseText
+    public var isTextOnly: Bool { self == .pixelateText || self == .eraseText }
+}
 
 public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var color: RGBAColor
@@ -51,6 +55,8 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var text: TextStyle
     /// Spotlight tool: oval holes instead of rectangles.
     public var spotlightOval = false
+    /// Blur/Erase tool mode.
+    public var conceal: ConcealMode = .blur
 
     public init(color: RGBAColor, sizeStep: Int, line: LineStyle, fill: FillMode, arrow: ArrowKind = .straight, text: TextStyle = .plain) {
         self.color = color

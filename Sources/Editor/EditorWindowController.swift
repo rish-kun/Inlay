@@ -1,6 +1,7 @@
 import AppKit
 import Annotations
 import Imaging
+import Recognition
 import SnaplineUI
 import os
 
@@ -58,6 +59,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var pendingCrop: CGRect?
     private var textEditor: TextEditingController?
     private var suppressRestyle = false
+    /// What each blur's current patch was computed from (annotation + stack below).
+    private var concealKeys: [UUID: Int] = [:]
+    private static let concealQueue = DispatchQueue(label: "dev.snapline.conceal", qos: .userInitiated)
     private let openedAt = ContinuousClock.now
     private static let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private static var openCount = 0
@@ -125,7 +129,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     static func implemented(_ entry: ToolbarEntry) -> Bool {
         switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier].contains(t)
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur].contains(t)
         case .addCapture, .pasteImage: true
         }
     }
@@ -214,6 +218,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     private func documentChanged() {
         canvas.sync(with: editorDocument)
+        refreshConcealPatches()
         if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
         refreshSelection()
         updateInfo()
@@ -308,7 +313,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let op = g.mouseUp(p)
             canvas.setPreview(nil)
             if currentTool == .crop { setPendingCrop(g.pendingCrop) }
-            if let op { apply(op) } else { canvas.sync(with: editorDocument); refreshSelection() }
+            if let op { commit(op) } else { canvas.sync(with: editorDocument); refreshSelection() }
         }
     }
 
@@ -347,7 +352,81 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard !suppressRestyle, let a = selected, a.style != currentStyle else { return }
         var b = a
         b.style = currentStyle
-        apply(.update(old: a, new: b))
+        // A blur's mode lives in its shape too; switching to a text mode re-detects words.
+        if case .conceal(let r, let mode, let regions) = a.shape, mode != currentStyle.conceal {
+            b.shape = .conceal(r, mode: currentStyle.conceal, regions: mode.isTextOnly == currentStyle.conceal.isTextOnly ? regions : [])
+        }
+        commit(.update(old: a, new: b))
+    }
+
+    /// Applies `op`, first finding the words under a text-only blur/erase (the user waits
+    /// for detection; the shape shows as a dashed outline meanwhile).
+    func commit(_ op: EditOp) {
+        let target: Annotation?
+        switch op {
+        case .add(let a): target = a
+        case .update(_, let n): target = n
+        default: target = nil
+        }
+        guard let a = target, case .conceal(let r, let mode, let regions) = a.shape, mode.isTextOnly, regions.isEmpty else {
+            apply(op)
+            return
+        }
+        if case .add = op { canvas.setPreview(a) }
+        let base = baseImage
+        Task { [weak self] in
+            let boxes = await Recognizer.wordBoxes(base, in: r)
+            guard let self else { return }
+            var b = a
+            b.shape = .conceal(r, mode: mode, regions: boxes)
+            switch op {
+            case .add:
+                canvas.setPreview(nil)
+                guard !boxes.isEmpty else { Toast.show("No text found in the selection"); return }
+                apply(.add(b))
+                select(b)
+            case .update(let old, _):
+                apply(.update(old: old, new: b))
+            default:
+                break
+            }
+        }
+    }
+
+    /// Conceal pixels depend on everything below them; recompute (off the main thread) any
+    /// whose annotation or underlying stack changed.
+    private func refreshConcealPatches() {
+        let annotations = editorDocument.annotations
+        let context = canvas.renderContext, scale = scale
+        var alive = Set<UUID>()
+        let cache = ConcealCache()
+        for (i, a) in annotations.enumerated() where a.shape.isConceal {
+            alive.insert(a.id)
+            var h = Hasher()
+            h.combine(a)
+            h.combine(annotations[..<i].filter { !$0.shape.isSpotlight })
+            let key = h.finalize()
+            guard concealKeys[a.id] != key else { continue }
+            concealKeys[a.id] = key
+            let below = Array(annotations[..<i])
+            // Typical blurs render right here, at mouse-up: measured, background threads left
+            // 10-25 MB of fragmented malloc pages behind after the editor closed. Only very
+            // large areas go to a serial background queue so the UI never stalls.
+            let area = (a.shape.box?.width ?? 0) * (a.shape.box?.height ?? 0)
+            if area <= 4_000_000 {
+                let patch = Conceal.render(a, below: below, context: context, scale: scale, cache: cache)
+                canvas.layer(for: a.id)?.setPatch(patch?.image, rect: patch?.rect ?? .zero)
+                continue
+            }
+            Self.concealQueue.async { [weak self] in
+                let patch = Conceal.render(a, below: below, context: context, scale: scale)
+                Task { @MainActor in
+                    guard let self, self.concealKeys[a.id] == key else { return }
+                    self.canvas.layer(for: a.id)?.setPatch(patch?.image, rect: patch?.rect ?? .zero)
+                }
+            }
+        }
+        concealKeys = concealKeys.filter { alive.contains($0.key) }
     }
 
     func setPendingCrop(_ r: CGRect?) {

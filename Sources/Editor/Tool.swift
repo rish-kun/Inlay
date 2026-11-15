@@ -84,6 +84,7 @@ extension Tool {
         case .spotlight: self = .spotlight
         case .magnifier: self = .magnifier
         case .image: self = .crop   // pasted images have no style options
+        case .conceal: self = .blur
         }
     }
 }

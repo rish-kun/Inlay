@@ -22,9 +22,7 @@ public enum Exporter {
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -crop.minX, y: -crop.minY)
         let context = RenderContext(base: base, assets: assets)
-        for a in document.annotations where !a.shape.isSpotlight {
-            AnnotationRenderer.draw(a, in: ctx, scale: scale, context: context)
-        }
+        AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: context)
         AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness,
                                           imageRect: CGRect(origin: .zero, size: document.imageSize), in: ctx)
         return ctx.makeImage()

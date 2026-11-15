@@ -21,13 +21,16 @@ public enum Shape: Codable, Hashable, Sendable {
     case magnifier(center: CGPoint, radius: CGFloat, zoom: CGFloat)
     /// A pasted image or added capture, drawn into `rect`; the pixels live in `ImageAssets`.
     case image(asset: UUID, rect: CGRect)
+    /// Blur, pixelate or erase what's under `rect`. Text-only modes act on `regions`
+    /// (word boxes found when the rect was drawn); the other modes leave it empty.
+    case conceal(CGRect, mode: ConcealMode, regions: [CGRect])
 }
 
 extension Shape {
     /// The box of rect-like shapes (resized with 8 handles), else nil.
     public var box: CGRect? {
         switch self {
-        case .rect(let r), .oval(let r), .highlight(let r), .spotlight(let r, _), .image(_, let r): r
+        case .rect(let r), .oval(let r), .highlight(let r), .spotlight(let r, _), .image(_, let r), .conceal(let r, _, _): r
         case .magnifier(let c, let radius, _): CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius)
         default: nil
         }
@@ -41,12 +44,14 @@ extension Shape {
         case .highlight: .highlight(r)
         case .spotlight(_, let oval): .spotlight(r, oval: oval)
         case .image(let asset, _): .image(asset: asset, rect: r)
+        case .conceal(_, let mode, let regions): .conceal(r, mode: mode, regions: regions)
         case .magnifier(_, _, let zoom): .magnifier(center: CGPoint(x: r.midX, y: r.midY), radius: min(r.width, r.height) / 2, zoom: zoom)
         default: self
         }
     }
 
     public var isSpotlight: Bool { if case .spotlight = self { true } else { false } }
+    public var isConceal: Bool { if case .conceal = self { true } else { false } }
 }
 
 public struct Annotation: Codable, Hashable, Identifiable, Sendable {

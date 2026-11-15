@@ -22,6 +22,9 @@ final class OptionsBar: NSView {
                                            .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
     let spotlightShape = SLSegmentedBar(items: [.init(icon: .shapeRect, toolTip: "Rectangle"), .init(icon: .shapeOval, toolTip: "Oval")],
                                         mode: .selectOne)
+    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .pixelate, toolTip: "Pixelate"),
+                                             .init(icon: .erase, toolTip: "Erase"), .init(icon: .pixelateText, toolTip: "Pixelate Text"),
+                                             .init(icon: .eraseText, toolTip: "Erase Text")], mode: .selectOne)
     let hint = SLLabel("", style: .small)
     /// The swatch palette for the current tool (the highlighter has its own).
     private(set) var palette = RGBAColor.palette
@@ -48,6 +51,10 @@ final class OptionsBar: NSView {
             guard let self else { return }
             var s = style; s.arrow = ArrowKind.allCases[i]; changed(s)
         }
+        concealMode.onChange = { [weak self] i in
+            guard let self else { return }
+            var s = style; s.conceal = ConcealMode.allCases[i]; changed(s)
+        }
         spotlightShape.onChange = { [weak self] i in
             guard let self else { return }
             var s = style; s.spotlightOval = i == 1; changed(s)
@@ -58,7 +65,7 @@ final class OptionsBar: NSView {
         }
 
         let separator = SLSeparator()
-        let stack = NSStackView(views: [colorSwatch, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, hint])
+        let stack = NSStackView(views: [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, hint])
         stack.spacing = 16
         for v in [separator, stack] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -96,6 +103,9 @@ final class OptionsBar: NSView {
         fill.isHidden = !tool.showsFill
         arrowKind.isHidden = tool != .arrow
         textStyle.isHidden = tool != .text
+        concealMode.isHidden = tool != .blur
+        concealMode.selectedIndex = ConcealMode.allCases.firstIndex(of: style.conceal) ?? 0
+        sizeSlider.toolTip = tool == .blur ? "Strength" : tool == .magnifier ? "Zoom" : "Size"
         spotlightShape.isHidden = tool != .spotlight
         spotlightShape.selectedIndex = style.spotlightOval ? 1 : 0
         palette = tool == .highlighter ? RGBAColor.highlighterPalette : RGBAColor.palette

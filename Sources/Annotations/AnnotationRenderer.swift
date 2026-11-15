@@ -24,6 +24,10 @@ public enum AnnotationRenderer {
             let ink = a.style.color.prefersDarkText ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1)
             drawCentered("\(n)", at: c, fontSize: radius * 1.1, color: ink, in: ctx)
             return
+        case .conceal:
+            guard let context, let patch = Conceal.render(a, below: [], context: context, scale: scale) else { return }
+            drawUpright(patch.image, in: patch.rect, ctx: ctx)
+            return
         case .image(let asset, let r):
             guard let img = context?.assets[asset] else { return }
             ctx.interpolationQuality = .high
@@ -106,8 +110,25 @@ public enum AnnotationRenderer {
         return ctx.makeImage().map { ($0, r) }
     }
 
+    /// Draws a stack of annotations in order (spotlights excluded). Each conceal is computed
+    /// from the base plus everything drawn below it, exactly as the canvas shows it.
+    public static func drawAll(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat, context: RenderContext,
+                               cache: ConcealCache = ConcealCache()) {
+        for (i, a) in annotations.enumerated() where !a.shape.isSpotlight {
+            if a.shape.isConceal {
+                if let patch = Conceal.render(a, below: Array(annotations[..<i]), context: context, scale: scale, cache: cache) {
+                    ctx.saveGState()
+                    drawUpright(patch.image, in: patch.rect, ctx: ctx)
+                    ctx.restoreGState()
+                }
+            } else {
+                draw(a, in: ctx, scale: scale, context: context)
+            }
+        }
+    }
+
     /// Draws `image` the right way up into `rect` of a y-down context.
-    private static func drawUpright(_ image: CGImage, in rect: CGRect, ctx: CGContext) {
+    static func drawUpright(_ image: CGImage, in rect: CGRect, ctx: CGContext) {
         ctx.saveGState()
         ctx.translateBy(x: rect.minX, y: rect.maxY)
         ctx.scaleBy(x: 1, y: -1)

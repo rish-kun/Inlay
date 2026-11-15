@@ -62,6 +62,23 @@ final class AnnotationLayer {
             layer.isHidden = false
             return
         }
+        if case .conceal(let r, _, _) = a.shape {
+            // The blurred pixels arrive from setPatch (computed off the main thread); until
+            // then, and while drawing, a dashed outline marks the area.
+            if let patchLayer, patchLayer.contents != nil {
+                patchLayer.frame = patchFrame(for: r)
+                stroke.path = nil
+                fill.path = nil
+            } else {
+                stroke.path = CGPath(rect: r, transform: nil)
+                stroke.lineWidth = 1.5 * scale
+                stroke.strokeColor = CGColor(gray: 1, alpha: 0.9)
+                stroke.lineDashPattern = [NSNumber(value: Double(4 * scale)), NSNumber(value: Double(3 * scale))]
+                fill.path = CGPath(rect: r, transform: nil)
+                fill.fillColor = CGColor(gray: 0, alpha: 0.2)
+            }
+            return
+        }
         if a.shape.usesPatch, let context {
             stroke.path = nil
             fill.path = nil
@@ -98,6 +115,25 @@ final class AnnotationLayer {
         stroke.lineDashPattern = a.style.line == .dashed ? [NSNumber(value: Double(w * 3)), NSNumber(value: Double(w * 2))] : nil
         fill.path = AnnotationGeometry.fillPath(a, scale: scale)
         fill.fillColor = AnnotationRenderer.fillColor(a).cgColor
+    }
+
+    /// The patch computed for the annotation's current value (image-pixel rect `rect`).
+    /// While the annotation moves, the old pixels travel with it until the next patch.
+    func setPatch(_ image: CGImage?, rect: CGRect) {
+        let layer = patchLayer ?? makePatchLayer()
+        layer.contents = image
+        layer.frame = rect
+        patchOffset = CGPoint(x: rect.minX - (annotation.shape.box?.minX ?? rect.minX), y: rect.minY - (annotation.shape.box?.minY ?? rect.minY))
+        patchSize = rect.size
+        stroke.path = nil
+        fill.path = nil
+    }
+
+    private var patchOffset = CGPoint.zero
+    private var patchSize = CGSize.zero
+
+    private func patchFrame(for box: CGRect) -> CGRect {
+        CGRect(origin: CGPoint(x: box.minX + patchOffset.x, y: box.minY + patchOffset.y), size: patchSize)
     }
 
     private func makePatchLayer() -> CALayer {

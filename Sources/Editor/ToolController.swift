@@ -122,6 +122,10 @@ final class ToolController {
             // A curved arrow starts straight, with its bend handle at the middle.
             let mid = style.arrow == .curved ? CGPoint(x: (start.x + to.x) / 2, y: (start.y + to.y) / 2) : nil
             shape = tool == .arrow ? .arrow(from: start, to: to, control: mid) : .line(from: start, to: to)
+        case .blur:
+            let r = rect(start, end, square: shift)
+            guard r.width >= Self.minimumSize * 2, r.height >= Self.minimumSize * 2 else { return nil }
+            shape = .conceal(r, mode: style.conceal, regions: [])
         case .rectangle, .oval, .highlighter, .spotlight:
             let r = rect(start, end, square: shift)
             guard r.width >= Self.minimumSize || r.height >= Self.minimumSize else { return nil }

@@ -75,6 +75,9 @@ public enum AnnotationEditing {
         case .arrow(let f, let t, let c): out.shape = .arrow(from: m(f), to: m(t), control: c.map(m))
         case .line(let f, let t): out.shape = .line(from: m(f), to: m(t))
         case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(a.shape.box!.offsetBy(dx: dx, dy: dy))
+        case .conceal(let r, let mode, _):
+            // Text regions belong to the pixels under the old rect; they're re-detected.
+            out.shape = .conceal(r.offsetBy(dx: dx, dy: dy), mode: mode, regions: [])
         case .magnifier(let c, let r, let z): out.shape = .magnifier(center: m(c), radius: r, zoom: z)
         case .freehand(let pts): out.shape = .freehand(pts.map(m))
         case .text(let o, let s): out.shape = .text(origin: m(o), string: s)

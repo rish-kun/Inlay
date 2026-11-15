@@ -128,3 +128,21 @@ import Annotations
     e.currentTool = .arrow
     #expect(e.currentStyle.color == RGBAColor.palette[0])
 }
+
+@Test @MainActor func blurToolAddsConceal() {
+    let e = makeEditor()
+    #expect(key(e, 11, "b") && e.currentTool == .blur && !e.optionsBar.concealMode.isHidden)
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    #expect(e.editorDocument.annotations.first?.shape == .conceal(CGRect(x: 10, y: 10, width: 100, height: 50), mode: .blur, regions: []))
+}
+
+@Test @MainActor func eraseTextOverBlankAreaAddsNothing() async {
+    let e = makeEditor()
+    var s = e.currentStyle
+    s.conceal = .eraseText
+    e.currentStyle = s
+    e.currentTool = .blur
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 210, y: 110))
+    for _ in 0..<80 where e.editorDocument.annotations.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+    #expect(e.editorDocument.annotations.isEmpty)
+}

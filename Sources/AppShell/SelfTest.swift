@@ -48,9 +48,34 @@ extension AppDelegate {
         }
         try? await Task.sleep(for: .milliseconds(10))
         let d = ContinuousClock.now - start
-        let line = String(format: "editor-open-ms<=%.1f footprint-open-mb=%.1f",
+        var line = String(format: "editor-open-ms<=%.1f footprint-open-mb=%.1f",
                           Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000, Self.footprintMB())
-        try? await Task.sleep(for: .milliseconds(800))
+        // Every annotation kind plus 10 blurs (each 600×400 px), as a heavy editing session.
+        let which = ProcessInfo.processInfo.environment["SNAPLINE_ANNOT"] ?? "all"
+        if let editor = weakEditor {
+            for a in Self.gallery() where which == "all" || (which == "gallery") || (which == "magnifier" && { if case .magnifier = a.shape { true } else { false } }())
+                || (which == "highlight" && { if case .highlight = a.shape { true } else { false } }()) { editor.apply(.add(a)) }
+            let t0 = ContinuousClock.now
+            defer {
+                let d = ContinuousClock.now - t0
+                line += String(format: " ten-blurs-ms=%.0f", Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000)
+            }
+            for i in 0..<10 where which == "all" || which == "conceal" {
+                var s = AnnotationStyle.default
+                s.sizeStep = i % 8
+                let r = CGRect(x: 100 + i * 250, y: 300 + (i % 3) * 400, width: 600, height: 400)
+                let modes: [ConcealMode] = switch ProcessInfo.processInfo.environment["SNAPLINE_MODE"] {
+                case "blur": [.blur]
+                case "pixelate": [.pixelate]
+                case "erase": [.erase]
+                default: [.blur, .pixelate, .erase]
+                }
+                editor.apply(.add(Annotation(id: UUID(), shape: .conceal(r, mode: modes[i % modes.count], regions: []), style: s)))
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(1500))
+        line += String(format: " footprint-annotated-mb=%.1f", Self.footprintMB())
+        try? await Task.sleep(for: .milliseconds(300))
         weakEditor?.close()
         try? await Task.sleep(for: .milliseconds(300))
         return line + (weakEditor == nil ? " released=yes" : " released=NO")
