@@ -1,5 +1,7 @@
 # Snapline
 
+<img src="docs/icon.png" width="128" alt="Snapline icon">
+
 A fast, lightweight, open-source screenshot tool for macOS, modelled on Shottr's
 clean UI. Native Swift and AppKit, with no third-party dependencies and a
 custom-drawn UI kit (`SnaplineUI`). It idles at about 15 MB with 0% CPU.
@@ -38,6 +40,11 @@ make clean     # delete all build output (~650 MB)
 
 Build output never goes into the repository folder. `make tidy` deletes the `._*`
 files that exFAT drives create.
+
+The app icon is an Icon Composer file, `Support/AppIcon.icon`, which `make app`
+compiles with `actool` (Liquid Glass on macOS 26). Its artwork is drawn in code:
+edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` to redraw the
+layers and the `docs/icon.png` preview.
 
 ### Why a self-signed certificate?
 

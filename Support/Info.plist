@@ -6,6 +6,10 @@
 	<string>dev.snapline.Snapline</string>
 	<key>CFBundleName</key>
 	<string>Snapline</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>Snapline</string>
 	<key>CFBundlePackageType</key>

@@ -18,6 +18,14 @@ BIN=$(swift build "${FLAGS[@]}" --show-bin-path)   # build-system layout differs
 APP="$B/$APPNAME"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
 cp -X "$BIN/Snapline" "$APP/Contents/MacOS/Snapline"
 cp -X Support/Info.plist "$APP/Contents/Info.plist"
+# App icon: compile the Icon Composer source (Liquid Glass on macOS 26, plus an .icns).
+# Copied off exFAT first so actool never sees ._ files.
+ICON="$B/icon"; rm -rf "$ICON"; mkdir -p "$ICON/out" "$APP/Contents/Resources"
+rsync -a --exclude '._*' Support/AppIcon.icon "$ICON/"
+xcrun actool "$ICON/AppIcon.icon" --compile "$ICON/out" --app-icon AppIcon --platform macosx \
+  --minimum-deployment-target 26.0 --target-device mac --output-partial-info-plist "$ICON/partial.plist" \
+  --errors --warnings > /dev/null
+cp -X "$ICON/out/Assets.car" "$ICON/out/AppIcon.icns" "$APP/Contents/Resources/"
 strip -x "$APP/Contents/MacOS/Snapline"
 xattr -cr "$APP"
 codesign --force --sign "Snapline Dev" --identifier dev.snapline.Snapline "$APP"
