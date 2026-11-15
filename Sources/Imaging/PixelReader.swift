@@ -6,6 +6,13 @@ public struct RGBA8: Equatable, Hashable, Sendable {
     public init(r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
         self.r = r; self.g = g; self.b = b; self.a = a
     }
+
+    /// "#RRGGBB" or "RRGGBB"; nil if malformed.
+    public init?(hex: String) {
+        let s = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(r: UInt8(v >> 16), g: UInt8((v >> 8) & 0xFF), b: UInt8(v & 0xFF), a: 255)
+    }
 }
 
 /// Reads pixels from a `CGImage` without copying the whole image:

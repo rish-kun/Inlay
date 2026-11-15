@@ -73,6 +73,18 @@ extension AppDelegate {
                 editor.apply(.add(Annotation(id: UUID(), shape: .conceal(r, mode: modes[i % modes.count], regions: []), style: s)))
             }
         }
+        if which == "all", let editor = weakEditor {
+            if ProcessInfo.processInfo.environment["SNAPLINE_PLAIN"] == nil {
+                var b = Backdrop.default
+                if let v = ProcessInfo.processInfo.environment["SNAPLINE_INNER"].flatMap(Double.init) { b.innerRadius = v }
+                if let v = ProcessInfo.processInfo.environment["SNAPLINE_SHADOW"].flatMap(Double.init) { b.shadow = v }
+                editor.apply(.backdrop(old: nil, new: b))
+            }
+            let t = ContinuousClock.now
+            if ProcessInfo.processInfo.environment["SNAPLINE_NOEXPORT"] == nil { _ = editor.exportImage() }
+            let d = ContinuousClock.now - t
+            line += String(format: " export-with-backdrop-ms=%.0f", Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000)
+        }
         try? await Task.sleep(for: .milliseconds(1500))
         line += String(format: " footprint-annotated-mb=%.1f", Self.footprintMB())
         try? await Task.sleep(for: .milliseconds(300))
@@ -99,6 +111,14 @@ extension AppDelegate {
                   let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
             try? data.write(to: url)
             print("wrote \(url.path) \(shot.width)x\(shot.height)")
+            // The same editor with a backdrop, through the Backdrop tool.
+            editor.currentTool = .backdrop
+            try? await Task.sleep(for: .milliseconds(700))
+            if let b = try? await capture.captureWindow(id: id, ignoreShadow: true),
+               let d = try? ImageEncoder.encode(b, as: .png, downscaleTo1x: false, scale: 1) {
+                try? d.write(to: url.deletingLastPathComponent().appending(path: "backdrop-snapshot.png"))
+                print("wrote backdrop-snapshot.png")
+            }
             // The post-capture thumbnail, on its own.
             ThumbnailPanel.show(image: cap.image, scale: display.scale, hide: .manual, fileName: { "x" },
                                 actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))

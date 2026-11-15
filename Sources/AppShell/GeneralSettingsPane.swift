@@ -16,8 +16,32 @@ final class GeneralSettingsPane: NSView {
     static let areaOrder: [AreaPresentation] = [.thumbnail, .editor]
     let areaPresentation = SLRadioGroup(options: ["Thumbnail", "Editor"])
     let thumbnailHide = SLDropdown(options: ["Automatically (click outside)", "Manually (close button)"])
+    /// The Solid Color background's colour (shown while that tile is chosen).
+    let solidColor = SLSwatch(color: .white, side: 18)
+    private let solidPopover = SLPopover()
+    static let solidColors = ["#FFFFFF", "#E9E9EB", "#C7C7CC", "#1C1C1E", "#FF0C01", "#00A490", "#00AFEE", "#7758EF"]
+
+    static func nsColor(hex: String) -> NSColor {
+        guard let c = RGBA8(hex: hex) else { return .white }
+        return NSColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: 1)
+    }
+
+    private func pickSolidColor() {
+        if solidPopover.isShown { solidPopover.close(); return }
+        let palette = SLPaletteView(colors: Self.solidColors.map(Self.nsColor), selected: Self.solidColors.firstIndex(of: settings.windowSolidColor))
+        palette.onPick = { [weak self] i in
+            guard let self else { return }
+            settings.windowSolidColor = Self.solidColors[i]
+            solidColor.color = Self.nsColor(hex: Self.solidColors[i])
+            solidPopover.close()
+        }
+        solidPopover.show(content: palette, relativeTo: solidColor, edge: .below)
+    }
+
     let windowBackground = SLTilePicker(tiles: [
+        .init(title: "Wallpaper") { ctx, r in BackgroundTiles.wallpaper(ctx, r) },
         .init(title: "Transparent") { ctx, r in BackgroundTiles.transparent(ctx, r) },
+        .init(title: "Solid Color") { ctx, r in BackgroundTiles.solid(ctx, r) },
         .init(title: "Trim shadow") { ctx, r in BackgroundTiles.trimShadow(ctx, r) },
     ])
     let captureCursor = SLDropdown(options: ["Auto (delayed only)", "Include", "Exclude"])
@@ -65,7 +89,14 @@ final class GeneralSettingsPane: NSView {
         saveAfterCapture.onChange = { s.afterCaptureSave = $0 }
         areaPresentation.onChange = { s.areaPresentation = Self.areaOrder[$0] }
         thumbnailHide.onChange = { s.thumbnailHide = ThumbnailHide.allCases[$0] }
-        windowBackground.onChange = { s.windowBackground = WindowBackground.allCases[$0] }
+        windowBackground.onChange = { [weak self] i in
+            s.windowBackground = WindowBackground.allCases[i]
+            self?.solidColor.isHidden = s.windowBackground != .solid
+        }
+        solidColor.toolTip = "Background colour"
+        solidColor.isHidden = settings.windowBackground != .solid
+        solidColor.color = Self.nsColor(hex: settings.windowSolidColor)
+        solidColor.onPress = { [weak self] in self?.pickSolidColor() }
         captureCursor.onChange = { s.captureCursor = CaptureCursor.allCases[$0] }
         saveFormat.onChange = { s.saveFormat = SaveFormat.allCases[$0] }
         downscale.onChange = { s.downscaleRetina = $0 }
@@ -156,7 +187,9 @@ final class GeneralSettingsPane: NSView {
         grid.row(at: 3).topPadding = -6
 
         let bgTitle = SLLabel("Window screenshot background")
-        let bgSection = NSStackView(views: [bgTitle, windowBackground])
+        let titleRow = NSStackView(views: [bgTitle, solidColor])
+        titleRow.spacing = 10
+        let bgSection = NSStackView(views: [titleRow, windowBackground])
         bgSection.orientation = .vertical
         bgSection.alignment = .leading
         bgSection.spacing = 12
@@ -196,6 +229,32 @@ enum BackgroundTiles {
             while x < r.maxX { ctx.fill(CGRect(x: x, y: y, width: cell, height: cell)); x += cell * 2 }
             y += cell; row += 1
         }
+        window(ctx, CGRect(x: r.minX + 18, y: r.minY - 6, width: r.width - 18, height: r.height - 12))
+    }
+
+    static func wallpaper(_ ctx: CGContext, _ r: CGRect) {
+        // Pale blue streaks, like a desktop picture.
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        if let g = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: 0.62, green: 0.82, blue: 0.93, alpha: 1),
+                                                           CGColor(srgbRed: 0.29, green: 0.55, blue: 0.78, alpha: 1)] as CFArray, locations: [0, 1]) {
+            ctx.saveGState()
+            ctx.clip(to: r)
+            ctx.drawLinearGradient(g, start: CGPoint(x: r.minX, y: r.maxY), end: CGPoint(x: r.maxX, y: r.minY), options: [])
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.35))
+            ctx.setLineWidth(3)
+            for i in 0..<6 {
+                let x = r.minX + CGFloat(i) * r.width / 5
+                ctx.move(to: CGPoint(x: x - 30, y: r.minY)); ctx.addLine(to: CGPoint(x: x + 10, y: r.maxY))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        window(ctx, CGRect(x: r.minX + 18, y: r.minY - 6, width: r.width - 18, height: r.height - 12))
+    }
+
+    static func solid(_ ctx: CGContext, _ r: CGRect) {
+        ctx.setFillColor(NSColor(white: 0.3, alpha: 1).cgColor)
+        ctx.fill(r)
         window(ctx, CGRect(x: r.minX + 18, y: r.minY - 6, width: r.width - 18, height: r.height - 12))
     }
 

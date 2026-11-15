@@ -15,17 +15,21 @@ public struct EditorActions {
     public var fileName: @MainActor () -> String
     /// Runs an area capture for Add Capture and hands back the image and its scale (nil if cancelled).
     public var addCapture: @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void
+    /// Remembers a backdrop the user settled on, for the next editor.
+    public var backdropChanged: @MainActor (Backdrop) -> Void
 
     public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
                 fileName: @escaping @MainActor () -> String = { "Snapline" },
-                addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) }) {
+                addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
+                backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in }) {
         self.copy = copy
         self.save = save
         self.saveAs = saveAs
         self.pin = pin
         self.fileName = fileName
         self.addCapture = addCapture
+        self.backdropChanged = backdropChanged
     }
 }
 
@@ -38,12 +42,16 @@ public struct EditorPreferences: Sendable {
     public var contrastMode: ContrastMode
     /// Colours are read in sRGB (else in the capture's own colour space).
     public var convertToSRGB: Bool
+    /// The backdrop the Backdrop tool starts with (the last one used).
+    public var lastBackdrop: Backdrop?
 
-    public init(escCopies: Bool = true, colorFormat: ColorFormat = .hex, contrastMode: ContrastMode = .wcag, convertToSRGB: Bool = true) {
+    public init(escCopies: Bool = true, colorFormat: ColorFormat = .hex, contrastMode: ContrastMode = .wcag, convertToSRGB: Bool = true,
+                lastBackdrop: Backdrop? = nil) {
         self.escCopies = escCopies
         self.colorFormat = colorFormat
         self.contrastMode = contrastMode
         self.convertToSRGB = convertToSRGB
+        self.lastBackdrop = lastBackdrop
     }
 }
 
@@ -68,6 +76,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let canvas: CanvasView
     let scrollView = NSScrollView()
     let optionsBar = OptionsBar()
+    let backdropBar = BackdropBar()
+    private var canvasToBackdropBar: NSLayoutConstraint?
+    var wallpaperLoading = false
     let topBar = EditorToolbar()
     /// Scroll view bottom: to the options bar while it shows, else to the window edge.
     private var canvasToBar: NSLayoutConstraint?
@@ -151,12 +162,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let content = NSView()
         window.contentView = content
         let bar = topBar.install(in: window)
-        for v in [scrollView, optionsBar] as [NSView] {
+        for v in [scrollView, optionsBar, backdropBar] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
         canvasToBar = scrollView.bottomAnchor.constraint(equalTo: optionsBar.topAnchor)
         canvasToEdge = scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        canvasToBackdropBar = scrollView.bottomAnchor.constraint(equalTo: backdropBar.topAnchor)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -164,6 +176,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             optionsBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             optionsBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             optionsBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            backdropBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            backdropBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            backdropBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         topBar.select(currentTool)
         // Tools land task by task; the rest stay visible but disabled until then.
@@ -174,17 +189,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     static func implemented(_ entry: ToolbarEntry) -> Bool {
         switch entry {
-        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur, .ruler].contains(t)
+        case .tool(let t): [.crop, .arrow, .text, .rectangle, .freehand, .oval, .line, .highlighter, .spotlight, .counter, .magnifier, .blur, .ruler, .backdrop].contains(t)
         case .addCapture, .pasteImage: true
         }
     }
 
     /// Shottr shows the bottom bar only for drawing tools or while a shape is selected.
     private func updateOptionsBarVisibility() {
-        let show = currentTool.showsOptions || selectedID != nil
+        let backdropMode = currentTool == .backdrop && editorDocument.backdrop != nil
+        let show = !backdropMode && (currentTool.showsOptions || selectedID != nil)
         optionsBar.isHidden = !show
-        canvasToEdge?.isActive = !show
-        canvasToBar?.isActive = show
+        backdropBar.isHidden = !backdropMode
+        for c in [canvasToEdge, canvasToBar, canvasToBackdropBar] { c?.isActive = false }
+        (backdropMode ? canvasToBackdropBar : show ? canvasToBar : canvasToEdge)?.isActive = true
     }
 
     private func wire() {
@@ -204,6 +221,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
         optionsBar.onRulerUnits = { [weak self] points in self?.setRulerUnits(points: points) }
+        backdropBar.onChange = { [weak self] b, final in self?.backdropEdited(b, final: final) }
+        backdropBar.onRemove = { [weak self] in self?.removeBackdrop() }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
         topBar.dragHandle.onDragStart = { [weak self] event in
             guard let self, let img = exportImage() else { return }
@@ -219,7 +238,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard let window else { return }
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let chrome = SLTheme.titleBarHeight + (optionsBar.isHidden ? 0 : OptionsBar.height)
+        let chrome = SLTheme.titleBarHeight + (optionsBar.isHidden ? 0 : OptionsBar.height) + (backdropBar.isHidden ? 0 : BackdropBar.height)
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - chrome
         let img = canvas.bounds.size
         let fit = min(1, maxW / img.width, maxH / img.height)
@@ -270,6 +289,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     private func documentChanged() {
         canvas.sync(with: editorDocument)
+        if let b = editorDocument.backdrop {
+            backdropBar.configure(b)
+            loadWallpaperIfNeeded(for: b)
+        }
+        updateOptionsBarVisibility()
         refreshConcealPatches()
         if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
         refreshSelection()
@@ -278,11 +302,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// The final image: crop plus annotations, at native pixels.
     public func exportImage() -> CGImage? {
-        Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets)
+        Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper)
     }
 
     private func toolChanged() {
         finishTextEditing()
+        if currentTool == .backdrop, editorDocument.backdrop == nil {
+            apply(.backdrop(old: nil, new: preferences.lastBackdrop ?? .default))
+            zoomToFit(nil)
+        }
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
         optionsBar.configure(tool: currentTool, style: style(for: currentTool))
@@ -642,6 +670,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func zoomToActualSize(_ sender: Any?) { setZoom(1) }
 
     @objc func zoomToFit(_ sender: Any?) {
+        // Bars may just have appeared or gone: measure the scroll view after layout.
+        window?.contentView?.layoutSubtreeIfNeeded()
         let visible = scrollView.contentSize, img = canvas.bounds.size
         setZoom(min(visible.width / img.width, visible.height / img.height))
     }

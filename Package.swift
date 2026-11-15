@@ -17,7 +17,7 @@ let package = Package(
         .target(name: "SnaplineUI", swiftSettings: settings),
         .target(name: "Overlay", dependencies: ["Capture", "Imaging"], swiftSettings: settings),
         .target(name: "Capture", dependencies: ["Imaging"], swiftSettings: settings),
-        .target(name: "Annotations", swiftSettings: settings),
+        .target(name: "Annotations", dependencies: ["Imaging"], swiftSettings: settings),
         .target(name: "Imaging", swiftSettings: settings),
         // Vision OCR and QR detection.
         .target(name: "Recognition", swiftSettings: settings),

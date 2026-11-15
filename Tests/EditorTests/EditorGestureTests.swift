@@ -251,3 +251,18 @@ import Imaging
     #expect(key(e, 36))
     #expect(e.editorDocument.annotations.count == 2 && e.editorDocument.cropRect.width == 300)
 }
+
+@Test @MainActor func backdropToolAddsEditsAndRemoves() {
+    let e = makeEditor()
+    #expect(key(e, 40, "k") && e.currentTool == .backdrop)
+    #expect(e.editorDocument.backdrop == .default && !e.backdropBar.isHidden && e.optionsBar.isHidden)
+    e.backdropBar.padding.setValueFromUser(100, final: false)      // preview only
+    #expect(e.editorDocument.backdrop?.padding == 48)
+    e.backdropBar.padding.setValueFromUser(100, final: true)
+    #expect(e.editorDocument.backdrop?.padding == 100)
+    #expect(e.exportImage()?.width == 400 + 200)                   // scale 1: 100 px each side
+    e.backdropBar.remove.performPress()
+    #expect(e.editorDocument.backdrop == nil && e.currentTool == .crop && e.backdropBar.isHidden)
+    e.editorUndo(nil)
+    #expect(e.editorDocument.backdrop?.padding == 100)
+}

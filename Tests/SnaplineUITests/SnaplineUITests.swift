@@ -168,3 +168,18 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     #expect(fired == [1])
     #expect(bar.selectedIndex == 0)
 }
+
+@Test @MainActor func sliderReportsFinalOnMouseUp() {
+    let s = SLSlider(value: 10, range: 0...100)
+    s.frame = NSRect(x: 0, y: 0, width: 116, height: 24)
+    var events: [(Double, Bool)] = []
+    s.onChange = { events.append(($0, $1)) }
+    s.setValueFromUser(40, final: false)
+    s.setValueFromUser(60, final: false)
+    s.setValueFromUser(60, final: true)
+    #expect(events.map(\.1) == [false, false, true])
+    #expect(events.last?.0 == 60)
+    #expect(abs(s.value(at: 8) - 0) < 0.001 && abs(s.value(at: 108) - 100) < 0.001 && abs(s.value(at: 58) - 50) < 0.001)
+    s.setValueFromUser(500, final: true)
+    #expect(s.value == 100)
+}

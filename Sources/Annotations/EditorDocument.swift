@@ -12,6 +12,7 @@ public struct EditorDocument: Sendable {
     public private(set) var spotlightDarkness = 5
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
+    public private(set) var backdrop: Backdrop?
     /// Exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
     public static let maxOutputPixels: CGFloat = 100_000_000
 
@@ -47,6 +48,7 @@ public struct EditorDocument: Sendable {
         case .crop(let old, _): cropRect = old
         case .spotlightDarkness(let old, _): spotlightDarkness = old
         case .resize(let old, _): outputScale = old
+        case .backdrop(let old, _): backdrop = old
         }
         redoStack.append(entry)
         return entry.op
@@ -61,12 +63,22 @@ public struct EditorDocument: Sendable {
 
     /// The exported image's size in pixels.
     public var outputSize: CGSize {
-        CGSize(width: (cropRect.width * outputScale).rounded(), height: (cropRect.height * outputScale).rounded())
+        let c = canvasSize
+        return CGSize(width: (c.width * outputScale).rounded(), height: (c.height * outputScale).rounded())
+    }
+
+    /// The picture before output scaling: the crop, or the crop on its backdrop.
+    public var canvasSize: CGSize {
+        backdropLayout?.canvas ?? cropRect.integral.size
+    }
+
+    public var backdropLayout: BackdropLayout? {
+        backdrop.map { BackdropRenderer.layout(contentSize: cropRect.integral.size, backdrop: $0, scale: scale) }
     }
 
     /// Whether exporting at `scale` stays within `maxOutputPixels`.
     public func allowsOutputScale(_ scale: CGFloat) -> Bool {
-        cropRect.width * scale * cropRect.height * scale <= Self.maxOutputPixels
+        canvasSize.width * scale * canvasSize.height * scale <= Self.maxOutputPixels
     }
 
     /// The document after Rasterize: annotations are baked into a new base image by the
@@ -75,6 +87,7 @@ public struct EditorDocument: Sendable {
         var d = EditorDocument(imageSize: imageSize, scale: scale)
         d.cropRect = cropRect
         d.outputScale = outputScale
+        d.backdrop = backdrop
         return d
     }
 
@@ -111,6 +124,9 @@ public struct EditorDocument: Sendable {
             return Entry(op: op, index: nil)
         case .resize(_, let new):
             outputScale = new
+            return Entry(op: op, index: nil)
+        case .backdrop(_, let new):
+            backdrop = new
             return Entry(op: op, index: nil)
         }
     }

@@ -6,12 +6,15 @@ public enum Exporter {
         render(base: base, document: document, scale: scale, assets: ImageAssets())
     }
 
-    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets) -> CGImage? {
+    /// Everything renders straight into one context of the final size: the backdrop (if
+    /// any), then the screenshot with its annotations, then the resize scale. No full-size
+    /// intermediates.
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage? = nil) -> CGImage? {
         let crop = document.cropRect.integral
-        // Resize presets render straight into the scaled context: no full-size intermediate.
+        let canvas = document.canvasSize
         let k = document.outputScale
-        let w = Int((crop.width * k).rounded()), h = Int((crop.height * k).rounded())
-        guard w > 0, h > 0, CGFloat(w) * CGFloat(h) <= EditorDocument.maxOutputPixels else { return nil }
+        let w = Int((canvas.width * k).rounded()), h = Int((canvas.height * k).rounded())
+        guard w > 0, h > 0, crop.width > 0, crop.height > 0, CGFloat(w) * CGFloat(h) <= EditorDocument.maxOutputPixels else { return nil }
         // RGB only: an 8-bit BGRA context can't use grayscale/indexed/CMYK spaces.
         let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -19,18 +22,52 @@ public enum Exporter {
         else { return nil }
         if k != 1 {
             ctx.interpolationQuality = .high
-            ctx.scaleBy(x: CGFloat(w) / crop.width, y: CGFloat(h) / crop.height)
+            ctx.scaleBy(x: CGFloat(w) / canvas.width, y: CGFloat(h) / canvas.height)
         }
-        // Base image in the context's native y-up space, positioned so the crop fills it.
-        ctx.draw(base, in: CGRect(x: -crop.minX, y: crop.maxY - CGFloat(base.height), width: CGFloat(base.width), height: CGFloat(base.height)))
-        // Annotations: image pixels, top-left origin.
-        ctx.translateBy(x: 0, y: crop.height)
+        // From here on: canvas pixels, top-left origin.
+        ctx.translateBy(x: 0, y: canvas.height)
         ctx.scaleBy(x: 1, y: -1)
-        ctx.translateBy(x: -crop.minX, y: -crop.minY)
+
+        var imageRect = CGRect(origin: .zero, size: crop.size)
+        let backdrop = document.backdrop, layout = document.backdropLayout
+        let shadow = backdrop.flatMap { b in layout.flatMap { BackdropRenderer.shadowImage(for: $0.content, backdrop: b, scale: scale) } }
+        let edge = backdrop.flatMap { $0.inset > 0 ? BackdropRenderer.edgeColor(of: base, crop: crop) : nil }
+        /// Everything behind the screenshot (also repainted into its rounded-off corners).
+        func paintBehind() {
+            guard let backdrop, let layout else { return }
+            BackdropRenderer.drawFill(backdrop, layout: layout, scale: scale, wallpaper: wallpaper, in: ctx)
+            if let shadow {
+                ctx.saveGState()
+                ctx.interpolationQuality = .high
+                AnnotationRenderer.drawUpright(shadow.image, in: shadow.rect, ctx: ctx)
+                ctx.restoreGState()
+            }
+        }
+        if let backdrop, let layout {
+            imageRect = layout.image(inset: (backdrop.inset * scale).rounded())
+            paintBehind()
+            if let edge { BackdropRenderer.drawInsetFrame(backdrop, layout: layout, scale: scale, edgeColor: edge, in: ctx) }
+        }
+        ctx.saveGState()
+        ctx.clip(to: imageRect)
+        // Image pixels, positioned so the crop lands on `imageRect`.
+        ctx.translateBy(x: imageRect.minX - crop.minX, y: imageRect.minY - crop.minY)
+        AnnotationRenderer.drawUpright(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: ctx)
         let context = RenderContext(base: base, assets: assets)
         AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: context)
         AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness,
                                           imageRect: CGRect(origin: .zero, size: document.imageSize), in: ctx)
+        ctx.restoreGState()
+        if let backdrop, let layout {
+            // Round the screenshot's corners (frame colour inside an inset, else the backdrop),
+            // then the whole picture's.
+            BackdropRenderer.forEachCorner(of: imageRect, radius: backdrop.innerRadius * scale, in: ctx) {
+                if let edge { ctx.setFillColor(edge); ctx.fill(imageRect) } else { paintBehind() }
+            }
+            BackdropRenderer.forEachCorner(of: CGRect(origin: .zero, size: layout.canvas), radius: backdrop.outerRadius * scale, in: ctx) {
+                ctx.clear(CGRect(origin: .zero, size: layout.canvas))
+            }
+        }
         return ctx.makeImage()
     }
 }

@@ -55,7 +55,7 @@ public final class CaptureCoordinator {
                     Toast.show("No active window to capture")
                     return
                 }
-                let img = try await capture.captureWindow(id: w.id, ignoreShadow: settings.windowBackground == .trimShadow)
+                let img = try await windowImage(w.id)
                 await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: kind)
             case .repeatArea:
                 guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
@@ -84,7 +84,7 @@ public final class CaptureCoordinator {
             await deliver(img, scale: d.scale, kind: kind)
         case .window(let id):
             do {
-                let img = try await capture.captureWindow(id: id, ignoreShadow: settings.windowBackground == .trimShadow)
+                let img = try await windowImage(id)
                 await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: .anyWindow)
             } catch {
                 handle(error)
@@ -93,6 +93,31 @@ public final class CaptureCoordinator {
             break
         case .failed(let e):
             handle(e)
+        }
+    }
+
+    /// A window capture on the chosen background: transparent or trimmed as captured, or
+    /// composed over the desktop picture or a solid colour (Shottr's window backgrounds).
+    private func windowImage(_ id: CGWindowID) async throws(CaptureError) -> CGImage {
+        let bg = settings.windowBackground
+        let img = try await capture.captureWindow(id: id, ignoreShadow: bg == .trimShadow)
+        let solid = RGBA8(hex: settings.windowSolidColor) ?? RGBA8(r: 0xE9, g: 0xE9, b: 0xEB, a: 255)
+        switch bg {
+        case .solid:
+            return WindowComposer.compose(window: img, fill: .solid(solid)) ?? img
+        case .wallpaper:
+            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+            let url = screen.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
+            let side = max(img.width, img.height)
+            let wallpaper = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side,
+                                             kCGImageSourceCreateThumbnailWithTransform: true]
+                return url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, opts as CFDictionary) }
+            }.value
+            // Dynamic or aerial wallpapers aren't plain images: fall back to the solid colour.
+            return WindowComposer.compose(window: img, fill: wallpaper.map { .image($0) } ?? .solid(solid)) ?? img
+        case .transparent, .trimShadow:
+            return img
         }
     }
 
@@ -181,7 +206,8 @@ public final class CaptureCoordinator {
             fileName: { [weak self] in self?.fileName() ?? "Snapline" },
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
-            })
+            },
+            backdropChanged: { [weak self] b in self?.settings.lastBackdrop = b })
         let editor = EditorWindowController(image: image, scale: scale, preferences: settings.editorPreferences, actions: actions)
         let key = ObjectIdentifier(editor)
         editor.onClose = { [weak self] in self?.editors[key] = nil }

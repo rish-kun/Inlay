@@ -70,3 +70,17 @@ import Annotations
     canvas.sync(with: doc)
     #expect(canvas.layer(for: a.id) == nil && canvas.layer(for: b.id) != nil)
 }
+
+@Test @MainActor func canvasMapsPointsThroughBackdropOffset() {
+    let canvas = CanvasView(image: TestImages.solid(width: 100, height: 100, rgba: (255, 255, 255, 255)), scale: 1)
+    var doc = EditorDocument(imageSize: CGSize(width: 100, height: 100))
+    doc.apply(.backdrop(old: nil, new: Backdrop(fill: .solid(RGBAColor(r: 0, g: 0, b: 1, a: 1)), padding: 20, shadow: 0, innerRadius: 0)))
+    canvas.sync(with: doc)
+    #expect(canvas.bounds.size == CGSize(width: 140, height: 140))
+    #expect(canvas.imagePoint(fromView: CGPoint(x: 20, y: 120)) == .zero)
+    #expect(canvas.viewPoint(fromImage: CGPoint(x: 100, y: 100)) == CGPoint(x: 120, y: 20))
+    #expect(canvas.viewRect(fromImage: CGRect(x: 0, y: 0, width: 100, height: 100)) == CGRect(x: 20, y: 20, width: 100, height: 100))
+    doc.undo()
+    canvas.sync(with: doc)
+    #expect(canvas.bounds.size == CGSize(width: 100, height: 100) && canvas.imagePoint(fromView: CGPoint(x: 0, y: 100)) == .zero)
+}

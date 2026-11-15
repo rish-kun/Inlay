@@ -1,11 +1,12 @@
 import AppKit
+import Annotations
 import Editor
 import Imaging
 
 public enum AreaPresentation: String, Sendable, CaseIterable { case editor, thumbnail }
 public enum CaptureCursor: String, Sendable, CaseIterable { case auto, include, exclude }
-/// Wallpaper and Solid arrive in phase 2 with the backdrop renderer.
-public enum WindowBackground: String, Sendable, CaseIterable { case transparent, trimShadow }
+/// What window captures sit on, in Shottr's tile order.
+public enum WindowBackground: String, Sendable, CaseIterable { case wallpaper, transparent, solid, trimShadow }
 
 public struct StoredArea: Codable, Equatable, Sendable {
     public var cgRect: CGRect
@@ -48,10 +49,21 @@ public final class Settings {
     public var colorFormat: ColorFormat { get { raw("colorFormat", .hex) } set { set(newValue.rawValue, "colorFormat") } }
     public var contrastMode: ContrastMode { get { raw("contrastMode", .wcag) } set { set(newValue.rawValue, "contrastMode") } }
     public var convertToSRGB: Bool { get { bool("convertToSRGB", true) } set { set(newValue, "convertToSRGB") } }
+    /// Solid Color window background, "#RRGGBB".
+    public var windowSolidColor: String {
+        get { defaults.string(forKey: "windowSolidColor") ?? "#E9E9EB" }
+        set { set(newValue, "windowSolidColor") }
+    }
+    /// The backdrop the editor's Backdrop tool starts with.
+    public var lastBackdrop: Backdrop? {
+        get { decode("lastBackdrop") }
+        set { encode(newValue, "lastBackdrop") }
+    }
 
     /// What the editor needs to know from these settings.
     public var editorPreferences: EditorPreferences {
-        EditorPreferences(escCopies: escCopies, colorFormat: colorFormat, contrastMode: contrastMode, convertToSRGB: convertToSRGB)
+        EditorPreferences(escCopies: escCopies, colorFormat: colorFormat, contrastMode: contrastMode, convertToSRGB: convertToSRGB,
+                          lastBackdrop: lastBackdrop)
     }
 
     public var fileNameTemplate: String {

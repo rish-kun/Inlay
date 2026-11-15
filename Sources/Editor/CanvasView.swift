@@ -20,6 +20,17 @@ final class CanvasView: NSView {
     private(set) var image: CGImage
     let scale: CGFloat
     private let contentLayer = CALayer()
+    // Backdrop presentation: background fill, the framed screenshot's shadow/inset frame,
+    // and a crop-sized clip (rounded for the backdrop's image corners) holding the content.
+    private let backdropLayer = CALayer()
+    private let gradientLayer = CAGradientLayer()
+    private let frameLayer = CALayer()
+    private let clipLayer = CALayer()
+    private(set) var backdrop: Backdrop?
+    /// The desktop picture, prepared (downscaled, blurred) for wallpaper backdrops.
+    var wallpaper: CGImage? { didSet { if backdrop != nil { layoutContent() } } }
+    /// Points from the view's top-left to the crop's top-left (non-zero with a backdrop).
+    private var cropOffset = CGPoint.zero
     private let imageLayer = CALayer()
     /// Checkerboard behind transparent pixels (only for images with alpha).
     private var checkerLayer: CALayer?
@@ -76,7 +87,23 @@ final class CanvasView: NSView {
         imageLayer.magnificationFilter = .nearest
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         contentLayer.addSublayer(imageLayer)
-        root.addSublayer(contentLayer)
+        for l in [backdropLayer, gradientLayer, frameLayer, clipLayer] as [CALayer] {
+            l.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
+                         "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(), "hidden": NSNull(),
+                         "colors": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "frame": NSNull()]
+        }
+        backdropLayer.isHidden = true
+        backdropLayer.addSublayer(gradientLayer)
+        backdropLayer.contentsGravity = .resizeAspectFill
+        backdropLayer.masksToBounds = true
+        frameLayer.isHidden = true
+        frameLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        clipLayer.anchorPoint = .zero
+        clipLayer.masksToBounds = true
+        clipLayer.addSublayer(contentLayer)
+        root.addSublayer(backdropLayer)
+        root.addSublayer(frameLayer)
+        root.addSublayer(clipLayer)
 
         let noActions: [String: any CAAction] = ["path": NSNull(), "hidden": NSNull(), "lineWidth": NSNull(), "position": NSNull(), "bounds": NSNull()]
         selectionLayer.fillColor = nil
@@ -194,7 +221,7 @@ final class CanvasView: NSView {
 
     /// Canvas view point for an image pixel.
     func viewPoint(fromImage p: CGPoint) -> CGPoint {
-        CGPoint(x: (p.x - cropRect.minX) / scale, y: bounds.height - (p.y - cropRect.minY) / scale)
+        CGPoint(x: (p.x - cropRect.minX) / scale + cropOffset.x, y: bounds.height - ((p.y - cropRect.minY) / scale + cropOffset.y))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -231,8 +258,9 @@ final class CanvasView: NSView {
             addOverlays()
             order = ids
         }
-        if doc.cropRect != cropRect {
+        if doc.cropRect != cropRect || doc.backdrop != backdrop {
             cropRect = doc.cropRect
+            backdrop = doc.backdrop
             layoutContent()
         }
         setSpotlights(doc.annotations, darkness: doc.spotlightDarkness)
@@ -305,23 +333,79 @@ final class CanvasView: NSView {
     }
 
     func imagePoint(fromView p: CGPoint) -> CGPoint {
-        CGPoint(x: cropRect.minX + p.x * scale, y: cropRect.minY + (bounds.height - p.y) * scale)
+        CGPoint(x: cropRect.minX + (p.x - cropOffset.x) * scale, y: cropRect.minY + (bounds.height - p.y - cropOffset.y) * scale)
     }
 
     func viewRect(fromImage r: CGRect) -> CGRect {
-        CGRect(x: (r.minX - cropRect.minX) / scale, y: bounds.height - (r.maxY - cropRect.minY) / scale,
+        CGRect(x: (r.minX - cropRect.minX) / scale + cropOffset.x, y: bounds.height - ((r.maxY - cropRect.minY) / scale + cropOffset.y),
                width: r.width / scale, height: r.height / scale)
+    }
+
+    /// Shows `b` without touching the document (live preview while a slider moves).
+    func previewBackdrop(_ b: Backdrop?) {
+        backdrop = b
+        layoutContent()
     }
 
     private func layoutContent() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        setFrameSize(CGSize(width: cropRect.width / scale, height: cropRect.height / scale))
+        defer { CATransaction.commit() }
+        let crop = cropRect.integral
+        let layout = backdrop.map { BackdropRenderer.layout(contentSize: crop.size, backdrop: $0, scale: scale) }
+        let canvas = layout?.canvas ?? crop.size
+        setFrameSize(CGSize(width: canvas.width / scale, height: canvas.height / scale))
+        let h = canvas.height / scale
+        // Top-left pixel rects → y-up view rects.
+        func viewFrame(_ r: CGRect) -> CGRect { CGRect(x: r.minX / scale, y: h - r.maxY / scale, width: r.width / scale, height: r.height / scale) }
+        let imageRect = layout.map { $0.image(inset: ((backdrop?.inset ?? 0) * scale).rounded()) } ?? CGRect(origin: .zero, size: crop.size)
+        cropOffset = CGPoint(x: imageRect.minX / scale, y: imageRect.minY / scale)
+        clipLayer.frame = viewFrame(imageRect)
         contentLayer.transform = CATransform3DMakeScale(1 / scale, 1 / scale, 1)
-        // anchorPoint is .zero, so position is where the content's bottom-left lands (y-up root).
-        contentLayer.position = CGPoint(x: -cropRect.minX / scale,
-                                        y: (cropRect.maxY - CGFloat(image.height)) / scale)
-        CATransaction.commit()
+        // anchorPoint is .zero, so position is where the content's bottom-left lands (y-up clip).
+        contentLayer.position = CGPoint(x: -crop.minX / scale, y: (crop.maxY - CGFloat(image.height)) / scale)
+        let root = layer!
+        guard let b = backdrop, let layout else {
+            backdropLayer.isHidden = true
+            frameLayer.isHidden = true
+            clipLayer.cornerRadius = 0
+            root.cornerRadius = 0
+            return
+        }
+        root.cornerRadius = b.outerRadius
+        backdropLayer.isHidden = false
+        backdropLayer.frame = bounds
+        gradientLayer.frame = backdropLayer.bounds
+        backdropLayer.contents = nil
+        backdropLayer.backgroundColor = nil
+        gradientLayer.isHidden = true
+        switch b.fill {
+        case .solid(let c):
+            backdropLayer.backgroundColor = c.cgColor
+        case .gradient(let kind, let a, let c):
+            gradientLayer.isHidden = false
+            gradientLayer.colors = [a.cgColor, c.cgColor]
+            // CAGradientLayer's unit space is y-up here (the view isn't flipped).
+            switch kind {
+            case .vertical: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 1); gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
+            case .diagonal: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0, y: 1); gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+            case .radial: gradientLayer.type = .radial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5); gradientLayer.endPoint = CGPoint(x: 1.2, y: 1.2)
+            }
+        case .mesh(let colors):
+            backdropLayer.contents = BackdropRenderer.meshImage(colors)
+        case .wallpaper:
+            if let wallpaper { backdropLayer.contents = wallpaper } else { backdropLayer.backgroundColor = CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1) }
+        }
+        clipLayer.cornerRadius = b.innerRadius
+        frameLayer.isHidden = false
+        frameLayer.frame = viewFrame(layout.content)
+        frameLayer.cornerRadius = b.innerRadius
+        frameLayer.backgroundColor = b.inset > 0 ? BackdropRenderer.edgeColor(of: image, crop: crop) : nil
+        frameLayer.shadowPath = CGPath(roundedRect: frameLayer.bounds, cornerWidth: b.innerRadius, cornerHeight: b.innerRadius, transform: nil)
+        // Core Animation's radius is about half Core Graphics' blur.
+        frameLayer.shadowOpacity = Float(0.5 * b.shadow)
+        frameLayer.shadowRadius = 20 * b.shadow
+        frameLayer.shadowOffset = CGSize(width: 0, height: -10 * b.shadow)
     }
 
     override func updateTrackingAreas() {
