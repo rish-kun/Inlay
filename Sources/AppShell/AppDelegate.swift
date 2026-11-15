@@ -27,6 +27,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
         coordinator?.hotkeys = hotkeys
         ThumbnailPanel.prepare()
+        // The card never takes key focus; it holds Return and Esc as hot keys while it wants them.
+        ThumbnailPanel.keyGrab = ThumbnailKeyGrab(
+            grab: { [weak self] code, action in self?.hotkeys.registerTemporary(keyCode: code, action) },
+            release: { [weak self] id in self?.hotkeys.unregisterTemporary(id) })
         warmUpCapture()
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in

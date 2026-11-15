@@ -64,16 +64,36 @@ private let card = CGSize(width: 202, height: 180)
     #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 1686, height: 970), in: mw) == mw)
 }
 
+@MainActor @Test func sliversKeepAReadableShortSideAndShowTheirStart() {
+    // 2800x260: plain fitting gives 186x17; it's shown 36 tall instead, from its left edge, letterboxed.
+    let wideCard = ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260))
+    let well = ThumbnailView.wellRect(cardSize: wideCard)
+    let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 2800, height: 260), in: well)
+    #expect(wide.height == 36 && wide.minX == well.minX && wide.width > well.width)
+    #expect(abs(wide.midY - well.midY) <= 1)
+    #expect(abs(wide.width / wide.height - 2800 / 260) < 0.1)
+    // 200x4000: 8 pt wide when fitted; shown 36 wide from its top, centred across.
+    let tallCard = ThumbnailView.cardSize(forImage: CGSize(width: 200, height: 4000))
+    let tw = ThumbnailView.wellRect(cardSize: tallCard)
+    let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 200, height: 4000), in: tw)
+    #expect(tall.width == 36 && tall.maxY == tw.maxY && tall.height > tw.height && abs(tall.midX - tw.midX) <= 1)
+    // Just above the minimum: plain aspect-fit, nothing cropped.
+    let fine = ThumbnailView.fittedRect(forImage: CGSize(width: 1000, height: 200), in: well)
+    #expect(fine.width == well.width && fine.height >= 36 && fine.height < well.height)
+    // A well shorter than the minimum caps the short side at the well.
+    let low = ThumbnailView.fittedRect(forImage: CGSize(width: 9000, height: 10), in: CGRect(x: 0, y: 0, width: 186, height: 20))
+    #expect(low.height == 20 && low.minX == 0)
+}
+
 // MARK: - Input
 
-@MainActor @Test func keysMapToActions() {
-    #expect(ThumbnailView.action(forKey: 36, characters: "\r", command: false) == .edit)
-    #expect(ThumbnailView.action(forKey: 76, characters: "\u{3}", command: false) == .edit)
-    #expect(ThumbnailView.action(forKey: 53, characters: "\u{1b}", command: false) == .close)
-    #expect(ThumbnailView.action(forKey: 8, characters: "c", command: true) == .copy)
-    #expect(ThumbnailView.action(forKey: 1, characters: "s", command: true) == .save)
-    #expect(ThumbnailView.action(forKey: 8, characters: "c", command: false) == nil)
-    #expect(ThumbnailView.action(forKey: 36, characters: "\r", command: true) == nil)
+@MainActor @Test func onlyReturnEnterAndEscAreTheCards() {
+    #expect(ThumbnailView.action(forKey: 36) == .edit)
+    #expect(ThumbnailView.action(forKey: 76) == .edit)
+    #expect(ThumbnailView.action(forKey: 53) == .close)
+    // Everything else (⌘C, ⌘V, letters, Tab) belongs to the app the user is in.
+    for code: UInt16 in [8, 9, 0, 1, 48, 49, 51] { #expect(ThumbnailView.action(forKey: code) == nil) }
+    #expect(ThumbnailPanel.keyCodes.allSatisfy { ThumbnailView.action(forKey: $0) != nil })
 }
 
 @MainActor private func mouse(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
@@ -120,25 +140,40 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got.isEmpty)
 }
 
-@MainActor @Test func longPressEditsOnceWithoutWaitingForMouseUp() async {
+@MainActor @Test func longPressShowsPressedAndEditsOnRelease() async {
     let (view, p) = makeView()
     var got: [ThumbnailView.Action] = []
     view.onAction = { got.append($0) }
-    let start = ContinuousClock.now
     view.mouseDown(with: mouse(.leftMouseDown, p))
-    #expect(got.isEmpty)
-    while got.isEmpty, ContinuousClock.now - start < .seconds(5) { try? await Task.sleep(for: .milliseconds(20)) }
-    #expect(got == [.edit] && ContinuousClock.now - start >= .milliseconds(350))
+    #expect(view.isPressed)
+    try? await Task.sleep(for: .milliseconds(450))
+    #expect(got.isEmpty && view.isPressed)
     view.mouseUp(with: mouse(.leftMouseUp, p))
-    #expect(got == [.edit])
+    #expect(got == [.edit] && !view.isPressed)
 }
 
-@MainActor @Test func dismissStopsAPendingLongPress() async {
+@MainActor @Test func pressPauseThenDragStillDragsOut() async {
+    // The round-1 bug: holding past the long-press delay opened the editor before the drag began.
+    let (view, p) = makeView()
+    var got: [ThumbnailView.Action] = []
+    var drags = 0
+    view.onAction = { got.append($0) }
+    view.onDragOut = { _ in drags += 1 }
+    view.mouseDown(with: mouse(.leftMouseDown, p))
+    try? await Task.sleep(for: .milliseconds(450))
+    view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 12, y: p.y)))
+    #expect(drags == 1 && !view.isPressed)
+    view.mouseUp(with: mouse(.leftMouseUp, CGPoint(x: p.x + 12, y: p.y)))
+    #expect(got.isEmpty)
+}
+
+@MainActor @Test func dismissForgetsAPress() {
     let (view, p) = makeView()
     var got: [ThumbnailView.Action] = []
     view.onAction = { got.append($0) }
     view.mouseDown(with: mouse(.leftMouseDown, p))
     view.endPress()
-    try? await Task.sleep(for: .milliseconds(450))
+    #expect(!view.isPressed)
+    view.mouseUp(with: mouse(.leftMouseUp, p))
     #expect(got.isEmpty)
 }

@@ -30,24 +30,54 @@ public struct ThumbnailActions {
     }
 }
 
-/// Borderless and non-activating, yet able to become key: the card takes Enter, Esc, ⌘C and
-/// ⌘S without bringing Snapline forward until the editor opens.
+/// Grabs a key system-wide and lets it go again, without key focus. AppShell backs it with
+/// Carbon hot keys (no permission needed); without one the card works by pointer alone.
+public struct ThumbnailKeyGrab {
+    /// Returns an id for `release`, or nil when another app holds the key.
+    public var grab: @MainActor (_ keyCode: UInt32, _ action: @escaping @MainActor () -> Void) -> UInt32?
+    public var release: @MainActor (_ id: UInt32) -> Void
+    public init(grab: @escaping @MainActor (UInt32, @escaping @MainActor () -> Void) -> UInt32?,
+                release: @escaping @MainActor (UInt32) -> Void) {
+        self.grab = grab
+        self.release = release
+    }
+}
+
+/// Borderless, non-activating and never key. The window server sends every keystroke to the key
+/// window, so a key card would swallow typing meant for the app underneath, and nothing short of
+/// posting synthetic events can hand a keystroke on. Return and Esc reach the card as hot keys.
 private final class ThumbnailWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-/// The floating post-capture card: click, long-press or Enter to edit, drag the image out,
-/// or use its buttons.
+/// The floating post-capture card: click (or press and release) to edit, drag the image out,
+/// use its buttons, or press Return to edit and Esc to close.
 @MainActor
 public final class ThumbnailPanel {
     private static var current: ThumbnailPanel?
     /// One window, built ahead of time and reused: creating it on mouse-up cost up to 30 ms.
     private static var window: ThumbnailWindow?
+    /// How Return and Esc are grabbed; set once at launch.
+    public static var keyGrab: ThumbnailKeyGrab?
+    /// Return, keypad Enter and Esc.
+    static let keyCodes: [UInt16] = [36, 76, 53]
+    /// How long after a capture Return and Esc stay with the card while the pointer is elsewhere.
+    static let keyClaim: Duration = .seconds(4)
 
     private let panel: NSPanel
-    private var monitor: Any?
+    private let hide: ThumbnailHide
     private let actions: ThumbnailActions
+    private var monitors: [Any] = []
+    private var typingMonitor: Any?
+    private var appObserver: NSObjectProtocol?
+    private var watcher: Task<Void, Never>?
+    private var grabbed: [UInt32] = []
+    /// Right after the capture Return and Esc belong to the card, until a click elsewhere, a switch
+    /// to another app, a keystroke for another app (seen only with Accessibility access) or `keyClaim`.
+    private var fresh = true
+    /// While the pointer is over the card they belong to it again.
+    private var hovered = false
 
     /// `anchor`: where the selection ended (global AppKit points); the card appears beside it.
     /// Without one it goes to the bottom right of the screen under the pointer.
@@ -80,13 +110,18 @@ public final class ThumbnailPanel {
     static var currentView: ThumbnailView? { current?.panel.contentView as? ThumbnailView }
 
     #if SNAPLINE_SELFTEST
-    /// Self-test: the card's window, and a key press delivered to the card.
+    /// Self-test: the card's window.
     public static var windowForSelfTest: NSWindow? { current?.panel }
-    public static func injectKeyForSelfTest(_ keyCode: UInt16) {
-        currentView?.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-                                                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                                                    keyCode: keyCode)!)
-    }
+    /// Self-test: Return or Esc, through the same path as the hot key.
+    public static func injectKeyForSelfTest(_ keyCode: UInt16) { current?.keyPressed(keyCode) }
+    /// Self-test: the image's pressed state.
+    public static func pressForSelfTest(_ on: Bool) { currentView?.setPressed(on) }
+    /// Self-test: how many of Return, Enter and Esc the card holds as hot keys right now.
+    public static var grabbedKeyCountForSelfTest: Int { current?.grabbed.count ?? 0 }
+    /// Self-test: how many keys the card asks for.
+    public static var keyCodeCount: Int { keyCodes.count }
+    /// Self-test: card actions run so far, to show a stray key ran none.
+    public private(set) static var actionsPerformedForSelfTest = 0
     #endif
 
     public static func dismiss() {
@@ -98,6 +133,7 @@ public final class ThumbnailPanel {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail init")
         #endif
+        self.hide = hide
         self.actions = actions
         let imageSize = CGSize(width: image.width, height: image.height)
         let size = ThumbnailView.cardSize(forImage: imageSize)
@@ -113,6 +149,10 @@ public final class ThumbnailPanel {
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
         }
         view.onAction = { [weak self] action in self?.perform(action) }
+        view.onHover = { [weak self] inside in
+            self?.hovered = inside
+            self?.updateKeyGrab()
+        }
         panel.contentView = view
 
         let point = anchor ?? NSEvent.mouseLocation
@@ -121,23 +161,90 @@ public final class ThumbnailPanel {
         let origin = anchor.map { ThumbnailPlacement.origin(at: $0, size: size, visibleFrame: vf) }
             ?? ThumbnailPlacement.corner(size: size, visibleFrame: vf)
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
-        // No fade: the card is there the moment the selection ends, as in Shottr.
+        // No fade: the card is there the moment the selection ends, as in Shottr. It never becomes
+        // key, so the app the user was in keeps the keyboard.
         panel.orderFrontRegardless()
-        panel.makeKey()
-        panel.makeFirstResponder(view)
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail ordered front")
         #endif
+        updateKeyGrab()   // Return and Esc work from the first frame
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("thumbnail keys grabbed")
+        #endif
+        // The monitors cost 10–25 ms, so they're set up once the card's first frame is out (the
+        // sleep takes the run loop past its commit); then the fresh claim runs out.
+        watcher = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1))
+            guard !Task.isCancelled else { return }
+            self?.watchForElsewhere()
+            try? await Task.sleep(for: Self.keyClaim)
+            guard !Task.isCancelled else { return }
+            self?.endFreshClaim()
+        }
+    }
 
-        if hide == .auto {
-            // Only while the thumbnail is visible; removed on dismiss (nothing runs when idle).
-            monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
-                MainActor.assumeIsolated { ThumbnailPanel.dismiss() }
+    /// Clicks elsewhere (auto-hide, or the end of the fresh key claim), app switches and, with
+    /// Accessibility access, typing for another app. All of it goes away with the card.
+    private func watchForElsewhere() {
+        #if SNAPLINE_SELFTEST
+        defer { FlowTrace.mark("thumbnail monitors on") }
+        #endif
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.clickedElsewhere() }
+        }) { monitors.append(m) }
+        // Clicks in Snapline's own windows (editor, Settings) never reach a global monitor.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                if let self, event.window !== self.panel { self.clickedElsewhere() }
+            }
+            return event
+        }) { monitors.append(m) }
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endFreshClaim() }
+        }
+        // A key monitor sees nothing without Accessibility access, so it's only added with it. It
+        // reads key codes, never characters, and goes away when the fresh claim ends.
+        if fresh, AXIsProcessTrusted() {
+            typingMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+                guard !plain || ThumbnailView.action(forKey: event.keyCode) == nil else { return }
+                MainActor.assumeIsolated { self?.endFreshClaim() }
             }
         }
     }
 
+    private func clickedElsewhere() {
+        if hide == .auto { Self.dismiss() } else { endFreshClaim() }
+    }
+
+    private func endFreshClaim() {
+        guard fresh else { return }
+        fresh = false
+        if let typingMonitor { NSEvent.removeMonitor(typingMonitor) }
+        typingMonitor = nil
+        updateKeyGrab()
+    }
+
+    /// Holds Return, Enter and Esc while the card wants them, and lets them go otherwise.
+    private func updateKeyGrab() {
+        let want = fresh || hovered
+        if want, grabbed.isEmpty, let g = Self.keyGrab {
+            grabbed = Self.keyCodes.compactMap { code in g.grab(UInt32(code)) { [weak self] in self?.keyPressed(code) } }
+        } else if !want, !grabbed.isEmpty {
+            grabbed.forEach { Self.keyGrab?.release($0) }
+            grabbed = []
+        }
+    }
+
+    private func keyPressed(_ code: UInt16) {
+        if let action = ThumbnailView.action(forKey: code) { perform(action) }
+    }
+
     private func perform(_ action: ThumbnailView.Action) {
+        #if SNAPLINE_SELFTEST
+        Self.actionsPerformedForSelfTest += 1
+        #endif
         switch action {
         case .edit: Self.dismiss(); actions.edit()
         case .copy: actions.copy()
@@ -149,12 +256,20 @@ public final class ThumbnailPanel {
     }
 
     private func tearDown() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        watcher?.cancel()
+        watcher = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        if let appObserver { NSWorkspace.shared.notificationCenter.removeObserver(appObserver) }
+        appObserver = nil
+        endFreshClaim()
+        hovered = false
+        updateKeyGrab()
         if let view = panel.contentView as? ThumbnailView {
             view.endPress()
             view.onAction = nil
             view.onDragOut = nil
+            view.onHover = nil
         }
         panel.orderOut(nil)
         panel.contentView = nil
@@ -168,10 +283,14 @@ final class ThumbnailView: NSView {
     enum Action { case edit, copy, save, ocr, pin, close }
     var onAction: ((Action) -> Void)?
     var onDragOut: ((NSEvent) -> Void)?
+    /// The pointer entered (true) or left (false) the card.
+    var onHover: ((Bool) -> Void)?
     private let well = CALayer()
     private let imageLayer = CALayer()
+    /// Darkens the image while it's held down.
+    private let pressShade = CALayer()
     private var mouseDownEvent: NSEvent?
-    private var longPress: Task<Void, Never>?
+    private(set) var isPressed = false
 
     // Shottr's card: about 202 pt wide, an 8 pt inset, buttons on a 32 pt pitch.
     static let width: CGFloat = 202
@@ -181,8 +300,9 @@ final class ThumbnailView: NSView {
     static let wellRadius: CGFloat = 6
     static let minWellHeight: CGFloat = 72
     static let maxWellHeight: CGFloat = 160
+    /// A very wide or tall capture's short side is shown at least this big; the well crops the rest.
+    static let minImageSide: CGFloat = 36
     static let dragThreshold: CGFloat = 4
-    static let longPressDelay: Duration = .milliseconds(350)
 
     /// Card size for an image: fixed width; the well follows the image's aspect within a sensible range.
     static func cardSize(forImage s: CGSize) -> NSSize {
@@ -195,21 +315,31 @@ final class ThumbnailView: NSView {
         CGRect(x: inset, y: buttonRow, width: cardSize.width - inset * 2, height: cardSize.height - buttonRow - inset)
     }
 
-    /// The image fitted (aspect kept, centred) into `well`; the whole well when it's within a point of filling it.
+    /// The image fitted (aspect kept, centred) into `well`; the whole well when it's within a point
+    /// of filling it. A sliver too thin to read keeps `minImageSide` on its short side and shows its
+    /// start (left or top), overhanging the well, which clips it.
     static func fittedRect(forImage s: CGSize, in well: CGRect) -> CGRect {
-        let k = min(well.width / max(s.width, 1), well.height / max(s.height, 1))
-        let w = s.width * k, h = s.height * k
+        let sw = max(s.width, 1), sh = max(s.height, 1)
+        let k = min(well.width / sw, well.height / sh)
+        let w = sw * k, h = sh * k
         if well.width - w < 1, well.height - h < 1 { return well }
+        if h < min(minImageSide, well.height) {
+            let side = min(minImageSide, well.height)
+            return CGRect(x: well.minX, y: well.midY - side / 2, width: sw * side / sh, height: side).integral
+        }
+        if w < min(minImageSide, well.width) {
+            let side = min(minImageSide, well.width), tall = sh * side / sw
+            return CGRect(x: well.midX - side / 2, y: well.maxY - tall, width: side, height: tall).integral
+        }
         return CGRect(x: well.midX - w / 2, y: well.midY - h / 2, width: w, height: h).integral
     }
 
-    /// Enter edits, Esc closes, ⌘C copies, ⌘S saves.
-    static func action(forKey code: UInt16, characters: String?, command: Bool) -> Action? {
-        if command { return characters == "c" ? .copy : characters == "s" ? .save : nil }
+    /// Return and keypad Enter edit, Esc closes.
+    static func action(forKey code: UInt16) -> Action? {
         switch code {
-        case 36, 76: return .edit
-        case 53: return .close
-        default: return nil
+        case 36, 76: .edit
+        case 53: .close
+        default: nil
         }
     }
 
@@ -238,6 +368,10 @@ final class ThumbnailView: NSView {
         imageLayer.contentsGravity = .resize
         imageLayer.minificationFilter = .trilinear
         well.addSublayer(imageLayer)
+        pressShade.frame = CGRect(origin: .zero, size: wellFrame.size)
+        pressShade.backgroundColor = NSColor(white: 0, alpha: 0.3).cgColor
+        pressShade.isHidden = true
+        well.addSublayer(pressShade)
 
         let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save),
                                                (.ocr, "Recognize Text/QR", .ocr), (.pin, "Pin to Screen", .pin)]
@@ -270,27 +404,28 @@ final class ThumbnailView: NSView {
     let closeBadge = SLIconButton(icon: .close, toolTip: "Close", side: 18, iconSide: 10)
     private let badge = NSView()
 
-    override func mouseEntered(with event: NSEvent) { badge.isHidden = false }
-    override func mouseExited(with event: NSEvent) { badge.isHidden = true }
+    override func mouseEntered(with event: NSEvent) {
+        badge.isHidden = false
+        onHover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        badge.isHidden = true
+        onHover?(false)
+    }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { false }
-    override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    // MARK: - Pointer: click or long-press edits, a drag past the threshold drags the file out
+    // MARK: - Pointer: a click, or a press held and released in place, edits; a drag drags the file out
 
     override func mouseDown(with event: NSEvent) {
         endPress()
         guard wellRect.contains(convert(event.locationInWindow, from: nil)) else { return }
         mouseDownEvent = event
-        longPress = Task { [weak self] in
-            try? await Task.sleep(for: Self.longPressDelay)
-            guard let self, !Task.isCancelled, mouseDownEvent != nil else { return }
-            endPress()
-            onAction?(.edit)
-        }
+        setPressed(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -308,24 +443,18 @@ final class ThumbnailView: NSView {
         if pressed { onAction?(.edit) }
     }
 
-    /// Forgets the press in progress and stops its long-press wait.
+    /// Forgets the press in progress.
     func endPress() {
-        longPress?.cancel()
-        longPress = nil
         mouseDownEvent = nil
+        setPressed(false)
     }
 
-    // MARK: - Keys
-
-    override func keyDown(with event: NSEvent) {
-        if let a = Self.action(forKey: event.keyCode, characters: event.charactersIgnoringModifiers, command: false) { onAction?(a) }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard mods == .command, let a = Self.action(forKey: event.keyCode, characters: event.charactersIgnoringModifiers?.lowercased(), command: true)
-        else { return super.performKeyEquivalent(with: event) }
-        onAction?(a)
-        return true
+    func setPressed(_ on: Bool) {
+        guard on != isPressed else { return }
+        isPressed = on
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pressShade.isHidden = !on
+        CATransaction.commit()
     }
 }

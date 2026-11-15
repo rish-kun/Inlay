@@ -401,6 +401,7 @@ extension AppDelegate {
                 }
             }
             let fp0 = Self.footprintMB(), cpu0 = cpuMs()
+            let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
             FlowTrace.begin()
             FlowTrace.mark(String(format: "trigger (footprint %.0f MB), after area capture: %@", fp0, viaCard ? "thumbnail" : "editor"))
             let flow = Task { await coordinator!.perform(.area, triggeredAt: .now) }
@@ -431,6 +432,7 @@ extension AppDelegate {
             FlowTrace.mark("perform returned")
             if viaCard {
                 try? await Task.sleep(for: .milliseconds(500))
+                FlowTrace.mark(Self.cardKeyCheck(frontmostBefore: frontmost))
                 FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via self-test hook", Self.footprintMB()))
                 ThumbnailPanel.injectKeyForSelfTest(36)
             }
@@ -443,6 +445,31 @@ extension AppDelegate {
             for w in NSApp.windows where w.isVisible { w.close() }
             exit(0)
         }
+    }
+
+    /// The card and the keyboard, with the card up. Proves, inside Snapline: the card isn't key and
+    /// refuses key even when asked (as a click would ask), Snapline has no key window at all, Return,
+    /// Enter and Esc are held as hot keys, and a stray key sent through `NSApp.sendEvent` runs no
+    /// card action and leaves the card up. It can't prove the other app received the key: that
+    /// needs a second app and posted events. It rests on the window server's rule that keystrokes
+    /// go only to the key window, which no Snapline window is.
+    static func cardKeyCheck(frontmostBefore: pid_t?) -> String {
+        guard let card = ThumbnailPanel.windowForSelfTest else { return "card-keys FAIL: no card" }
+        let keyAtShow = card.isKeyWindow
+        card.makeKey()
+        let keyWhenAsked = card.isKeyWindow
+        let ran = ThumbnailPanel.actionsPerformedForSelfTest
+        let stray = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: card.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                                     isARepeat: false, keyCode: 0)!
+        NSApp.sendEvent(stray)
+        let actedOn = ThumbnailPanel.actionsPerformedForSelfTest != ran || !ThumbnailPanel.isShowing
+        let held = ThumbnailPanel.grabbedKeyCountForSelfTest
+        let pass = !keyAtShow && !keyWhenAsked && NSApp.keyWindow == nil && held == ThumbnailPanel.keyCodeCount && !actedOn
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return "card-keys \(pass ? "PASS" : "FAIL"): key=\(keyAtShow) key-after-makeKey=\(keyWhenAsked) "
+            + "snapline-key-window=\(NSApp.keyWindow == nil ? "none" : "SOME") hotkeys-held=\(held)/\(ThumbnailPanel.keyCodeCount) "
+            + "stray-key-acted-on=\(actedOn) frontmost-unchanged=\(front == frontmostBefore) snapline-active=\(NSApp.isActive)"
     }
 
     /// `--overlay-selftest`: opens and cancels the overlay 5 times, prints latencies, exits.

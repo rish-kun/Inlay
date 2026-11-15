@@ -73,16 +73,22 @@ extension AppDelegate {
                 ("thumbnail-bottomright", CGPoint(x: vf.maxX - 30, y: vf.minY + 30), 1686, 970),
                 ("thumbnail-tall", CGPoint(x: vf.midX, y: vf.midY), 700, 2600),
                 ("thumbnail-wide", CGPoint(x: vf.midX, y: vf.midY), 2800, 260),
+                ("thumbnail-ultrawide", CGPoint(x: vf.midX, y: vf.midY), 4000, 120),
+                ("thumbnail-ultratall", CGPoint(x: vf.midX, y: vf.midY), 200, 4000),
+                ("thumbnail-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
             ]
+            // Screenshots only: don't hold the user's Return and Esc while they're taken.
+            ThumbnailPanel.keyGrab = nil
             for (name, end, w, h) in ends {
                 ThumbnailPanel.show(image: Self.mockUI(width: w, height: h), scale: scale, anchor: end, hide: .manual, fileName: { "x" },
                                     actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+                if name == "thumbnail-pressed" { ThumbnailPanel.pressForSelfTest(true) }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
                 let f = thumb.frame
                 let onScreen = vf.contains(f) ? "inside visible frame" : "OUTSIDE visible frame"
                 let pointer = end.map { f.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
-                note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer)")
+                note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer) key=\(thumb.isKeyWindow)")
                 if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false) {
                     write(t, "\(name).png")
                 }
