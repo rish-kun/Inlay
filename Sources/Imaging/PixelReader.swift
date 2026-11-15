@@ -15,12 +15,26 @@ public enum PixelReader {
 
     /// Row-major pixels from the top-left of `pixelRect` (top-left origin), converted to sRGB.
     /// The rect is clamped to the image; an empty intersection returns `[]`.
-    public static func sample(_ image: CGImage, pixelRect: CGRect) -> [RGBA8] {
+    /// With `convertToSRGB` false, values are in the image's own RGB space.
+    public static func sample(_ image: CGImage, pixelRect: CGRect, convertToSRGB: Bool = true) -> [RGBA8] {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let rect = pixelRect.integral.intersection(bounds)
         guard !rect.isNull, rect.width >= 1, rect.height >= 1,
               let cropped = image.cropping(to: rect) else { return [] }
-        return draw(cropped, width: Int(rect.width), height: Int(rect.height), interpolation: .none)
+        return draw(cropped, width: Int(rect.width), height: Int(rect.height), interpolation: .none,
+                    space: convertToSRGB ? sRGB : rgbColorSpace(for: image))
+    }
+
+    /// `pixelRect` scaled down (never up) to fit `maxSide`: averaged when `smooth`, else
+    /// nearest-neighbour (exact colours).
+    public static func sample(_ image: CGImage, pixelRect: CGRect, fitting maxSide: Int, smooth: Bool = true, convertToSRGB: Bool = true) -> [RGBA8] {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let rect = pixelRect.integral.intersection(bounds)
+        guard !rect.isNull, rect.width >= 1, rect.height >= 1, maxSide > 0,
+              let cropped = image.cropping(to: rect) else { return [] }
+        let k = min(1, CGFloat(maxSide) / max(rect.width, rect.height))
+        let w = max(1, Int((rect.width * k).rounded())), h = max(1, Int((rect.height * k).rounded()))
+        return draw(cropped, width: w, height: h, interpolation: smooth ? .high : .none, space: convertToSRGB ? sRGB : rgbColorSpace(for: image))
     }
 
     public static func color(_ image: CGImage, at pixel: CGPoint) -> RGBA8? {
@@ -31,14 +45,14 @@ public enum PixelReader {
     /// The whole image scaled to `size`×`size` with nearest-neighbour sampling.
     public static func downsample(_ image: CGImage, to size: Int) -> [RGBA8] {
         guard size > 0 else { return [] }
-        return draw(image, width: size, height: size, interpolation: .none)
+        return draw(image, width: size, height: size, interpolation: .none, space: sRGB)
     }
 
-    private static func draw(_ image: CGImage, width: Int, height: Int, interpolation: CGInterpolationQuality) -> [RGBA8] {
+    private static func draw(_ image: CGImage, width: Int, height: Int, interpolation: CGInterpolationQuality, space: CGColorSpace) -> [RGBA8] {
         var buffer = [UInt8](repeating: 0, count: width * height * 4)
         let ok = buffer.withUnsafeMutableBytes { raw -> Bool in
             guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: width * 4, space: sRGB,
+                                      bytesPerRow: width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.interpolationQuality = interpolation
             ctx.setBlendMode(.copy)

@@ -36,7 +36,7 @@ public final class SLWordmark: NSView {
 /// ("#1E1E1E" / "Tab to copy", "3164×1888px" / "Image size", "80%" / "Zoom").
 public final class SLInfoItem: NSView {
     public var value: String { didSet { if value != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    public let caption: String
+    public var caption: String { didSet { if caption != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
 
     public init(value: String = "", caption: String) {
         self.value = value

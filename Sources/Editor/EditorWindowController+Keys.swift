@@ -5,13 +5,28 @@ import Imaging
 extension EditorWindowController {
     /// Canvas keys: Tab copies the hex colour under the cursor; Shottr's tool letters;
     /// Delete removes the selection; Return applies a pending crop; Esc clears crop/selection.
+    /// Puts `c` on the clipboard in the user's colour format and says so.
+    func copyColor(_ c: RGBA8?) {
+        guard let c else { return }
+        let text = preferences.colorFormat.string(c)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        Toast.show("Copied \(text)")
+    }
+
     func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
         switch event.keyCode {
         case 48 where mods.isEmpty:
-            guard let c = hoverColor else { return true }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(ColorFormat.hex.string(c), forType: .string)
+            copyColor(hoverColor)
+            return true
+        case 48 where mods == .shift:
+            // Shift-Tab: the darkest colour near the pointer — the text colour.
+            copyColor(hoverPoint.flatMap { ColorTools.darkest(baseImage, around: $0, convertToSRGB: preferences.convertToSRGB) })
+            return true
+        case 8 where mods.isEmpty && currentTool == .crop && pendingCrop != nil:
+            // C in Select & Crop with a selection: its average colour (otherwise C is Counter).
+            copyColor(pendingCrop.flatMap { ColorTools.average(baseImage, in: $0, convertToSRGB: preferences.convertToSRGB) })
             return true
         case 51, 117:
             delete(nil)

@@ -213,3 +213,22 @@ import Imaging
     // The rectangle is now part of the image.
     #expect(PixelReader.color(e.baseImage, at: CGPoint(x: 10, y: 30))?.g ?? 255 < 100)
 }
+
+@Test @MainActor func colorKeysCopyInTheChosenFormat() {
+    _ = NSApplication.shared
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    let e = EditorWindowController(image: TestImages.panels(), scale: 1,
+                                   preferences: EditorPreferences(colorFormat: .rgb),
+                                   actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+    e.canvas.onHover?(CGPoint(x: 100, y: 70))
+    #expect(key(e, 48, "\t"))
+    #expect(NSPasteboard.general.string(forType: .string) == "48, 52, 60")
+    // C in Select & Crop with a selection copies its average; the contrast readout appears.
+    drag(e, CGPoint(x: 20, y: 20), CGPoint(x: 100, y: 100))      // part panel, part page (no edges to snap to)
+    #expect(!e.topBar.contrastInfo.isHidden)
+    #expect(key(e, 8, "c") && e.currentTool == .crop)
+    #expect(NSPasteboard.general.string(forType: .string)?.hasPrefix("1") == true)
+    e.setPendingCrop(nil)
+    #expect(e.topBar.contrastInfo.isHidden)
+    #expect(key(e, 8, "c") && e.currentTool == .counter)
+}

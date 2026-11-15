@@ -44,6 +44,15 @@ public final class Settings {
     public var saveFormat: SaveFormat { get { raw("saveFormat", .auto) } set { set(newValue.rawValue, "saveFormat") } }
     public var captureCursor: CaptureCursor { get { raw("captureCursor", .exclude) } set { set(newValue.rawValue, "captureCursor") } }
     public var windowBackground: WindowBackground { get { raw("windowBackground", .transparent) } set { set(newValue.rawValue, "windowBackground") } }
+    /// Format for colours copied in the editor (Tab, Shift-Tab, C).
+    public var colorFormat: ColorFormat { get { raw("colorFormat", .hex) } set { set(newValue.rawValue, "colorFormat") } }
+    public var contrastMode: ContrastMode { get { raw("contrastMode", .wcag) } set { set(newValue.rawValue, "contrastMode") } }
+    public var convertToSRGB: Bool { get { bool("convertToSRGB", true) } set { set(newValue, "convertToSRGB") } }
+
+    /// What the editor needs to know from these settings.
+    public var editorPreferences: EditorPreferences {
+        EditorPreferences(escCopies: escCopies, colorFormat: colorFormat, contrastMode: contrastMode, convertToSRGB: convertToSRGB)
+    }
 
     public var fileNameTemplate: String {
         get { defaults.string(forKey: "fileNameTemplate") ?? "SCR-%Y%m%d-%T" }

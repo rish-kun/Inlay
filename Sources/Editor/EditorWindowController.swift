@@ -29,6 +29,24 @@ public struct EditorActions {
     }
 }
 
+/// The settings the editor follows, from the app's preferences.
+public struct EditorPreferences: Sendable {
+    /// Esc copies the image before closing.
+    public var escCopies: Bool
+    /// How Tab / Shift-Tab / C put colours on the clipboard.
+    public var colorFormat: ColorFormat
+    public var contrastMode: ContrastMode
+    /// Colours are read in sRGB (else in the capture's own colour space).
+    public var convertToSRGB: Bool
+
+    public init(escCopies: Bool = true, colorFormat: ColorFormat = .hex, contrastMode: ContrastMode = .wcag, convertToSRGB: Bool = true) {
+        self.escCopies = escCopies
+        self.colorFormat = colorFormat
+        self.contrastMode = contrastMode
+        self.convertToSRGB = convertToSRGB
+    }
+}
+
 /// Shottr-style editor: toolbar on top, canvas, contextual options bar at the bottom.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
@@ -44,7 +62,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
-    let escCopies: Bool
+    let preferences: EditorPreferences
+    var escCopies: Bool { preferences.escCopies }
     let actions: EditorActions
     let canvas: CanvasView
     let scrollView = NSScrollView()
@@ -54,6 +73,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var canvasToBar: NSLayoutConstraint?
     private var canvasToEdge: NSLayoutConstraint?
     var hoverColor: RGBA8?
+    /// The last image point under the pointer (for Shift-Tab's darkest-colour pick).
+    var hoverPoint: CGPoint?
     private var gesture: ToolController?
     var selectedID: UUID?
     var pendingCrop: CGRect?
@@ -78,10 +99,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private static let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private static var openCount = 0
 
-    public init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions) {
+    public convenience init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions) {
+        self.init(image: image, scale: scale, preferences: EditorPreferences(escCopies: escCopies), actions: actions)
+    }
+
+    public init(image: CGImage, scale: CGFloat, preferences: EditorPreferences, actions: EditorActions) {
         baseImage = image
         self.scale = scale
-        self.escCopies = escCopies
+        self.preferences = preferences
         self.actions = actions
         editorDocument = EditorDocument(imageSize: CGSize(width: image.width, height: image.height), scale: scale)
         canvas = CanvasView(image: image, scale: scale, assets: assets)
@@ -458,6 +483,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let clamped = r?.intersection(CGRect(origin: .zero, size: editorDocument.imageSize))
         pendingCrop = (clamped?.isNull ?? true) ? nil : clamped?.integral
         canvas.setCropOverlay(pendingCrop)
+        updateContrast()
+    }
+
+    /// Shottr's contrast readout: the selection box's text/background pair.
+    private func updateContrast() {
+        guard let r = pendingCrop,
+              let pair = ColorTools.dominantPair(baseImage, in: r, convertToSRGB: preferences.convertToSRGB) else {
+            topBar.setContrast(nil, mode: preferences.contrastMode)
+            return
+        }
+        topBar.setContrast(Contrast.label(text: pair.foreground, background: pair.background, mode: preferences.contrastMode),
+                           mode: preferences.contrastMode)
     }
 
     func commitCrop() {
@@ -491,7 +528,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } else {
             canvas.hoverCursor = nil
         }
-        hoverColor = PixelReader.color(baseImage, at: p)
+        hoverPoint = p
+        hoverColor = PixelReader.sample(baseImage, pixelRect: CGRect(x: p.x.rounded(.down), y: p.y.rounded(.down), width: 1, height: 1),
+                                        convertToSRGB: preferences.convertToSRGB).first
         updateInfo()
     }
 

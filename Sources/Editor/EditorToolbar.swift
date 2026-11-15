@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import Imaging
 import SnaplineUI
 
 /// The editor's top bar, laid out like Shottr's: wordmark · Copy | Save | Pin · drag-out
@@ -32,6 +33,8 @@ final class EditorToolbar {
     private let swatch = SLSwatch(color: .black, side: 22)
     let colorInfo = SLInfoItem(value: "#000000", caption: "Tab to copy")
     let sizeInfo = SLInfoItem(caption: "Image size")
+    /// Contrast inside the selection box; shown only while there is one.
+    let contrastInfo = SLInfoItem(caption: "WCAG contrast")
     let zoomInfo = SLInfoItem(caption: "Zoom")
 
     init() {
@@ -51,7 +54,8 @@ final class EditorToolbar {
 
     /// Installs the bar into `window` and returns it (for layout below it).
     func install(in window: NSWindow) -> SLTitleBar {
-        let info = NSStackView(views: [swatch, colorInfo, sizeInfo, zoomInfo])
+        contrastInfo.isHidden = true
+        let info = NSStackView(views: [swatch, colorInfo, contrastInfo, sizeInfo, zoomInfo])
         info.spacing = 24
         info.setCustomSpacing(6, after: swatch)
         // As the window narrows, the readouts give way: zoom first, then size, then colour.
@@ -74,6 +78,15 @@ final class EditorToolbar {
 
     func setEnabled(_ enabled: Bool, _ entry: ToolbarEntry) {
         if let i = Self.entries.firstIndex(of: entry) { tools.setEnabled(enabled, at: i) }
+    }
+
+    /// Shows `label` (e.g. "4.6:1") under the measure's name, or hides the readout.
+    func setContrast(_ label: String?, mode: ContrastMode) {
+        contrastInfo.isHidden = label == nil
+        if let label {
+            contrastInfo.value = label
+            contrastInfo.caption = mode == .wcag ? "WCAG contrast" : "APCA contrast"
+        }
     }
 
     /// Updates the readouts. A nil colour (cursor off the image) keeps the last one shown.

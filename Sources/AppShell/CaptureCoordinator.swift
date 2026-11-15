@@ -182,7 +182,7 @@ public final class CaptureCoordinator {
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
             })
-        let editor = EditorWindowController(image: image, scale: scale, escCopies: settings.escCopies, actions: actions)
+        let editor = EditorWindowController(image: image, scale: scale, preferences: settings.editorPreferences, actions: actions)
         let key = ObjectIdentifier(editor)
         editor.onClose = { [weak self] in self?.editors[key] = nil }
         editors[key] = editor
