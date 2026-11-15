@@ -35,16 +35,21 @@ extension AppDelegate {
             // Then the Backdrop bar (at the reference size, the minimum width and on the small
             // image), the longest options rows (Arrow, and Ruler's hint) at the minimum width, and
             // the reference image zoomed to 250% before picking Arrow (the window must not grow).
+            // Then the transitions: the small image through Backdrop → Arrow → Select (hiding the
+            // bar keeps the framed image's room), the reference at 250% with Arrow and then ⌘0
+            // (the window takes the bar's room back), and the minimum width at 1600% (the compact
+            // size and zoom readout, its slot fixed).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
-                         ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970)]
+                         ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
+                         ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow]
             for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 var extraNote = ""
-                if name == "narrow" || name == "minimum" || name.hasSuffix("-minimum"), let win = editor.window {
+                if name == "narrow" || name.hasSuffix("minimum"), let win = editor.window {
                     if name == "narrow" { editor.currentTool = .rectangle }
                     try? await Task.sleep(for: .milliseconds(100))
                     var f = win.frame
@@ -53,12 +58,25 @@ extension AppDelegate {
                     f.size.width = width
                     win.setFrame(f, display: true)
                 }
-                if name == "zoomed", let win = editor.window {
+                if name == "zoomed" || name == "zoomed-actual", let win = editor.window {
                     try? await Task.sleep(for: .milliseconds(100))
                     editor.zoomForSelfTest(2.5)
                     extraNote = String(format: " height-before-tool=%.0f", win.frame.height)
                 }
+                if name == "zoomed-minimum" { editor.zoomForSelfTest(16) }
                 if let tool = tools[name] { editor.currentTool = tool }
+                // Window heights step by step through a transition.
+                let steps: [(String, @MainActor () -> Void)] = switch name {
+                case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
+                                               ("select", { editor.currentTool = .crop })]
+                case "zoomed-actual": [("arrow-250%", { editor.currentTool = .arrow }), ("cmd-0", { editor.actualSizeForSelfTest() })]
+                default: []
+                }
+                for (label, step) in steps {
+                    step()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    extraNote += String(format: " %@=%.0f", label, editor.window?.frame.height ?? 0)
+                }
                 try? await Task.sleep(for: .milliseconds(700))
                 if let win = editor.window {
                     note("editor-\(name) image=\(w)x\(h)px frame=\(win.frame) content=\(win.contentLayoutRect.size) "

@@ -12,9 +12,12 @@ enum EditorWindowSizing {
     }
 
     /// The smallest editor window. Its width is a floor: the editor raises it to what its
-    /// toolbar needs for its core tools, the "…" button and the zoom readout (`EditorToolbar.minimumWidth`).
-    /// The height leaves a small capture room for the options bar.
-    static let minSize = CGSize(width: 400, height: 200)
+    /// toolbar needs for its core tools, the "…" button and the size and zoom readout
+    /// (`EditorToolbar.minimumWidth`). Its height is the 52 pt title bar over `minCanvasHeight`;
+    /// a bottom bar raises it by its own height (`minHeight`).
+    static let minSize = CGSize(width: 400, height: 52 + minCanvasHeight)
+    /// The least canvas height kept between the title bar and any bottom bar.
+    static let minCanvasHeight: CGFloat = 120
     /// Canvas padding around the image on every side.
     static let margin: CGFloat = 8
     /// The gap kept between the window and each edge of the visible frame.
@@ -59,6 +62,42 @@ enum EditorWindowSizing {
         if barHeight <= 0 || (userSized && needed > viewport + 0.5) { return 0 }
         let lack = needed - (viewport - barHeight)
         return min(max(0, (lack - 0.001).rounded(.up)), max(0, maxHeight - baseHeight))
+    }
+
+    /// The least height of a window with a `barHeight` bottom bar (0: none).
+    static func minHeight(titleHeight: CGFloat, barHeight: CGFloat) -> CGFloat {
+        titleHeight + barHeight + minCanvasHeight
+    }
+
+    /// A window's height split into what its document (the image, framed by any backdrop)
+    /// needs and what a bottom bar added; only `bar` is given back when the bar goes.
+    struct Height: Equatable {
+        var base: CGFloat
+        var bar: CGFloat
+        var total: CGFloat { base + bar }
+    }
+
+    /// The height for a window whose height without a bar is `base`, showing an image
+    /// `imageHeight` points tall on screen over a `barHeight` bottom bar (0: none), at most
+    /// `maxHeight` tall.
+    ///
+    /// The document's part follows the image unless the user zoomed or sized the window
+    /// (`userSized`): `refitDocument` (the image itself changed size, such as a backdrop going on
+    /// or off) sets it to what the image needs; otherwise it only grows to that, so hiding a bar
+    /// never leaves the image short of canvas. The bar's part is `barGrowth`, and the total
+    /// never goes below `minHeight`.
+    static func fittedHeight(base: CGFloat, imageHeight: CGFloat, barHeight: CGFloat, titleHeight: CGFloat, maxHeight: CGFloat,
+                             userSized: Bool, refitDocument: Bool = false, margin: CGFloat = margin) -> Height {
+        var b = base
+        if !userSized {
+            let floor = minHeight(titleHeight: titleHeight, barHeight: 0)
+            let document = min(max(maxHeight, floor), max(floor, (imageHeight + 2 * margin + titleHeight - 0.001).rounded(.up)))
+            b = refitDocument ? document : max(base, document)
+        }
+        let grown = b + barGrowth(baseHeight: b, imageHeight: imageHeight, barHeight: barHeight, titleHeight: titleHeight,
+                                  maxHeight: maxHeight, userSized: userSized, margin: margin)
+        let total = min(max(grown, minHeight(titleHeight: titleHeight, barHeight: barHeight)), max(b, maxHeight))
+        return Height(base: b, bar: total - b)
     }
 
     /// The zoom that shows a `canvas`-point image whole, with margins, in a window `width` wide
