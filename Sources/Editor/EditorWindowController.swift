@@ -249,7 +249,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let chrome = SLTheme.titleBarHeight + (optionsBar.isHidden ? 0 : OptionsBar.height) + (backdropBar.isHidden ? 0 : BackdropBar.height)
-        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible)
+        // The window may get no narrower than the toolbar's "…" and size and zoom readouts.
+        updateInfo()
+        let minSize = CGSize(width: max(EditorWindowSizing.minSize.width, topBar.minimumWidth), height: EditorWindowSizing.minSize.height)
+        window.minSize = minSize
+        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible, minSize: minSize)
         window.setFrame(layout.frame, display: false)
         topBar.fit(width: layout.frame.width)
         scrollView.magnification = layout.magnification
@@ -284,12 +288,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     #if SNAPLINE_SELFTEST
     /// Zoom and toolbar state, for the UX report.
     public var uxSummary: String {
-        String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readout-level=%d", scrollView.magnification,
-               topBar.inlineCount, topBar.overflowCount, topBar.readoutLevel)
+        let v = visibleImageRect
+        return String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readout-level=%d min-width=%.0f visible-image=(%.0f,%.0f %.0fx%.0f)",
+                      scrollView.magnification, topBar.inlineCount, topBar.overflowCount, topBar.readoutLevel,
+                      window?.minSize.width ?? 0, v.minX, v.minY, v.width, v.height)
     }
 
     /// Presses the toolbar's "…" button, for the UX snapshots.
     public func pressToolOverflow() { topBar.tools.press(at: topBar.inlineCount) }
+
+    /// Moves the open overflow menu's highlight as the ↓ key does, for the UX snapshots.
+    public func highlightNextOverflowRow() { topBar.overflowMenu?.moveHighlight(1) }
+
+    /// The canvas's visible rect in image points (top-left origin), for the UX report.
+    public var visibleImageRect: CGRect {
+        let v = scrollView.contentView.bounds.intersection(canvas.bounds)
+        return CGRect(x: v.minX, y: canvas.bounds.maxY - v.maxY, width: v.width, height: v.height).integral
+    }
     #endif
 
     public func windowDidResignKey(_ notification: Notification) {
@@ -757,8 +772,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 }
 
-/// Keeps a editorDocument smaller than the viewport centred.
+/// Keeps a document smaller than the viewport centred, and keeps the visible top-left corner
+/// of a larger one in place when the viewport resizes (a narrower window, the options bar
+/// showing); a plain clip view would hold the bottom-left and push the top out of view.
 final class CenteringClipView: NSClipView {
+    override func setFrameSize(_ newSize: NSSize) {
+        let old = bounds
+        super.setFrameSize(newSize)
+        guard old.width > 0, old.height > 0, documentView != nil else { return }
+        var r = bounds
+        r.origin = CGPoint(x: old.minX, y: old.maxY - r.height)
+        let origin = constrainBoundsRect(r).origin
+        guard origin != bounds.origin else { return }
+        scroll(to: origin)
+        (superview as? NSScrollView)?.reflectScrolledClipView(self)
+    }
+
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
         var r = super.constrainBoundsRect(proposed)
         guard let doc = documentView else { return r }

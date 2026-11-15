@@ -56,11 +56,13 @@ public enum SLTheme {
     public static let controlHeight: CGFloat = 24
     public static let segmentWidth: CGFloat = 30
     public static let bottomBarHeight: CGFloat = 48
-    public static let titleBarHeight: CGFloat = 42
+    /// The editor's top bar, as tall as Shottr's.
+    public static let titleBarHeight: CGFloat = 52
     public static let cornerRadius: CGFloat = 6
     public static let iconSize: CGFloat = 16
-    /// Editor toolbar buttons and their icons.
-    public static let toolbarItemWidth: CGFloat = 31
+    /// Editor toolbar buttons (Shottr's 32 pt pitch), their selection chip and their icons.
+    public static let toolbarItemWidth: CGFloat = 32
+    public static let toolbarChipSide: CGFloat = 30
     public static let toolbarIconSize: CGFloat = 18
 
     // MARK: Fonts

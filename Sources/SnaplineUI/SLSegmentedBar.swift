@@ -13,12 +13,9 @@ public final class SLSegmentedBar: SLControl {
     public struct Item: Sendable {
         public var icon: SLIcon
         public var toolTip: String
-        /// In a `.selectOne` bar, a momentary item acts as a button and never becomes selected.
-        public var momentary: Bool
-        public init(icon: SLIcon, toolTip: String, momentary: Bool = false) {
+        public init(icon: SLIcon, toolTip: String) {
             self.icon = icon
             self.toolTip = toolTip
-            self.momentary = momentary
         }
     }
 
@@ -48,7 +45,6 @@ public final class SLSegmentedBar: SLControl {
     public var selectedIndex: Int? { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
 
-    private var disabled = Set<Int>()
     private var hoverIndex: Int?
     private var pressedIndex: Int?
     private var hoverTracking: NSTrackingArea?
@@ -67,15 +63,8 @@ public final class SLSegmentedBar: SLControl {
     public required init?(coder: NSCoder) { fatalError("not used") }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: CGFloat(items.count) * itemWidth, height: look == .toolbar ? 28 : SLTheme.controlHeight)
+        NSSize(width: CGFloat(items.count) * itemWidth, height: look == .toolbar ? SLTheme.toolbarChipSide : SLTheme.controlHeight)
     }
-
-    public func setEnabled(_ enabled: Bool, at index: Int) {
-        if enabled { disabled.remove(index) } else { disabled.insert(index) }
-        needsDisplay = true
-    }
-
-    public func isEnabled(at index: Int) -> Bool { isEnabled && !disabled.contains(index) }
 
     public func index(at point: CGPoint) -> Int? {
         guard point.x >= 0, point.y >= 0, point.y <= max(bounds.height, SLTheme.controlHeight) else { return nil }
@@ -85,8 +74,8 @@ public final class SLSegmentedBar: SLControl {
 
     /// Activates a segment as if clicked.
     public func press(at index: Int) {
-        guard items.indices.contains(index), isEnabled(at: index) else { return }
-        if mode == .selectOne, !items[index].momentary { selectedIndex = index }
+        guard items.indices.contains(index), isEnabled else { return }
+        if mode == .selectOne { selectedIndex = index }
         onChange?(index)
     }
 
@@ -145,15 +134,16 @@ public final class SLSegmentedBar: SLControl {
             SLTheme.controlFill.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         }
+        let enabled = isEnabled, chipSide = SLTheme.toolbarChipSide
         for i in items.indices {
             let rect = rect(forItem: i)
-            let enabled = isEnabled(at: i)
-            let selected = mode == .selectOne && selectedIndex == i && !items[i].momentary
+            let selected = mode == .selectOne && selectedIndex == i
             if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
                 let chip = look == .toolbar
-                    ? CGRect(x: rect.midX - 14, y: rect.midY - 14, width: 28, height: 28).intersection(rect.insetBy(dx: 1, dy: 0))
+                    ? CGRect(x: rect.midX - chipSide / 2, y: rect.midY - chipSide / 2, width: chipSide, height: chipSide)
+                        .intersection(rect.insetBy(dx: 1, dy: 0))
                     : rect.insetBy(dx: selected ? 2 : 1, dy: selected ? 2 : 1)
-                let radius = look == .toolbar ? 6.5 : SLTheme.cornerRadius - (selected ? 2 : 1)
+                let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - (selected ? 2 : 1)
                 ctx.saveGState()
                 if selected, look == .grouped {
                     ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5, color: SLTheme.selectionShadow.cgColor)

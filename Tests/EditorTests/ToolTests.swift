@@ -33,7 +33,7 @@ import Testing
         case .pasteImage: "paste"
         }
     }
-    #expect(names == ["V", "A", "T", "ruler", "R", "H", "S", "D", "L", "B", "K", "C", "O", "M", "add", "paste"])
+    #expect(names == ["V", "A", "T", "ruler", "R", "H", "S", "D", "B", "L", "K", "C", "O", "M", "add", "paste"])
     // Every tool is reachable from the strip or its overflow.
     #expect(Tool.allCases.allSatisfy { EditorToolbar.entries.contains(.tool($0)) })
 }

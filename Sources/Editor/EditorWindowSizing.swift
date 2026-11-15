@@ -1,9 +1,9 @@
 import CoreGraphics
 
-/// Where the editor window opens and how far its image is zoomed, Shottr-style: the image
-/// at 100% when it fits in 90% of the screen (scaled to fit otherwise), the window hugging
-/// it with a small even margin, never below a modest minimum, centred on the screen's
-/// visible frame and always fully inside it.
+/// Where the editor window opens and how far its image is zoomed, Shottr-style: the image at
+/// 100% whenever that fits on the screen (scaled to fit otherwise), the window hugging it with
+/// a small even margin, never below a modest minimum, centred on the screen's visible frame
+/// and always fully inside it.
 enum EditorWindowSizing {
     struct Layout: Equatable {
         /// Window frame in screen coordinates (equal to the content rect: the title bar is drawn inside).
@@ -11,11 +11,14 @@ enum EditorWindowSizing {
         var magnification: CGFloat
     }
 
-    static let minSize = CGSize(width: 600, height: 240)
+    /// The smallest editor window. Its width is a floor: the editor raises it to what its
+    /// toolbar needs for the "…" button and the size and zoom readouts (`EditorToolbar.minimumWidth`).
+    /// The height leaves a small capture room for the options bar.
+    static let minSize = CGSize(width: 400, height: 200)
     /// Canvas padding around the image on every side.
     static let margin: CGFloat = 8
-    /// The share of the visible frame the window may take before the image is scaled down.
-    static let screenFraction: CGFloat = 0.9
+    /// The gap kept between the window and each edge of the visible frame.
+    static let screenInset: CGFloat = 12
 
     /// - Parameters:
     ///   - imageSize: the image in points (pixels ÷ backing scale).
@@ -23,8 +26,10 @@ enum EditorWindowSizing {
     ///   - visibleFrame: the visible frame of the screen the window opens on.
     static func layout(imageSize: CGSize, chromeHeight: CGFloat, visibleFrame: CGRect,
                        minSize: CGSize = minSize, margin: CGFloat = margin) -> Layout {
-        let maxW = (visibleFrame.width * screenFraction).rounded(.down)
-        let maxH = (visibleFrame.height * screenFraction).rounded(.down)
+        // The image shows at 100% when the whole window fits inside the inset visible frame;
+        // otherwise it scales down just enough to fit there (so the zoom never jumps below
+        // what the screen allows).
+        let maxW = max(1, visibleFrame.width - 2 * screenInset), maxH = max(1, visibleFrame.height - 2 * screenInset)
         let roomW = max(1, maxW - 2 * margin), roomH = max(1, maxH - chromeHeight - 2 * margin)
         let w = max(1, imageSize.width), h = max(1, imageSize.height)
         let magnification = min(1, roomW / w, roomH / h)

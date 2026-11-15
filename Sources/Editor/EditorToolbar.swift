@@ -5,8 +5,9 @@ import SnaplineUI
 
 /// The editor's compact top bar, laid out like Shottr's: Copy | Save | Pin · drag-out handle ·
 /// the main tools and a "…" button holding the rest … colour under the cursor, image size and
-/// zoom as two-line readouts. As the window narrows the readouts give way first, then more
-/// tools move into the overflow (see `fit`). Built from SnaplineUI controls in an `SLTitleBar`.
+/// zoom as two-line readouts. As the window narrows the colour readout gives way first, then
+/// tools move into the overflow, and only then the size and zoom readouts (see `fit`). Built
+/// from SnaplineUI controls in an `SLTitleBar`, 52 pt tall with a 32 pt tool pitch like Shottr's.
 @MainActor
 final class EditorToolbar {
     enum Action: Int { case copy, save, pin }
@@ -20,12 +21,13 @@ final class EditorToolbar {
     /// Shottr's main tools lead; Blur stays in the bar because redacting is so common.
     nonisolated static let entries: [ToolbarEntry] = [
         .tool(.crop), .tool(.arrow), .tool(.text), .tool(.ruler), .tool(.rectangle), .tool(.highlighter), .tool(.spotlight),
-        .tool(.freehand), .tool(.line), .tool(.blur), .tool(.backdrop), .tool(.counter),
+        .tool(.freehand), .tool(.blur), .tool(.line), .tool(.backdrop), .tool(.counter),
         .tool(.oval), .tool(.magnifier), .addCapture, .pasteImage,
     ]
-    /// How many entries the bar shows when there is room (as many as Shottr's bar, plus Blur);
-    /// the rest always live in the overflow.
-    nonisolated static let maxInline = 10
+    /// How many entries the bar shows when there is room: one more than Shottr's eight, so a
+    /// window hugging Shottr's reference capture (843 pt) still fits every readout.
+    /// The rest always live in the overflow.
+    nonisolated static let maxInline = 9
 
     let actions = SLSegmentedBar(items: [
         .init(icon: .copy, toolTip: "Copy (Esc or ⌘C)"),
@@ -48,8 +50,10 @@ final class EditorToolbar {
     private var barWidth: CGFloat = 0
     /// Entries shown in the bar; the "…" item follows them.
     private(set) var inlineCount = 0
-    /// 0: all readouts; each step hides one more (zoom, then size, then colour and contrast).
+    /// 0: all readouts; each step hides one more (colour and contrast, then size, then zoom).
     private(set) var readoutLevel = 0
+    /// The open overflow menu, if any.
+    private(set) weak var overflowMenu: SLMenuPanel?
 
     private static let spacingAfterActions: CGFloat = 10
     private static let spacingAfterHandle: CGFloat = 12
@@ -58,7 +62,12 @@ final class EditorToolbar {
     private static let swatchSpacing: CGFloat = 6
     private static let trailingInset: CGFloat = 16
     /// The least room left between the tools and the readouts.
-    private static let minGap: CGFloat = 14
+    private static let minGap: CGFloat = 10
+    /// Everything in the bar but the tool strip and the readouts.
+    private var fixedWidth: CGFloat {
+        SLTitleBar.trafficLightsInset + actions.intrinsicContentSize.width + Self.spacingAfterActions
+            + DragHandleView.size.width + Self.spacingAfterHandle + Self.trailingInset + Self.minGap
+    }
 
     init() {
         actions.showsDividers = true
@@ -110,11 +119,13 @@ final class EditorToolbar {
         refit()
     }
 
+    /// The narrowest bar that still shows the "…" button and the size and zoom readouts
+    /// (with every tool in the overflow): the editor window's minimum width.
+    var minimumWidth: CGFloat { (fixedWidth + SLTheme.toolbarItemWidth + readoutWidths()[1]).rounded(.up) }
+
     private func refit() {
         guard barWidth > 0 else { return }
-        let fixed = SLTitleBar.trafficLightsInset + actions.intrinsicContentSize.width + Self.spacingAfterActions
-            + DragHandleView.size.width + Self.spacingAfterHandle + Self.trailingInset + Self.minGap
-        let f = Self.fit(available: barWidth - fixed, itemWidth: SLTheme.toolbarItemWidth,
+        let f = Self.fit(available: barWidth - fixedWidth, itemWidth: SLTheme.toolbarItemWidth,
                          readoutWidths: readoutWidths(), maxInline: Self.maxInline)
         if f.inline != inlineCount { setInline(f.inline) }
         readoutLevel = f.readoutLevel
@@ -128,34 +139,42 @@ final class EditorToolbar {
         select(tool)
     }
 
-    /// The readouts' widths at each level, widest first, ending with 0 (all hidden).
+    /// The readouts' widths at each level (all; size and zoom; zoom; none), widest first.
     private func readoutWidths() -> [CGFloat] {
-        let divided = 2 * Self.infoSpacing + 1   // a readout after a divider
+        let divider = 2 * Self.infoSpacing + 1   // a divider and the space on each side
         var color = swatch.intrinsicContentSize.width + Self.swatchSpacing + colorInfo.intrinsicContentSize.width
-        if contrastShown { color += divided + contrastInfo.intrinsicContentSize.width }
-        let size = divided + sizeInfo.intrinsicContentSize.width
-        let zoom = divided + zoomInfo.intrinsicContentSize.width
-        return [color + size + zoom, color + size, color, 0]
+        if contrastShown { color += divider + contrastInfo.intrinsicContentSize.width }
+        let size = sizeInfo.intrinsicContentSize.width, zoom = zoomInfo.intrinsicContentSize.width
+        return [color + divider + size + divider + zoom, size + divider + zoom, zoom, 0]
     }
 
     private func applyReadoutLevel() {
-        zoomInfo.isHidden = readoutLevel >= 1
+        swatch.isHidden = readoutLevel >= 1
+        colorInfo.isHidden = readoutLevel >= 1
+        contrastInfo.isHidden = readoutLevel >= 1 || !contrastShown
         sizeInfo.isHidden = readoutLevel >= 2
-        swatch.isHidden = readoutLevel >= 3
-        colorInfo.isHidden = readoutLevel >= 3
-        contrastInfo.isHidden = readoutLevel >= 3 || !contrastShown
-        for (d, item) in zip(dividers, [contrastInfo, sizeInfo, zoomInfo]) { d.isHidden = item.isHidden }
+        zoomInfo.isHidden = readoutLevel >= 3
+        // A divider only separates two visible readouts.
+        var anyBefore = !colorInfo.isHidden
+        for (d, item) in zip(dividers, [contrastInfo, sizeInfo, zoomInfo]) {
+            d.isHidden = item.isHidden || !anyBefore
+            anyBefore = anyBefore || !item.isHidden
+        }
     }
 
-    /// How a bar with `available` points for its tools and readouts degrades: every inline tool
-    /// stays while some readouts fit (they drop one level at a time); with no readouts left, tools
-    /// move into the overflow. The "…" item always shows.
+    /// How a bar with `available` points for its tools and readouts degrades: everything shows
+    /// when it fits; otherwise the colour readout goes, then tools move into the overflow one
+    /// by one, and only with every tool there do the size and then the zoom readouts go. The
+    /// "…" item always shows. `readoutWidths` are per level, as from `readoutWidths()`.
     nonisolated static func fit(available: CGFloat, itemWidth: CGFloat, readoutWidths: [CGFloat], maxInline: Int)
         -> (inline: Int, readoutLevel: Int) {
-        let full = CGFloat(maxInline + 1) * itemWidth
-        if let level = readoutWidths.firstIndex(where: { full + $0 <= available }) { return (maxInline, level) }
-        let n = Int((available / itemWidth).rounded(.down)) - 1
-        return (min(maxInline, max(0, n)), max(0, readoutWidths.count - 1))
+        if CGFloat(maxInline + 1) * itemWidth + readoutWidths[0] <= available { return (maxInline, 0) }
+        if readoutWidths.count > 1 {
+            let n = Int(((available - readoutWidths[1]) / itemWidth).rounded(.down)) - 1
+            if n >= 0 { return (min(maxInline, n), 1) }
+        }
+        let level = readoutWidths.indices.dropFirst(2).first { itemWidth + readoutWidths[$0] <= available }
+        return (0, level ?? readoutWidths.count - 1)
     }
 
     // MARK: Overflow
@@ -163,13 +182,14 @@ final class EditorToolbar {
     private func showOverflow() {
         if overflow.isShown { overflow.close(); return }
         let rows: [SLMenuPanel.Row] = Self.entries.dropFirst(inlineCount).map { entry in
-            .item(title: entry.title, shortcut: entry.shortcut, checked: entry == .tool(tool) ? true : nil) { [weak self] in
+            .item(title: entry.title, icon: entry.icon, shortcut: entry.shortcut, checked: entry == .tool(tool) ? true : nil) { [weak self] in
                 self?.perform(entry)
             }
         }
         let menu = SLMenuPanel(rows: rows)
         menu.onActivate = { [weak self] in self?.overflow.close() }
         overflow.show(content: menu, relativeTo: tools, rect: tools.rect(forItem: inlineCount), edge: .below)
+        overflowMenu = menu
     }
 
     /// The overflow's entries, for tests and the UX report.
@@ -208,9 +228,16 @@ final class EditorToolbar {
 extension ToolbarEntry {
     var item: SLSegmentedBar.Item {
         switch self {
-        case .tool(let t): .init(icon: t.icon, toolTip: t.toolTip)
-        case .addCapture: .init(icon: .addCapture, toolTip: title, momentary: true)
-        case .pasteImage: .init(icon: .pasteImage, toolTip: title, momentary: true)
+        case .tool(let t): .init(icon: icon, toolTip: t.toolTip)
+        case .addCapture, .pasteImage: .init(icon: icon, toolTip: title)
+        }
+    }
+
+    var icon: SLIcon {
+        switch self {
+        case .tool(let t): t.icon
+        case .addCapture: .addCapture
+        case .pasteImage: .pasteImage
         }
     }
 
@@ -257,7 +284,7 @@ extension Tool {
 @MainActor
 final class DragHandleView: SLControl {
     var onDragStart: ((NSEvent) -> Void)?
-    static let size = NSSize(width: 34, height: 28)
+    static let size = NSSize(width: 34, height: SLTheme.toolbarChipSide)
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
@@ -273,7 +300,7 @@ final class DragHandleView: SLControl {
     override func draw(_ dirtyRect: NSRect) {
         if let fill = stateFill() {
             fill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
         }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let page: CGFloat = 18
