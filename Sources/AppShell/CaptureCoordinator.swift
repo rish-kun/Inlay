@@ -4,6 +4,7 @@ import Capture
 import Editor
 import Imaging
 import Overlay
+import Pin
 import Recognition
 import UniformTypeIdentifiers
 import os
@@ -122,6 +123,13 @@ public final class CaptureCoordinator {
         }
     }
 
+    /// Floats `image` above all windows (Shottr's Pin).
+    func pin(_ image: CGImage, scale: CGFloat) {
+        PinManager.shared.pin(image, scale: scale, actions: PinActions(
+            edit: { [weak self] img, s in self?.openEditor(img, scale: s) },
+            fileName: { [weak self] in self?.fileName() ?? "Snapline" }))
+    }
+
     /// Recognize Text/QR: select an area, then copy its text (or QR payload).
     public func recognizeText() async {
         guard let (img, _) = await captureAreaOnly() else { return }
@@ -206,6 +214,7 @@ public final class CaptureCoordinator {
                                         Task { await Output.save(image, scale: scale, config: config) }
                                     },
                                     ocr: { [weak self] in Task { await self?.recognize(image) } },
+                                    pin: { [weak self] in self?.pin(image, scale: scale) },
                                     close: {}))
         case .none:
             break
@@ -222,7 +231,7 @@ public final class CaptureCoordinator {
                 Task { await Output.save(img, scale: scale, config: config) }
             },
             saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
-            pin: { _ in },
+            pin: { [weak self] img in self?.pin(img, scale: scale) },
             fileName: { [weak self] in self?.fileName() ?? "Snapline" },
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }

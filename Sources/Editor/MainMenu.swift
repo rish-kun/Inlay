@@ -17,6 +17,7 @@ public enum MainMenu {
             item("Copy Image", #selector(EditorWindowController.copyImage(_:)), "c", [.command, .shift]),
             item("Save", #selector(EditorWindowController.saveImage(_:)), "s"),
             item("Save As…", #selector(EditorWindowController.saveImageAs(_:)), "s", [.command, .shift]),
+            item("Pin to Screen", #selector(EditorWindowController.pinImage(_:)), "p"),
             .separator(),
             item("Open File…", Selector(("openImageFile:")), "o", [.command, .shift]),
             item("Open From Clipboard", Selector(("openFromClipboard:")), "v", [.command, .shift]),

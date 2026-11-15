@@ -5,6 +5,7 @@ import Capture
 import Editor
 import Imaging
 import Overlay
+import Pin
 import Recognition
 import Vision
 
@@ -196,6 +197,22 @@ extension AppDelegate {
                 try? d.write(to: url.deletingLastPathComponent().appending(path: "thumbnail-snapshot.png"))
                 print("wrote thumbnail-snapshot.png")
             }
+            ThumbnailPanel.dismiss()
+            // A pin of part of the capture, at 100% and then zoomed.
+            let before = Self.footprintMB()
+            if let part = cap.image.cropping(to: CGRect(x: 200, y: 200, width: 1000, height: 640)) {
+                let pin = PinManager.shared.pin(ImageCopy.region(part, pixelRect: CGRect(x: 0, y: 0, width: 1000, height: 640)) ?? part,
+                                                scale: display.scale, actions: PinActions(edit: { _, _ in }, fileName: { "x" }))
+                try? await Task.sleep(for: .milliseconds(500))
+                if let w = pin.window, let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: false),
+                   let d = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) {
+                    try? d.write(to: url.deletingLastPathComponent().appending(path: "pin-snapshot.png"))
+                    print("wrote pin-snapshot.png \(shot.width)x\(shot.height)")
+                }
+                pin.close()
+            }
+            try? await Task.sleep(for: .milliseconds(800))
+            print(String(format: "pin-footprint-before-mb=%.1f after-close-mb=%.1f pins=%d", before, Self.footprintMB(), PinManager.shared.count))
             exit(0)
         }
     }

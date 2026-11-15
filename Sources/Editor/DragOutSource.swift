@@ -35,7 +35,7 @@ final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked S
 
 /// Starts a drag of `image` from `view`, keeping the promise delegate alive until it ends.
 @MainActor
-final class DragOutSession: NSObject, NSDraggingSource {
+public final class DragOutSession: NSObject, NSDraggingSource {
     private static var active: Set<DragOutSession> = []
     private let source: DragOutSource
 
@@ -43,7 +43,7 @@ final class DragOutSession: NSObject, NSDraggingSource {
         self.source = source
     }
 
-    static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent) {
+    public static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent) {
         let session = DragOutSession(source: DragOutSource(image: image, fileName: fileName))
         let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: session.source)
         let item = NSDraggingItem(pasteboardWriter: provider)
@@ -55,11 +55,11 @@ final class DragOutSession: NSObject, NSDraggingSource {
         view.beginDraggingSession(with: [item], event: event, source: session)
     }
 
-    nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    public nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         .copy
     }
 
-    nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    public nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         MainActor.assumeIsolated { _ = Self.active.remove(self) }
     }
 }

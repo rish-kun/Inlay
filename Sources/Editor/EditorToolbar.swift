@@ -39,7 +39,6 @@ final class EditorToolbar {
 
     init() {
         actions.showsDividers = true
-        actions.setEnabled(false, at: Action.pin.rawValue)   // pinning arrives in phase 2
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
         tools.onChange = { [weak self] i in
             guard let self else { return }

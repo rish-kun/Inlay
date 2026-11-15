@@ -715,7 +715,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case #selector(editorUndo(_:)): textEditor != nil || editorDocument.canUndo
         case #selector(editorRedo(_:)): textEditor != nil || editorDocument.canRedo
         case #selector(delete(_:)): selectedID != nil
-        case #selector(pinImage(_:)): false   // phase 2
         case #selector(rasterize(_:)): !editorDocument.annotations.isEmpty
         case #selector(resizeImage(_:)):
             {
