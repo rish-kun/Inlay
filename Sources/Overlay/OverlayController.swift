@@ -263,12 +263,17 @@ public final class OverlayController {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
         let d = screen.display
         let pixel = CGPoint(x: (p.x * d.scale).rounded(.down), y: ((screen.bounds.height - p.y) * d.scale).rounded(.down))
-        let hex = probe.color(screen.image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
+        let hex = Self.loupeHex(screen.image, at: pixel, probe: probe)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         entry.layers.loupe.isHidden = false
         entry.layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: p, size: LoupeLayer.size, bounds: screen.bounds, safeTop: d.safeTopInset)
         entry.layers.loupe.show(pixel: pixel, hex: hex)
         CATransaction.commit()
+    }
+
+    /// The loupe's label for `pixel` (top-left image pixels): the real overlay and the self-test's mock both read it here.
+    static func loupeHex(_ image: CGImage, at pixel: CGPoint, probe: PixelProbe) -> String {
+        probe.color(image, at: pixel).map { ColorFormat.hex.string($0) } ?? ""
     }
 
     private func refresh(_ id: CGDirectDisplayID, in s: Session) {
@@ -366,7 +371,7 @@ extension OverlayController {
         layers.setFrozen(image, bounds: bounds, scale: scale)
         layers.update(bounds: bounds, selection: sel, pixelSize: ScreenGeometry.pixelRect(forLocal: sel, in: display).size, highlight: false)
         layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
-        layers.loupe.show(pixel: pixel, hex: PixelReader.color(image, at: pixel).map { ColorFormat.hex.string($0) } ?? "")
+        layers.loupe.show(pixel: pixel, hex: loupeHex(image, at: pixel, probe: PixelProbe()))
         CATransaction.commit()
         panel.orderFrontRegardless()
         return panel
