@@ -3,9 +3,11 @@ import AppKit
 /// Snapline's own title bar: the system titlebar is made transparent (traffic lights kept,
 /// re-centred vertically) and this view draws the bar and hosts kit controls.
 public final class SLTitleBar: NSView {
-    public static let trafficLightsInset: CGFloat = 78
+    public static let trafficLightsInset: CGFloat = 84
 
     private let leading = NSStackView()
+    /// The leading stack, for custom spacing between groups.
+    public var leadingStack: NSStackView { leading }
     private let center = NSStackView()
     private let trailing = NSStackView()
     private let bottomLine = SLSeparator()
@@ -30,7 +32,7 @@ public final class SLTitleBar: NSView {
             center.centerXAnchor.constraint(equalTo: centerXAnchor),
             center.centerYAnchor.constraint(equalTo: centerYAnchor),
             center.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: 10),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
             trailing.leadingAnchor.constraint(greaterThanOrEqualTo: center.trailingAnchor, constant: 10),
             bottomLine.leadingAnchor.constraint(equalTo: leadingAnchor),

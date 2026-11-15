@@ -50,9 +50,9 @@ public final class ThumbnailPanel {
 
     private init(image: CGImage, hide: ThumbnailHide, fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
         self.actions = actions
-        let w: CGFloat = 240
-        let h = min(200, max(60, w * CGFloat(image.height) / CGFloat(max(image.width, 1))))
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.borderless, .nonactivatingPanel],
+        let size = ThumbnailView.cardSize(forImage: CGSize(width: image.width, height: image.height))
+        let w = size.width
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -61,7 +61,7 @@ public final class ThumbnailPanel {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let view = ThumbnailView(image: image, size: NSSize(width: w, height: h))
+        let view = ThumbnailView(image: image, size: size)
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
@@ -103,68 +103,78 @@ public final class ThumbnailPanel {
     }
 }
 
-/// The thumbnail's content: rounded image plus a hover button row (kit controls).
+/// The thumbnail card, as in Shottr: the capture on top with a row of buttons underneath
+/// (Edit, Copy, Save, Close). Drag the image out, or double-click it to edit.
 @MainActor
 final class ThumbnailView: NSView {
     enum Action { case edit, copy, save, close }
     var onAction: ((Action) -> Void)?
     var onDragOut: ((NSEvent) -> Void)?
-    private let buttons: NSStackView
-    private var tracking: NSTrackingArea?
+    private let imageLayer = CALayer()
     private var mouseDownEvent: NSEvent?
 
+    static let width: CGFloat = 202
+    static let inset: CGFloat = 7
+    static let buttonRow: CGFloat = 44
+    static let radius: CGFloat = 16
+
+    /// Card size for an image: fixed width, image height clamped to a sensible range.
+    static func cardSize(forImage s: CGSize) -> NSSize {
+        let imageW = width - inset * 2
+        let imageH = min(150, max(56, imageW * s.height / max(s.width, 1)))
+        return NSSize(width: width, height: inset + imageH + buttonRow)
+    }
+
+    private var imageRect: CGRect {
+        CGRect(x: Self.inset, y: Self.buttonRow, width: bounds.width - Self.inset * 2, height: bounds.height - Self.buttonRow - Self.inset)
+    }
+
     init(image: CGImage, size: NSSize) {
-        let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save), (.close, "Close", .close)]
-        var views: [NSView] = []
-        var handlers: [(SLIconButton, Action)] = []
-        for (icon, tip, action) in defs {
-            let b = SLIconButton(icon: icon, toolTip: tip, side: 28)
-            b.tint = SLTheme.hudText
-            views.append(b)
-            handlers.append((b, action))
-        }
-        buttons = NSStackView(views: views)
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.masksToBounds = true
-        layer?.contents = image
-        layer?.contentsGravity = .resizeAspectFill
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1, alpha: 0.25).cgColor
-        for (b, action) in handlers { b.onPress = { [weak self] in self?.onAction?(action) } }
+        let card = layer!
+        card.cornerRadius = Self.radius
+        card.cornerCurve = .continuous
+        card.masksToBounds = true
+        card.backgroundColor = SLTheme.cardBackground.cgColor
+        card.borderWidth = 1
+        card.borderColor = SLTheme.cardBorder.cgColor
 
-        let pill = HUDPill()
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        buttons.spacing = 2
-        buttons.edgeInsets = NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6)
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(buttons)
-        addSubview(pill)
+        imageLayer.frame = imageRect
+        imageLayer.contents = image
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.cornerRadius = 8
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
+        card.addSublayer(imageLayer)
+
+        let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save),
+                                               (.close, "Close", .close)]
+        let views: [NSView] = defs.map { icon, tip, action in
+            let b = SLIconButton(icon: icon, toolTip: tip, side: 30, iconSide: 19)
+            b.tint = SLTheme.hudText
+            b.onPress = { [weak self] in self?.onAction?(action) }
+            return b
+        }
+        let row = NSStackView(views: views)
+        row.spacing = 16
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         NSLayoutConstraint.activate([
-            buttons.leadingAnchor.constraint(equalTo: pill.leadingAnchor), buttons.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
-            buttons.topAnchor.constraint(equalTo: pill.topAnchor), buttons.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
-            pill.centerXAnchor.constraint(equalTo: centerXAnchor), pill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -Self.buttonRow / 2 - 1),
         ])
-        pill.isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var pill: NSView? { buttons.superview }
-
-    override func updateTrackingAreas() {
-        if let tracking { removeTrackingArea(tracking) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-        super.updateTrackingAreas()
-    }
-
-    override func mouseEntered(with event: NSEvent) { pill?.isHidden = false }
-    override func mouseExited(with event: NSEvent) { pill?.isHidden = true }
+    override var isFlipped: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { mouseDownEvent = event }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        mouseDownEvent = imageRect.contains(p) ? event : nil
+    }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = mouseDownEvent else { return }
@@ -178,12 +188,5 @@ final class ThumbnailView: NSView {
     override func mouseUp(with event: NSEvent) {
         if mouseDownEvent != nil, event.clickCount == 2 { onAction?(.edit) }
         mouseDownEvent = nil
-    }
-}
-
-private final class HUDPill: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        SLTheme.hudBackground.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
     }
 }

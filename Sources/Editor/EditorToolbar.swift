@@ -2,7 +2,8 @@ import AppKit
 import Annotations
 import SnaplineUI
 
-/// The editor's top bar, left to right: Copy/Save/Pin · drag-out handle · tools … info.
+/// The editor's top bar, laid out like Shottr's: wordmark · Copy | Save | Pin · drag-out
+/// handle · tools … colour under the cursor, image size and zoom as two-line readouts.
 /// Built from SnaplineUI controls and hosted in an `SLTitleBar`.
 @MainActor
 final class EditorToolbar {
@@ -11,19 +12,22 @@ final class EditorToolbar {
     var onAction: ((Action) -> Void)?
     var onTool: ((Tool) -> Void)?
 
+    let wordmark = SLWordmark()
     let actions = SLSegmentedBar(items: [
         .init(icon: .copy, toolTip: "Copy (Esc or ⌘C)"),
         .init(icon: .save, toolTip: "Save (⌘S)"),
         .init(icon: .pin, toolTip: "Pin to Screen (⌘P)"),
-    ], mode: .momentary)
-    let tools = SLSegmentedBar(items: Tool.allCases.map { .init(icon: $0.icon, toolTip: "\($0.title) (\($0.key))") }, mode: .selectOne)
+    ], mode: .momentary, look: .toolbar)
+    let tools = SLSegmentedBar(items: Tool.allCases.map { .init(icon: $0.icon, toolTip: "\($0.title) (\($0.key))") },
+                               mode: .selectOne, look: .toolbar)
     let dragHandle = DragHandleView()
-    private let swatch = SLSwatch(color: .clear, side: 14)
-    private let hexLabel = SLLabel("", style: .info)
-    private let sizeLabel = SLLabel("", style: .info)
-    private let zoomLabel = SLLabel("", style: .info)
+    private let swatch = SLSwatch(color: .black, side: 22)
+    let colorInfo = SLInfoItem(value: "#000000", caption: "Tab to copy")
+    let sizeInfo = SLInfoItem(caption: "Image size")
+    let zoomInfo = SLInfoItem(caption: "Zoom")
 
     init() {
+        actions.showsDividers = true
         actions.setEnabled(false, at: Action.pin.rawValue)   // pinning arrives in phase 2
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
         tools.onChange = { [weak self] i in self?.onTool?(Tool.allCases[i]) }
@@ -32,62 +36,76 @@ final class EditorToolbar {
 
     /// Installs the bar into `window` and returns it (for layout below it).
     func install(in window: NSWindow) -> SLTitleBar {
-        let info = NSStackView(views: [swatch, hexLabel, sizeLabel, zoomLabel])
-        info.spacing = 8
-        info.setCustomSpacing(4, after: swatch)
-        return SLTitleBar.install(in: window, leading: [actions, dragHandle, tools], center: [], trailing: [info])
+        let info = NSStackView(views: [swatch, colorInfo, sizeInfo, zoomInfo])
+        info.spacing = 24
+        info.setCustomSpacing(6, after: swatch)
+        let bar = SLTitleBar.install(in: window, leading: [wordmark, actions, dragHandle, tools], center: [], trailing: [info])
+        bar.leadingStack.setCustomSpacing(18, after: wordmark)
+        bar.leadingStack.setCustomSpacing(10, after: actions)
+        bar.leadingStack.setCustomSpacing(12, after: dragHandle)
+        return bar
     }
 
     func select(_ tool: Tool) {
         tools.selectedIndex = Tool.allCases.firstIndex(of: tool) ?? 0
     }
 
+    /// Updates the readouts. A nil colour (cursor off the image) keeps the last one shown.
     func setInfo(color: RGBAColor?, hex: String?, size: CGSize, zoom: CGFloat) {
-        swatch.color = color.flatMap { NSColor(cgColor: $0.cgColor) } ?? .clear
-        swatch.isHidden = color == nil
-        hexLabel.text = hex.map { "\($0)  Tab to copy" } ?? ""
-        sizeLabel.text = "\(Int(size.width))×\(Int(size.height))px"
-        zoomLabel.text = "\(Int((zoom * 100).rounded()))%"
+        if let color, let hex {
+            swatch.color = NSColor(cgColor: color.cgColor) ?? .black
+            colorInfo.value = hex
+        }
+        sizeInfo.value = "\(Int(size.width))×\(Int(size.height))px"
+        zoomInfo.value = "\(Int((zoom * 100).rounded()))%"
     }
 }
 
 extension Tool {
     var icon: SLIcon {
         switch self {
+        case .crop: .select
         case .arrow: .arrow
         case .text: .text
         case .rectangle: .rectangle
         case .freehand: .freehand
         case .oval: .oval
         case .line: .line
-        case .crop: .crop
         }
     }
 }
 
-/// The top bar's drag-out grip. Task 12 makes it a drag source.
+/// The top bar's drag-out grip: a page between two dotted grips, as in Shottr.
 @MainActor
 final class DragHandleView: SLControl {
     var onDragStart: ((NSEvent) -> Void)?
+    static let size = NSSize(width: 34, height: 28)
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: SLTheme.controlHeight, height: SLTheme.controlHeight))
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
         toolTip = "Drag the image into another app"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: SLTheme.controlHeight, height: SLTheme.controlHeight) }
+    override var intrinsicContentSize: NSSize { Self.size }
     override func mouseDragged(with event: NSEvent) { onDragStart?(event) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func draw(_ dirtyRect: NSRect) {
         if let fill = stateFill() {
             fill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).fill()
         }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let inset = (bounds.width - SLTheme.iconSize) / 2
-        SLIcon.drag.draw(in: bounds.insetBy(dx: inset, dy: inset), color: SLTheme.label, context: ctx)
+        let page: CGFloat = 18
+        SLIcon.document.draw(in: CGRect(x: bounds.midX - page / 2, y: bounds.midY - page / 2, width: page, height: page),
+                             color: SLTheme.label, context: ctx)
+        SLTheme.label.withAlphaComponent(0.55).setFill()
+        for x in [3.5, 6.5, bounds.width - 6.5, bounds.width - 3.5] as [CGFloat] {
+            for dy in [-4, 0, 4] as [CGFloat] {
+                NSBezierPath(ovalIn: CGRect(x: x - 0.9, y: bounds.midY + dy - 0.9, width: 1.8, height: 1.8)).fill()
+            }
+        }
     }
 }

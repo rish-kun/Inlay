@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import SnaplineUI
 
 /// The editor canvas: the base capture plus one layer per annotation.
 ///
@@ -18,6 +19,8 @@ final class CanvasView: NSView {
     let scale: CGFloat
     private let contentLayer = CALayer()
     private let imageLayer = CALayer()
+    /// Checkerboard behind transparent pixels (only for images with alpha).
+    private var checkerLayer: CALayer?
     private var layers: [UUID: AnnotationLayer] = [:]
     private var order: [UUID] = []
     private var cropRect: CGRect
@@ -39,12 +42,20 @@ final class CanvasView: NSView {
         layerContentsRedrawPolicy = .never
         let root = layer!
         root.masksToBounds = true
-        root.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        root.backgroundColor = SLTheme.cgColor(SLTheme.canvasBackground, in: self)
 
         contentLayer.isGeometryFlipped = true
         contentLayer.anchorPoint = .zero
         contentLayer.bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         contentLayer.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "sublayers": NSNull()]
+        if Self.hasAlpha(image) {
+            let checker = CALayer()
+            checker.magnificationFilter = .nearest
+            checker.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+            contentLayer.addSublayer(checker)
+            checkerLayer = checker
+            updateChecker()
+        }
         imageLayer.frame = contentLayer.bounds
         imageLayer.contents = image
         imageLayer.magnificationFilter = .nearest
@@ -66,6 +77,39 @@ final class CanvasView: NSView {
         }
         addOverlays()
         layoutContent()
+    }
+
+    private static func hasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: false
+        default: true
+        }
+    }
+
+    /// One bitmap pixel per 8 pt square, scaled up with nearest-neighbour filtering: a few
+    /// hundred KB at most, however large the capture.
+    private func updateChecker() {
+        guard let checkerLayer else { return }
+        let cell = 8 * scale
+        let cols = Int((CGFloat(image.width) / cell).rounded(.up)), rows = Int((CGFloat(image.height) / cell).rounded(.up))
+        guard cols > 0, rows > 0,
+              let ctx = CGContext(data: nil, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return }
+        ctx.setFillColor(SLTheme.cgColor(SLTheme.checkerLight, in: self))
+        ctx.fill(CGRect(x: 0, y: 0, width: cols, height: rows))
+        ctx.setFillColor(SLTheme.cgColor(SLTheme.checkerDark, in: self))
+        for y in 0..<rows { for x in 0..<cols where (x + y) % 2 == 0 { ctx.fill(CGRect(x: x, y: y, width: 1, height: 1)) } }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        checkerLayer.contents = ctx.makeImage()
+        checkerLayer.frame = CGRect(x: 0, y: 0, width: CGFloat(cols) * cell, height: CGFloat(rows) * cell)
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = SLTheme.cgColor(SLTheme.canvasBackground, in: self)
+        updateChecker()
     }
 
     /// Selection and crop overlays always sit above the annotations.

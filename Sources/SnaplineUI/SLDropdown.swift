@@ -30,7 +30,7 @@ public final class SLDropdown: SLControl {
 
     public override var intrinsicContentSize: NSSize {
         let widest = options.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
-        return NSSize(width: ceil(widest) + 34, height: SLTheme.controlHeight)
+        return NSSize(width: ceil(widest) + 44, height: 26)
     }
 
     public override func performPress() {
@@ -46,13 +46,15 @@ public final class SLDropdown: SLControl {
 
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
-        (stateFill(idle: SLTheme.controlFill) ?? SLTheme.controlFill).setFill()
+        SLTheme.fieldBackground.setFill()
         path.fill()
+        if let state = stateFill() { state.setFill(); path.fill() }
+        SLFieldDrawing.strokeLight(path)
         let size = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: NSPoint(x: 9, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+        (title as NSString).draw(at: NSPoint(x: 11, y: (bounds.height - size.height) / 2), withAttributes: attrs)
         if let ctx = NSGraphicsContext.current?.cgContext {
-            SLIcon.chevronDown.draw(in: CGRect(x: bounds.width - 20, y: bounds.midY - 6, width: 12, height: 12),
-                                    color: SLTheme.info, context: ctx)
+            SLIcon.chevronUpDown.draw(in: CGRect(x: bounds.width - 24, y: bounds.midY - 7, width: 14, height: 14),
+                                      color: SLTheme.label, context: ctx)
         }
     }
 }

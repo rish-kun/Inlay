@@ -68,8 +68,8 @@ final class HotkeysSettingsPane: NSView {
             rec.hotkey = settings.hotkeys[action]
             rec.center = hotkeys
             rec.onChange = { [weak self] hk in self?.assign(hk, to: action) }
-            rec.widthAnchor.constraint(equalToConstant: 150).isActive = true
-            rec.heightAnchor.constraint(equalToConstant: SLTheme.controlHeight).isActive = true
+            rec.widthAnchor.constraint(equalToConstant: 216).isActive = true
+            rec.heightAnchor.constraint(equalToConstant: 26).isActive = true
             let err = SLLabel("", style: .small)
             err.color = SLTheme.accent
             recorders[action] = rec
@@ -78,27 +78,28 @@ final class HotkeysSettingsPane: NSView {
         }
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 10
-        grid.columnSpacing = 12
+        grid.columnSpacing = 16
         grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 0).width = GeneralSettingsPane.labelColumn
         for i in 0..<grid.numberOfRows { grid.row(at: i).yPlacement = .center }
         let note1 = SLLabel("To use ⌘⇧3 / ⌘⇧4, first turn them off in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.", style: .small)
-        note1.maxWidth = 440
+        note1.maxWidth = 456
         let note2 = SLLabel("macOS can't tell Snapline when another app uses the same shortcut. If a shortcut does nothing, check other screenshot apps.", style: .small)
-        note2.maxWidth = 440
+        note2.maxWidth = 456
         let notes = NSStackView(views: [note1, note2])
         notes.orientation = .vertical
         notes.alignment = .leading
         notes.spacing = 8
         let stack = NSStackView(views: [grid, notes])
         stack.orientation = .vertical
-        stack.alignment = .centerX
+        stack.alignment = .leading
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -22),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: GeneralSettingsPane.sideInset),
             widthAnchor.constraint(equalToConstant: 520),
         ])
         refreshErrors()

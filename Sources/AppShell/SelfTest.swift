@@ -75,6 +75,16 @@ extension AppDelegate {
                   let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
             try? data.write(to: url)
             print("wrote \(url.path) \(shot.width)x\(shot.height)")
+            // The post-capture thumbnail, on its own.
+            ThumbnailPanel.show(image: cap.image, scale: display.scale, hide: .manual, fileName: { "x" },
+                                actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+            try? await Task.sleep(for: .milliseconds(500))
+            if let thumb = NSApp.windows.first(where: { $0.isVisible && $0 is NSPanel && $0.level == .floating }),
+               let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false),
+               let d = try? ImageEncoder.encode(t, as: .png, downscaleTo1x: false, scale: 1) {
+                try? d.write(to: url.deletingLastPathComponent().appending(path: "thumbnail-snapshot.png"))
+                print("wrote thumbnail-snapshot.png")
+            }
             exit(0)
         }
     }

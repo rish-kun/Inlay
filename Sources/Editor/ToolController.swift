@@ -11,7 +11,8 @@ enum ToolFeedback {
 }
 
 /// Turns one mouse gesture (down → drags → up) into an edit. Points are image pixels.
-/// A drag that starts on an existing annotation moves it; otherwise it draws a new shape.
+/// A drag that starts on an existing annotation moves it; otherwise it draws a new shape
+/// (or, for Select & Crop, a crop rect).
 @MainActor
 final class ToolController {
     let tool: Tool
@@ -32,7 +33,7 @@ final class ToolController {
     }
 
     func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?) -> ToolFeedback {
-        if tool != .crop, let hit {
+        if let hit {
             gesture = .moving(original: hit, start: p, current: p)
             return .moving(hit)
         }

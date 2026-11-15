@@ -28,7 +28,7 @@ public struct EditorActions {
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
     public private(set) var editorDocument: EditorDocument
-    public var currentTool: Tool = .arrow { didSet { toolChanged() } }
+    public var currentTool: Tool = .crop { didSet { toolChanged() } }
     /// The style for new annotations; changing it restyles the selected annotation.
     public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
     public var onClose: (() -> Void)?
@@ -41,6 +41,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let scrollView = NSScrollView()
     let optionsBar = OptionsBar()
     let topBar = EditorToolbar()
+    /// Scroll view bottom: to the options bar while it shows, else to the window edge.
+    private var canvasToBar: NSLayoutConstraint?
+    private var canvasToEdge: NSLayoutConstraint?
     private var hoverColor: RGBA8?
     private var gesture: ToolController?
     private var selectedID: UUID?
@@ -95,15 +98,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
+        canvasToBar = scrollView.bottomAnchor.constraint(equalTo: optionsBar.topAnchor)
+        canvasToEdge = scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: optionsBar.topAnchor),
             optionsBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             optionsBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             optionsBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+        topBar.select(currentTool)
+        updateOptionsBarVisibility()
+    }
+
+    /// Shottr shows the bottom bar only for drawing tools or while a shape is selected.
+    private func updateOptionsBarVisibility() {
+        let show = currentTool.showsOptions || selectedID != nil
+        optionsBar.isHidden = !show
+        canvasToEdge?.isActive = !show
+        canvasToBar?.isActive = show
     }
 
     private func wire() {
@@ -134,7 +148,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard let window else { return }
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-        let chrome = SLTheme.titleBarHeight + OptionsBar.height
+        let chrome = SLTheme.titleBarHeight + (optionsBar.isHidden ? 0 : OptionsBar.height)
         let maxW = visible.width * 0.8, maxH = visible.height * 0.8 - chrome
         let img = canvas.bounds.size
         let fit = min(1, maxW / img.width, maxH / img.height)
@@ -195,6 +209,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
         optionsBar.configure(tool: currentTool, style: currentStyle)
+        updateOptionsBarVisibility()
     }
 
     // MARK: - Gestures
@@ -207,7 +222,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         switch m {
         case .down(let p, let shift, let clicks):
             if textEditor != nil { finishTextEditing(); return }
-            let hit = currentTool == .crop ? nil : editorDocument.annotation(at: p, tolerance: 4 * scale)
+            let hit = editorDocument.annotation(at: p, tolerance: 4 * scale)
             // Double-clicking a text annotation (any tool) or clicking one with the Text tool edits it.
             if let hit, case .text(let origin, _) = hit.shape, clicks > 1 || currentTool == .text {
                 beginText(at: origin, existing: hit)
@@ -248,13 +263,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             suppressRestyle = true
             currentStyle = a.style
             suppressRestyle = false
-            optionsBar.configure(tool: currentTool, style: a.style)
+            optionsBar.configure(tool: currentTool == .crop ? Tool(drawing: a.shape) : currentTool, style: a.style)
         }
         refreshSelection()
     }
 
     private func refreshSelection() {
         canvas.setSelection(selected.map { AnnotationGeometry.bounds($0, scale: scale) })
+        updateOptionsBarVisibility()
     }
 
     private func restyleSelection() {

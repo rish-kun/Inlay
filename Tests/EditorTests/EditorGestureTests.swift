@@ -76,3 +76,20 @@ import Annotations
     #expect(key(e, 37, "l") && e.currentTool == .line)
     #expect(!key(e, 7, "x"))
 }
+
+// Shottr opens on Select & Crop with no bottom bar; the bar appears for drawing tools and
+// whenever a shape is selected, and Select & Crop can move shapes.
+@Test @MainActor func selectToolIsDefaultAndShowsOptionsOnlyWhenNeeded() {
+    let e = makeEditor()
+    #expect(e.currentTool == .crop && e.optionsBar.isHidden)
+    e.currentTool = .rectangle
+    #expect(!e.optionsBar.isHidden)
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60))
+    #expect(key(e, 9, "v") && e.optionsBar.isHidden)
+    drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 10, y: 30))          // click its edge → selected
+    #expect(!e.optionsBar.isHidden)
+    drag(e, CGPoint(x: 10, y: 30), CGPoint(x: 30, y: 40))          // drag moves it, no crop
+    guard case .rect(let r) = e.editorDocument.annotations.first?.shape else { Issue.record(); return }
+    #expect(r.origin == CGPoint(x: 30, y: 20) && e.selectionRect() != nil)
+    #expect(key(e, 53) && e.optionsBar.isHidden)                     // Esc deselects → bar hides
+}

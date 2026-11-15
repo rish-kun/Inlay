@@ -16,7 +16,7 @@ public final class SLButton: SLControl {
 
     private var attrs: [NSAttributedString.Key: Any] {
         let color: NSColor = style == .primary ? .white : SLTheme.label
-        return [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color.withAlphaComponent(isEnabled ? 1 : 0.45)]
+        return [.font: NSFont.systemFont(ofSize: 13, weight: .regular), .foregroundColor: color.withAlphaComponent(isEnabled ? 1 : 0.45)]
     }
 
     public override var intrinsicContentSize: NSSize {
@@ -27,12 +27,14 @@ public final class SLButton: SLControl {
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
         if style == .primary {
-            var fill = SLTheme.accent
+            var fill = SLTheme.controlAccent
             if isPressed { fill = fill.blended(withFraction: 0.2, of: .black) ?? fill }
             else if isHovered { fill = fill.blended(withFraction: 0.1, of: .white) ?? fill }
             fill.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
         } else {
-            (stateFill(idle: SLTheme.controlFill) ?? SLTheme.controlFill).setFill()
+            SLTheme.fieldBackground.setFill()
+            path.fill()
+            (stateFill() ?? .clear).setFill()
         }
         path.fill()
         let s = (title as NSString).size(withAttributes: attrs)

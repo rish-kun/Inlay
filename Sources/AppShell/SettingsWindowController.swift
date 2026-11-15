@@ -1,8 +1,8 @@
 import AppKit
 import SnaplineUI
 
-/// The Settings window: kit tab bar (General, Hotkeys) over the active pane. Created on
-/// demand and released when closed.
+/// The Settings window, laid out like Shottr's preferences: a centred title and icon tabs
+/// (General, Hotkeys) in the header, the active pane below. Created on demand, released on close.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static var current: SettingsWindowController?
@@ -10,10 +10,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .keyboard, title: "Hotkeys")])
     private let header = Header()
+    private let titleLabel = SLLabel("Settings", style: .title)
     private let settings = Settings.shared
     private weak var hotkeys: HotkeyCenter?
     private var pane: NSView?
-    private static let headerHeight: CGFloat = 84
+    private static let headerHeight: CGFloat = 96
 
     static func show(hotkeys: HotkeyCenter) {
         if current == nil { current = SettingsWindowController(hotkeys: hotkeys) }
@@ -26,6 +27,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.titled, .closable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         super.init()
+        window.title = "Settings"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
@@ -36,13 +38,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         tabs.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(header)
         header.addSubview(tabs)
+        titleLabel.color = SLTheme.info
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(titleLabel)
         NSLayoutConstraint.activate([
+            titleLabel.centerXAnchor.constraint(equalTo: header.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: header.topAnchor, constant: 15),
             header.topAnchor.constraint(equalTo: content.topAnchor),
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             header.heightAnchor.constraint(equalToConstant: Self.headerHeight),
             tabs.centerXAnchor.constraint(equalTo: header.centerXAnchor),
-            tabs.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
+            tabs.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8),
         ])
         tabs.onChange = { [weak self] i in self?.showPane(i) }
         showPane(0)
@@ -81,7 +88,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private final class Background: NSView {
         override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
-        override func draw(_ dirtyRect: NSRect) { SLTheme.popoverBackground.setFill(); bounds.fill() }
+        override func draw(_ dirtyRect: NSRect) { SLTheme.windowBackground.setFill(); bounds.fill() }
     }
 
     private final class Header: NSView {

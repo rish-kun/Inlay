@@ -1,11 +1,13 @@
 import AppKit
 
-/// Icon-over-label tabs for the Settings window (Shottr-style preferences tabs).
+/// Icon-over-label tabs for the Settings window: the selected tab gets a rounded backing and
+/// the system accent colour, as in Shottr's preferences.
 public final class SLTabBar: SLControl {
     public let items: [(icon: SLIcon, title: String)]
     public var selectedIndex = 0 { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
-    private let itemWidth: CGFloat = 70
+    static let itemWidth: CGFloat = 62
+    static let itemHeight: CGFloat = 56
     private var pressed: Int?
 
     public init(items: [(icon: SLIcon, title: String)]) {
@@ -15,10 +17,10 @@ public final class SLTabBar: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
-    public override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(items.count) * itemWidth, height: 50) }
+    public override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(items.count) * Self.itemWidth, height: Self.itemHeight) }
 
     public func index(at p: CGPoint) -> Int? {
-        let i = Int(p.x / itemWidth)
+        let i = Int(p.x / Self.itemWidth)
         return p.x >= 0 && items.indices.contains(i) ? i : nil
     }
 
@@ -36,17 +38,18 @@ public final class SLTabBar: SLControl {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.smallFont, .foregroundColor: SLTheme.label]
         for (i, item) in items.enumerated() {
-            let r = CGRect(x: CGFloat(i) * itemWidth, y: 0, width: itemWidth, height: bounds.height).insetBy(dx: 3, dy: 2)
-            if i == selectedIndex {
-                SLTheme.controlPressed.setFill()
-                NSBezierPath(roundedRect: r, xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius).fill()
+            let r = CGRect(x: CGFloat(i) * Self.itemWidth, y: 0, width: Self.itemWidth, height: bounds.height).insetBy(dx: 2, dy: 0)
+            let selected = i == selectedIndex
+            if selected {
+                SLTheme.tabSelected.setFill()
+                NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
             }
-            let color = i == selectedIndex ? SLTheme.accent : SLTheme.label
-            item.icon.draw(in: CGRect(x: r.midX - 10, y: r.maxY - 26, width: 20, height: 20), color: color, context: ctx)
+            let color = selected ? SLTheme.controlAccent : SLTheme.tabInactive
+            item.icon.draw(in: CGRect(x: r.midX - 13, y: r.maxY - 31, width: 26, height: 26), color: color, context: ctx)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: color]
             let s = (item.title as NSString).size(withAttributes: attrs)
-            (item.title as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.minY + 3), withAttributes: attrs)
+            (item.title as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.minY + 7), withAttributes: attrs)
         }
     }
 }

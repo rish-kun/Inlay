@@ -13,8 +13,11 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
 
 @Test func themeMatchesShottr() {
     #expect(hex(SLTheme.accent, .aqua) == "#FF0C01")
-    #expect(hex(SLTheme.label, .aqua) == "#282828" && hex(SLTheme.label, .darkAqua) == "#D0D0D0")
+    #expect(hex(SLTheme.label, .aqua) == "#282828" && hex(SLTheme.label, .darkAqua) == "#E6E6E6")
     #expect(hex(SLTheme.info, .aqua) == "#747474" && hex(SLTheme.info, .darkAqua) == "#A2A2A2")
+    // Measured from Shottr's dark editor and preferences windows.
+    #expect(hex(SLTheme.barBackground, .darkAqua) == "#323236" && hex(SLTheme.windowBackground, .darkAqua) == "#29292C")
+    #expect(hex(SLTheme.toolSelected, .darkAqua) == "#4C4C4F" && hex(SLTheme.brand, .darkAqua) == "#FF8464")
     #expect(SLTheme.controlHeight == 24 && SLTheme.segmentWidth == 30 && SLTheme.bottomBarHeight == 48)
 }
 
@@ -118,4 +121,40 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     let l = SLLabel("one two three four five six seven eight nine ten eleven twelve", style: .body)
     l.maxWidth = 80
     #expect(l.intrinsicContentSize.width <= 80 && l.intrinsicContentSize.height > 20)
+}
+
+@Test @MainActor func toolbarLookUsesWiderFlatSegments() {
+    let bar = SLSegmentedBar(items: [.init(icon: .select, toolTip: "V"), .init(icon: .arrow, toolTip: "A")], mode: .selectOne, look: .toolbar)
+    bar.frame = CGRect(origin: .zero, size: bar.intrinsicContentSize)
+    #expect(bar.intrinsicContentSize.width == 2 * SLTheme.toolbarItemWidth)
+    #expect(bar.index(at: CGPoint(x: SLTheme.toolbarItemWidth + 2, y: 10)) == 1)
+}
+
+@Test @MainActor func radioGroupSelectsByClickPosition() {
+    let r = SLRadioGroup(options: ["Thumbnail", "Editor"])
+    r.frame = CGRect(origin: .zero, size: r.intrinsicContentSize)
+    var got: [Int] = []
+    r.onChange = { got.append($0) }
+    #expect(r.index(at: CGPoint(x: 4, y: 10)) == 0 && r.index(at: CGPoint(x: r.bounds.width - 4, y: 10)) == 1)
+    r.select(1, fromUser: true)
+    r.select(1, fromUser: true)          // no change, no report
+    r.select(0, fromUser: false)
+    #expect(got == [1] && r.selectedIndex == 0)
+}
+
+@Test @MainActor func tilePickerReportsChoice() {
+    let t = SLTilePicker(tiles: [.init(title: "A") { _, _ in }, .init(title: "B") { _, _ in }])
+    t.frame = CGRect(origin: .zero, size: t.intrinsicContentSize)
+    #expect(t.index(at: CGPoint(x: 10, y: 40)) == 0 && t.index(at: CGPoint(x: t.bounds.width - 10, y: 40)) == 1)
+    var got: Int?
+    t.onChange = { got = $0 }
+    t.select(1, fromUser: true)
+    #expect(got == 1 && t.selectedIndex == 1)
+}
+
+@Test @MainActor func infoItemSizesToWiderLine() {
+    let i = SLInfoItem(value: "100%", caption: "Zoom")
+    let narrow = i.intrinsicContentSize.width
+    i.value = "3840×2160px"
+    #expect(i.intrinsicContentSize.width > narrow && i.intrinsicContentSize.height == 30)
 }

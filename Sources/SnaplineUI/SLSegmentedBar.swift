@@ -1,7 +1,15 @@
 import AppKit
 
-/// A row of icon segments in one rounded group (Shottr's Copy/Save/Pin and tool strip).
+/// A row of icon segments: either one rounded group (options bar) or Shottr's flat toolbar
+/// look, where only the selected tool gets a rounded backing and buttons may be divided.
 public final class SLSegmentedBar: SLControl {
+    public enum Look: Sendable {
+        /// Segments share one rounded track; the selection is a raised chip.
+        case grouped
+        /// Flat icons on the bar (Shottr's top toolbar).
+        case toolbar
+    }
+
     public struct Item: Sendable {
         public var icon: SLIcon
         public var toolTip: String
@@ -20,6 +28,11 @@ public final class SLSegmentedBar: SLControl {
 
     public let items: [Item]
     public let mode: Mode
+    public let look: Look
+    /// Thin vertical lines between segments (Shottr's Copy | Save | Pin).
+    public var showsDividers = false { didSet { needsDisplay = true } }
+    private let itemWidth: CGFloat
+    private let iconSide: CGFloat
     public var selectedIndex: Int? { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
 
@@ -28,10 +41,13 @@ public final class SLSegmentedBar: SLControl {
     private var pressedIndex: Int?
     private var hoverTracking: NSTrackingArea?
 
-    public init(items: [Item], mode: Mode) {
+    public init(items: [Item], mode: Mode, look: Look = .grouped) {
         self.items = items
         self.mode = mode
-        super.init(frame: NSRect(origin: .zero, size: NSSize(width: CGFloat(items.count) * SLTheme.segmentWidth, height: SLTheme.controlHeight)))
+        self.look = look
+        itemWidth = look == .toolbar ? SLTheme.toolbarItemWidth : SLTheme.segmentWidth
+        iconSide = look == .toolbar ? SLTheme.toolbarIconSize : SLTheme.iconSize
+        super.init(frame: NSRect(origin: .zero, size: NSSize(width: CGFloat(items.count) * itemWidth, height: SLTheme.controlHeight)))
         if mode == .selectOne, !items.isEmpty { selectedIndex = 0 }
         rebuildToolTips()
     }
@@ -39,7 +55,7 @@ public final class SLSegmentedBar: SLControl {
     public required init?(coder: NSCoder) { fatalError("not used") }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: CGFloat(items.count) * SLTheme.segmentWidth, height: SLTheme.controlHeight)
+        NSSize(width: CGFloat(items.count) * itemWidth, height: look == .toolbar ? 28 : SLTheme.controlHeight)
     }
 
     public func setEnabled(_ enabled: Bool, at index: Int) {
@@ -51,7 +67,7 @@ public final class SLSegmentedBar: SLControl {
 
     public func index(at point: CGPoint) -> Int? {
         guard point.x >= 0, point.y >= 0, point.y <= max(bounds.height, SLTheme.controlHeight) else { return nil }
-        let i = Int(point.x / SLTheme.segmentWidth)
+        let i = Int(point.x / itemWidth)
         return i < items.count ? i : nil
     }
 
@@ -63,7 +79,7 @@ public final class SLSegmentedBar: SLControl {
     }
 
     private func segmentRect(_ i: Int) -> CGRect {
-        CGRect(x: CGFloat(i) * SLTheme.segmentWidth, y: 0, width: SLTheme.segmentWidth, height: bounds.height)
+        CGRect(x: CGFloat(i) * itemWidth, y: 0, width: itemWidth, height: bounds.height)
     }
 
     private func rebuildToolTips() {
@@ -110,29 +126,42 @@ public final class SLSegmentedBar: SLControl {
     // MARK: Drawing
 
     public override func draw(_ dirtyRect: NSRect) {
-        let r = SLTheme.cornerRadius
-        SLTheme.controlFill.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if look == .grouped {
+            let r = SLTheme.cornerRadius
+            SLTheme.controlFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        }
         for i in items.indices {
             let rect = segmentRect(i)
             let enabled = isEnabled(at: i)
-            if mode == .selectOne, selectedIndex == i {
+            let selected = mode == .selectOne && selectedIndex == i
+            if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
+                let chip = look == .toolbar
+                    ? CGRect(x: rect.midX - 14, y: rect.midY - 14, width: 28, height: 28).intersection(rect.insetBy(dx: 1, dy: 0))
+                    : rect.insetBy(dx: selected ? 2 : 1, dy: selected ? 2 : 1)
+                let radius = look == .toolbar ? 6.5 : SLTheme.cornerRadius - (selected ? 2 : 1)
                 ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5, color: SLTheme.selectionShadow.cgColor)
-                SLTheme.selectionFill.setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: r - 2, yRadius: r - 2).fill()
+                if selected, look == .grouped {
+                    ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5, color: SLTheme.selectionShadow.cgColor)
+                }
+                fill.setFill()
+                NSBezierPath(roundedRect: chip, xRadius: radius, yRadius: radius).fill()
                 ctx.restoreGState()
-            } else if enabled, pressedIndex == i {
-                SLTheme.controlPressed.setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: r - 1, yRadius: r - 1).fill()
-            } else if enabled, hoverIndex == i {
-                SLTheme.controlHover.setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: r - 1, yRadius: r - 1).fill()
             }
-            let inset = (rect.width - SLTheme.iconSize) / 2
-            let iconRect = CGRect(x: rect.minX + inset, y: rect.midY - SLTheme.iconSize / 2, width: SLTheme.iconSize, height: SLTheme.iconSize)
+            if showsDividers, i > 0 {
+                SLTheme.toolbarDivider.setFill()
+                NSRect(x: rect.minX - 0.5, y: rect.midY - 8, width: 1, height: 16).fill()
+            }
+            let iconRect = CGRect(x: rect.midX - iconSide / 2, y: rect.midY - iconSide / 2, width: iconSide, height: iconSide)
             items[i].icon.draw(in: iconRect, color: SLTheme.label.withAlphaComponent(enabled ? 1 : 0.3), context: ctx)
         }
+    }
+
+    private func backing(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor? {
+        if selected { return look == .toolbar ? SLTheme.toolSelected : SLTheme.selectionFill }
+        if pressed { return SLTheme.controlPressed }
+        if hovered { return SLTheme.controlHover }
+        return nil
     }
 }

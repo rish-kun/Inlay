@@ -5,10 +5,12 @@ public final class SLIconButton: SLControl {
     public var icon: SLIcon { didSet { needsDisplay = true } }
     public var tint: NSColor? { didSet { needsDisplay = true } }
     public var side: CGFloat
+    public var iconSide: CGFloat
 
-    public init(icon: SLIcon, toolTip: String? = nil, side: CGFloat = SLTheme.controlHeight) {
+    public init(icon: SLIcon, toolTip: String? = nil, side: CGFloat = SLTheme.controlHeight, iconSide: CGFloat = SLTheme.iconSize) {
         self.icon = icon
         self.side = side
+        self.iconSide = iconSide
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         self.toolTip = toolTip
     }
@@ -24,7 +26,7 @@ public final class SLIconButton: SLControl {
         }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let color = (tint ?? SLTheme.label).withAlphaComponent(isEnabled ? 1 : 0.35)
-        let inset = (bounds.width - SLTheme.iconSize) / 2
-        icon.draw(in: bounds.insetBy(dx: inset, dy: inset), color: color, context: ctx)
+        icon.draw(in: CGRect(x: bounds.midX - iconSide / 2, y: bounds.midY - iconSide / 2, width: iconSide, height: iconSide),
+                  color: color, context: ctx)
     }
 }

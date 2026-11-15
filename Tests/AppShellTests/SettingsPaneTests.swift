@@ -9,8 +9,10 @@ import Testing
     let pane = GeneralSettingsPane(settings: s)
     pane.saveAfterCapture.performPress()
     #expect(s.afterCaptureSave)
-    pane.areaPresentation.select(1, fromUser: true)
+    pane.areaPresentation.select(0, fromUser: true)                  // Shottr order: Thumbnail, Editor
     #expect(s.areaPresentation == .thumbnail)
+    pane.windowBackground.select(1, fromUser: true)
+    #expect(s.windowBackground == .trimShadow)
     pane.saveFormat.select(2, fromUser: true)
     #expect(s.saveFormat == .jpeg)
     pane.templateChanged("Shot-%Y")

@@ -36,7 +36,7 @@ public final class SLTextField: NSView, NSTextFieldDelegate {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
-    public override var intrinsicContentSize: NSSize { NSSize(width: 200, height: SLTheme.controlHeight) }
+    public override var intrinsicContentSize: NSSize { NSSize(width: 200, height: 26) }
 
     public func controlTextDidBeginEditing(_ obj: Notification) { isEditing = true }
     public func controlTextDidEndEditing(_ obj: Notification) { isEditing = false }
@@ -49,8 +49,12 @@ public final class SLTextField: NSView, NSTextFieldDelegate {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
         SLTheme.fieldBackground.setFill()
         path.fill()
-        (isEditing ? SLTheme.accent.withAlphaComponent(0.7) : SLTheme.separator).setStroke()
-        path.lineWidth = isEditing ? 1.5 : 1
-        path.stroke()
+        if isEditing {
+            SLTheme.controlAccent.withAlphaComponent(0.8).setStroke()
+            path.lineWidth = 2
+            path.stroke()
+        } else {
+            SLFieldDrawing.strokeLight(path)
+        }
     }
 }
