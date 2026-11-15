@@ -433,6 +433,8 @@ extension AppDelegate {
                 try? await Task.sleep(for: .milliseconds(500))
                 FlowTrace.mark(String(format: "card up (footprint %.0f MB); Enter via self-test hook", Self.footprintMB()))
                 ThumbnailPanel.injectKeyForSelfTest(36)
+                // Fires once the run-loop turn that built the editor has laid out, drawn and committed it.
+                CATransaction.setCompletionBlock { FlowTrace.mark("editor first frame committed") }
             }
             try? await Task.sleep(for: .seconds(1))
             let cpu4 = cpuMs()
