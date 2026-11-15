@@ -5,6 +5,8 @@ import AppKit
 open class SLControl: NSView {
     public var isEnabled = true { didSet { needsDisplay = true } }
     public var onPress: (() -> Void)?
+    /// The mouse went down on the control (before `onPress`, which waits for the release).
+    public var onPressBegan: (() -> Void)?
 
     public private(set) var isHovered = false
     public private(set) var isPressed = false
@@ -36,6 +38,7 @@ open class SLControl: NSView {
         guard isEnabled else { return }
         isPressed = true
         needsDisplay = true
+        onPressBegan?()
     }
 
     open override func mouseUp(with event: NSEvent) {

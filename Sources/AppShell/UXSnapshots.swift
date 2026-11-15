@@ -89,9 +89,13 @@ extension AppDelegate {
                 ("thumbnail-ultratall", CGPoint(x: vf.midX, y: vf.midY), 200, 4000),
                 ("thumbnail-sliver", CGPoint(x: vf.midX, y: vf.midY), 6000, 100),
                 ("thumbnail-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
-                // Return and Esc claimed: the "↩ Edit · esc" hint; and a button's drawn tooltip.
+                // Return and Esc claimed: the ↩ and esc keycaps in the button row; and a button's
+                // tooltip, in its own window under the card, or beside a card on the screen's bottom edge.
                 ("thumbnail-keyhint", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
+                ("thumbnail-tooltip-corner", nil, 1686, 970),
+                // A strip far wider than the sliver: the preview keeps only what the well shows.
+                ("thumbnail-strip", CGPoint(x: vf.midX, y: vf.midY), 20000, 60),
             ]
             // Screenshots only: never hold the user's Return and Esc. The key-hint shot gets a grab
             // that holds nothing but reports success.
@@ -102,14 +106,24 @@ extension AppDelegate {
                                     actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
                 if name == "thumbnail-pressed" { ThumbnailPanel.pressForSelfTest(true) }
                 if name == "thumbnail-tooltip" { ThumbnailPanel.showTipForSelfTest(3) }
+                if name == "thumbnail-tooltip-corner" { ThumbnailPanel.showTipForSelfTest(4) }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
                 let f = thumb.frame
                 let onScreen = vf.contains(f) ? "inside visible frame" : "OUTSIDE visible frame"
                 let pointer = end.map { f.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
+                let preview = ThumbnailPanel.previewPixelsForSelfTest.map { "\(Int($0.width))x\(Int($0.height))px" } ?? "-"
+                var tipNote = ""
+                if let tip = ThumbnailPanel.tipWindowForSelfTest, let well = ThumbnailPanel.wellFrameForSelfTest {
+                    let wellOnScreen = well.offsetBy(dx: f.minX, dy: f.minY)
+                    tipNote = " tip=\(tip.frame) \(tip.frame.intersects(wellOnScreen) ? "COVERS image" : "clear of image")"
+                        + " \(vf.contains(tip.frame) ? "inside" : "OUTSIDE") visible frame"
+                }
                 note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer) key=\(thumb.isKeyWindow) "
-                     + "shown=\(ThumbnailPanel.imageFrameForSelfTest.map { "\($0)" } ?? "-") key-hint=\(ThumbnailPanel.keyHintShownForSelfTest)")
+                     + "shown=\(ThumbnailPanel.imageFrameForSelfTest.map { "\($0)" } ?? "-") preview=\(preview) "
+                     + "key-hint=\(ThumbnailPanel.keyHintShownForSelfTest)\(tipNote)")
                 if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false) {
+                    note("  \(name).png \(t.width)x\(t.height)px")
                     write(t, "\(name).png")
                 }
             }

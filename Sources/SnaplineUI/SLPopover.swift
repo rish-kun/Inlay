@@ -12,6 +12,11 @@ public protocol SLPopoverKeyHandling: AnyObject {
 /// Outside-click and key monitors exist only while it's shown (nothing runs when idle); they
 /// go when it closes, when its parent window closes or stops being key, or when the popover
 /// itself is freed. It takes keys only while its parent window (or its own panel) is key.
+///
+/// A parent that can never be key (the menu-bar item's window) has nothing to scope keys to:
+/// then the popover takes keys while Snapline is active, and closes when Snapline stops being
+/// active. Opened while another app is active, its panel takes the keyboard itself, as a menu
+/// does, without activating Snapline.
 @MainActor
 public final class SLPopover {
     public enum Edge: Sendable { case below, above }
@@ -21,6 +26,10 @@ public final class SLPopover {
     private var content: NSView?
     private var monitors: [Any] = []
     private var parentObservers: [NSObjectProtocol] = []
+    /// False for a parent that can't become key (a status item's window).
+    private var parentTakesKey = true
+    /// Whether Snapline is the active app (tests replace it).
+    var isAppActive: () -> Bool = { NSApp.isActive }
     public var onClose: (() -> Void)?
     public var isShown: Bool { panel != nil }
     /// Event monitors and observers currently installed (for tests).
@@ -43,8 +52,10 @@ public final class SLPopover {
         content.frame = NSRect(x: padding, y: padding, width: size.width, height: size.height)
         chrome.addSubview(content)
 
-        let p = NSPanel(contentRect: NSRect(origin: .zero, size: frameSize), styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
+        parentTakesKey = parent.canBecomeKey
+        let frame = NSRect(origin: .zero, size: frameSize), style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+        let p = parentTakesKey ? NSPanel(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+            : KeyablePanel(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
@@ -63,6 +74,8 @@ public final class SLPopover {
         p.setFrameOrigin(origin)
         parent.addChildWindow(p, ordered: .above)
         p.orderFront(nil)
+        let takesKeyboard = !parentTakesKey && !isAppActive()
+        if takesKeyboard { p.makeKey() }
         panel = p
         self.parent = parent
         self.content = content
@@ -79,18 +92,26 @@ public final class SLPopover {
         } as Any)
         // ⌘W on the parent must not leave the panel or its monitors behind, and a popover
         // whose window went to the background (another window or app came forward) goes too.
-        for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
-            parentObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: nil) { [weak self] _ in
+        var closers: [(Notification.Name, AnyObject)] = [(NSWindow.willCloseNotification, parent)]
+        if parentTakesKey {
+            closers.append((NSWindow.didResignKeyNotification, parent))
+        } else {
+            closers.append((NSApplication.didResignActiveNotification, NSApp))
+            if takesKeyboard { closers.append((NSWindow.didResignKeyNotification, p)) }
+        }
+        for (name, object) in closers {
+            parentObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.close() }
             })
         }
     }
 
     /// A key-down from the local monitor: Esc closes and the content may take the key, but only
-    /// while the parent window (or the panel) is key; keys meant for other windows pass through.
+    /// while the parent window (or the panel) is key, or, for a parent that can't be key, while
+    /// Snapline is active; keys meant for other windows pass through.
     /// Returns the event to deliver on, or nil when the popover used it.
     func keyDown(_ e: NSEvent) -> NSEvent? {
-        guard let panel, parent?.isKeyWindow == true || panel.isKeyWindow else { return e }
+        guard let panel, panel.isKeyWindow || (parentTakesKey ? parent?.isKeyWindow == true : isAppActive()) else { return e }
         if e.keyCode == 53 { close(); return nil }
         if let keys = content as? SLPopoverKeyHandling, keys.popoverKeyDown(e) { return nil }
         return e
@@ -115,6 +136,11 @@ public final class SLPopover {
         p.orderOut(nil)
         return true
     }
+}
+
+/// The panel for a popover whose parent can't be key, so it can take the keyboard itself.
+private final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
 }
 
 private final class PopoverChrome: NSView {

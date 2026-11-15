@@ -230,6 +230,54 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     window.close()
 }
 
+/// A window that can't become key, like the menu-bar item's `NSStatusBarWindow`.
+private final class KeylessWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+}
+
+@Test @MainActor func aMenuBarPopoverTakesKeysWhileSnaplineIsActiveAndClosesWhenItIsNot() {
+    _ = NSApplication.shared
+    let bar = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 30, height: 22), styleMask: [.borderless], backing: .buffered, defer: true)
+    bar.isReleasedWhenClosed = false
+    let button = NSView(frame: bar.contentView!.bounds)
+    bar.contentView!.addSubview(button)
+    // An editor with its own popover, key at the time.
+    let editor = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+    editor.isReleasedWhenClosed = false
+    let editorAnchor = NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30))
+    editor.contentView!.addSubview(editorAnchor)
+    func key(_ code: UInt16) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    var active = true
+    let popover = SLPopover()
+    popover.isAppActive = { active }
+    let menu = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}, .item(title: "B", shortcut: nil, checked: nil) {}])
+    popover.show(content: menu, relativeTo: button)
+    #expect(popover.isShown && popover.installedHooks == 4)
+    // Snapline active (an editor is key): ↓ and Esc are the menu's, so Esc never reaches the editor's Copy.
+    #expect(popover.keyDown(key(125)) == nil && menu.highlightedRow == 0)
+    // The editor's own popover still leaves keys alone while its window isn't key.
+    let editorPopover = SLPopover()
+    editorPopover.isAppActive = { active }
+    let editorMenu = SLMenuPanel(rows: [.item(title: "C", shortcut: nil, checked: nil) {}])
+    editorPopover.show(content: editorMenu, relativeTo: editorAnchor)
+    #expect(!editor.isKeyWindow && editorPopover.keyDown(key(125)) != nil && editorMenu.highlightedRow == nil)
+    editorPopover.close()
+    // Another app active: keys pass on.
+    active = false
+    #expect(popover.keyDown(key(125)) != nil && menu.highlightedRow == 0)
+    active = true
+    #expect(popover.keyDown(key(53)) == nil && !popover.isShown && popover.installedHooks == 0)
+    // Shown again, Snapline stopping being active closes it.
+    popover.show(content: menu, relativeTo: button)
+    NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    #expect(!popover.isShown && popover.installedHooks == 0)
+    bar.close()
+    editor.close()
+}
+
 @Test @MainActor func sliderReportsFinalOnMouseUp() {
     let s = SLSlider(value: 10, range: 0...100)
     s.frame = NSRect(x: 0, y: 0, width: 116, height: 24)

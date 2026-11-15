@@ -51,6 +51,27 @@ private final class ThumbnailWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Shrinks a capture into the card's preview on a background queue.
+private final class PreviewJob: @unchecked Sendable {
+    private var result: CGImage?
+    private let done = DispatchSemaphore(value: 0)
+
+    init(_ image: CGImage, pixels: CGRect, fit: CGSize) {
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            let whole = pixels.size == CGSize(width: image.width, height: image.height)
+            let source = whole ? image : ImageCopy.region(image, pixelRect: pixels) ?? image
+            result = ImageCopy.downscaled(source, toFit: fit)
+            done.signal()
+        }
+    }
+
+    /// The preview, once it's ready.
+    func wait() -> CGImage {
+        done.wait()
+        return result!
+    }
+}
+
 /// The floating post-capture card: click, long-press or Return to edit, Esc to close, drag the
 /// image out, or use its buttons. `ThumbnailKeyClaim` decides when Return and Esc are the card's.
 @MainActor
@@ -61,6 +82,10 @@ public final class ThumbnailPanel {
     private static var window: ThumbnailWindow?
     /// How Return and Esc are grabbed; set once at launch.
     public static var keyGrab: ThumbnailKeyGrab?
+    /// The short claim's timer, the long-press and the tooltips run on this; tests move it by hand.
+    static var clock = ThumbnailClock.system
+    /// Whether Snapline has Accessibility access (tests replace it).
+    static var accessibilityTrusted: () -> Bool = { AXIsProcessTrusted() }
     /// Return, keypad Enter and Esc.
     static let keyCodes: [UInt16] = [36, 76, 53]
 
@@ -71,11 +96,11 @@ public final class ThumbnailPanel {
     /// Hot key ids by key code.
     private var grabbed: [UInt16: UInt32] = [:]
     private var watching: [Watch: Any] = [:]
-    /// Monitors cost 10–25 ms, so they're added once the card's first frame is out.
+    /// Monitors cost 10–25 ms, so they're added once the card's first frame is committed.
     private var pendingWatches: Set<Watch> = []
     private var firstFrameOut = false
-    private var settle: Task<Void, Never>?
-    private var timer: Task<Void, Never>?
+    private var tornDown = false
+    private var timer: ThumbnailTimer?
 
     /// `anchor`: where the selection ended (global AppKit points); the card appears beside it.
     /// Without one it goes to the bottom right of the screen under the pointer.
@@ -102,14 +127,23 @@ public final class ThumbnailPanel {
         w.appearance = NSAppearance(named: .darkAqua)   // the card is always dark; button states follow
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window = w
-        // Laying out and drawing the key hint's text the first time (font lookup) costs a few ms
-        // here at launch, but measured over 15 ms on the mouse-up → card path; pay it here.
-        let hint = ThumbnailView.makeKeyHint()
-        if let rep = hint.bitmapImageRepForCachingDisplay(in: hint.bounds) { hint.cacheDisplay(in: hint.bounds, to: rep) }
+        // The first card built and drawn in a process pays for loading its parts and for the
+        // hint's font lookup (measured over 15 ms on the mouse-up → card path). A throwaway card,
+        // built and drawn here at launch, pays it instead.
+        let warm = ThumbnailView(imageFrame: .zero, size: ThumbnailView.cardSize(forImage: CGSize(width: 4, height: 3)))
+        warm.showKeyHint(true, animated: false)
+        if let rep = warm.bitmapImageRepForCachingDisplay(in: warm.bounds) { warm.cacheDisplay(in: warm.bounds, to: rep) }
+        warm.tearDown()
     }
 
+    /// The current card (for tests).
+    static var currentPanel: ThumbnailPanel? { current }
     /// The current thumbnail's content view (for tests).
     static var currentView: ThumbnailView? { current?.view }
+    /// The monitors and observers installed right now (for tests).
+    var installedWatches: Set<ThumbnailKeyClaim.Watch> { Set(watching.keys) }
+    /// Whether Return, Enter and Esc are held right now (for tests).
+    var holdsKeys: Bool { !grabbed.isEmpty }
 
     #if SNAPLINE_SELFTEST
     /// Self-test: the card's window.
@@ -122,12 +156,20 @@ public final class ThumbnailPanel {
     public static func hotKeyIDForSelfTest(_ keyCode: UInt16) -> UInt32? { current?.grabbed[keyCode] }
     /// Self-test: how many keys the card asks for.
     public static var keyCodeCount: Int { keyCodes.count }
-    /// Self-test: whether the "↩ Edit · esc" hint is showing.
-    public static var keyHintShownForSelfTest: Bool { currentView?.keyHint.isShown ?? false }
+    /// Self-test: whether the ↩ and esc keycaps are showing.
+    public static var keyHintShownForSelfTest: Bool { currentView?.isKeyHintShown ?? false }
     /// Self-test: shows the tooltip of button `index` at once.
     public static func showTipForSelfTest(_ index: Int) { currentView?.showTip(index) }
+    /// Self-test: the tooltip's window while one shows.
+    public static var tipWindowForSelfTest: NSWindow? { currentView?.tipWindow }
     /// Self-test: where the image sits in the card.
     public static var imageFrameForSelfTest: CGRect? { currentView?.imageFrame }
+    /// Self-test: the image well, in the card's coordinates.
+    public static var wellFrameForSelfTest: CGRect? { currentView.map { ThumbnailView.wellRect(cardSize: $0.bounds.size) } }
+    /// Self-test: the preview bitmap's size in pixels.
+    public static var previewPixelsForSelfTest: CGSize? { currentView?.previewPixels }
+    /// Self-test: the monitors and observers the card has installed.
+    public static var installedWatchCountForSelfTest: Int { current?.watching.count ?? 0 }
     /// Self-test: card actions run so far, to show a stray key ran none.
     public private(set) static var actionsPerformedForSelfTest = 0
     #endif
@@ -146,9 +188,11 @@ public final class ThumbnailPanel {
         claim = ThumbnailKeyClaim(hide: hide)
         let imageSize = CGSize(width: image.width, height: image.height)
         let size = ThumbnailView.cardSize(forImage: imageSize)
-        // The layer only gets a copy at about 2x the shown size; Edit, Copy, Save, Pin and drag-out keep the original.
-        let shown = ThumbnailView.fittedRect(forImage: imageSize, in: ThumbnailView.wellRect(cardSize: size))
-        let preview = ImageCopy.downscaled(image, toFit: CGSize(width: shown.width * 2, height: shown.height * 2))
+        // The layer only gets the part the well shows, at most about 2x its size; Edit, Copy, Save,
+        // Pin and drag-out keep the original. Shrinking it is the slowest step (2–20 ms, with the
+        // capture's size), so it runs on another core while the card is built and ordered front.
+        let part = ThumbnailView.visiblePart(ofImage: imageSize, inWell: ThumbnailView.wellRect(cardSize: size).size)
+        let preview = PreviewJob(image, pixels: part.pixels, fit: CGSize(width: part.frame.width * 2, height: part.frame.height * 2))
         Self.prepare()
         panel = Self.window!
 
@@ -162,7 +206,7 @@ public final class ThumbnailPanel {
         // A pointer already resting where the card appears counts as hovering it.
         let pointerInside = NSMouseInRect(pointer, frame, false)
 
-        view = ThumbnailView(preview: preview, imageSize: imageSize, size: size, pointerInside: pointerInside)
+        view = ThumbnailView(imageFrame: part.frame, size: size, pointerInside: pointerInside, clock: Self.clock)
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
@@ -181,21 +225,31 @@ public final class ThumbnailPanel {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail keys grabbed")
         #endif
-        // The sleep takes the run loop past the first frame's commit.
-        settle = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1))
-            guard !Task.isCancelled else { return }
-            self?.firstFrameDone()
+        // Ordering front doesn't draw: the first frame goes out when this run-loop turn's
+        // transaction commits, so the preview set now is in it.
+        view.preview = preview.wait()
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("thumbnail preview in")
+        #endif
+        // Runs once the transaction holding the card's first frame has gone to the render server.
+        CATransaction.setCompletionBlock { [weak self] in
+            #if SNAPLINE_SELFTEST
+            FlowTrace.mark("card first frame committed")
+            #endif
+            MainActor.assumeIsolated { self?.firstFrameDone() }
         }
     }
 
-    private func firstFrameDone() {
+    /// Shows the hint and adds the monitors held back from the first frame. Internal for tests,
+    /// which have no render server commit to wait for.
+    func firstFrameDone() {
+        guard !firstFrameOut, !tornDown else { return }
         firstFrameOut = true
         // The hint comes a frame after the card, keeping the first frame as light as it can be.
         view.showKeyHint(!grabbed.isEmpty, animated: false)
         pendingWatches.forEach(install)
         pendingWatches = []
-        if AXIsProcessTrusted() { send(.accessibilityGranted) }
+        if Self.accessibilityTrusted() { send(.accessibilityGranted) }
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail monitors on")
         #endif
@@ -219,11 +273,7 @@ public final class ThumbnailPanel {
             grabbed = [:]
             view.showKeyHint(false, animated: true)
         case .startTimer(let d):
-            timer = Task { [weak self] in
-                try? await Task.sleep(for: d)
-                guard !Task.isCancelled else { return }
-                self?.send(.timeout)
-            }
+            timer = Self.clock.after(d) { [weak self] in self?.send(.timeout) }
         case .cancelTimer:
             timer?.cancel()
             timer = nil
@@ -299,8 +349,7 @@ public final class ThumbnailPanel {
     }
 
     private func tearDown() {
-        settle?.cancel()
-        settle = nil
+        tornDown = true
         send(.tearDown)   // releases the hot keys, the timer and every monitor
         view.tearDown()
         panel.orderOut(nil)
@@ -310,7 +359,7 @@ public final class ThumbnailPanel {
 
 /// The thumbnail card, as in Shottr: the capture fitted into a rounded well, a row of buttons
 /// underneath (Edit, Copy, Save, Recognize Text, Pin), a close badge on hover and, while Return
-/// and Esc are the card's, a quiet "↩ Edit · esc" hint.
+/// and Esc are the card's, a ↩ keycap beside Edit and an esc keycap at the row's other end.
 @MainActor
 final class ThumbnailView: NSView {
     enum Action { case edit, copy, save, ocr, pin, close }
@@ -318,24 +367,30 @@ final class ThumbnailView: NSView {
     var onDragOut: ((NSEvent) -> Void)?
     /// The pointer entered (true) or left (false) the card.
     var onHover: ((Bool) -> Void)?
+    private let clock: ThumbnailClock
     private let well = CALayer()
     private let imageLayer = CALayer()
     /// Darkens the image while it's held down.
     private let pressShade = CALayer()
     private var mouseDownEvent: NSEvent?
-    private var longPress: Task<Void, Never>?
+    private var longPress: ThumbnailTimer?
     private(set) var isPressed = false
-    /// Shown while Return, Enter and Esc act on the card.
-    let keyHint = makeKeyHint()
-    /// "↩ Edit · esc", with the ↩ drawn.
-    static func makeKeyHint() -> SLTip { SLTip("Edit · esc", icon: .returnKey, textColor: NSColor(white: 1, alpha: 0.78)) }
+    /// Shown while Return, Enter and Esc act on the card: in the button row, off the image.
+    let returnCap = SLKeycap(.icon(.returnKey))
+    let escCap = SLKeycap(.text("esc"))
     /// The buttons and their tooltips. The card is never key and Snapline usually isn't active,
     /// and AppKit shows tooltips only in the active app, so the card draws its own.
     private var buttons: [(button: SLIconButton, tip: String)] = []
-    private var tip: SLTip?
-    private var tipDelay: Task<Void, Never>?
+    /// The button whose tooltip is showing.
+    private(set) var tipIndex: Int?
+    private var tipTimer: ThumbnailTimer?
+    /// Until then, a tooltip shows at once: the pointer just left a button whose tooltip showed.
+    private var tipWarmUntil: ContinuousClock.Instant?
+    /// One small window for every card's tooltips, built on first use. It sits outside the card,
+    /// so a tooltip never covers the capture.
+    private static var tipPanel: NSPanel?
 
-    // Shottr's card: about 202 pt wide, an 8 pt inset, buttons on a 32 pt pitch.
+    // Shottr's card: about 202 pt wide, an 8 pt inset, five buttons in the row.
     static let width: CGFloat = 202
     static let inset: CGFloat = 8
     static let buttonRow: CGFloat = 46
@@ -343,6 +398,10 @@ final class ThumbnailView: NSView {
     static let wellRadius: CGFloat = 6
     static let minWellHeight: CGFloat = 72
     static let maxWellHeight: CGFloat = 160
+    /// Buttons on a 29 pt pitch, so the keycaps either side line up with the well's edges.
+    static let buttonPitch: CGFloat = 29
+    static let buttonSide: CGFloat = 28
+    static let capGap: CGFloat = 2
     /// A very wide or tall capture is shown whole (letterboxed) unless that leaves its short side
     /// under `minLetterboxSide`; then it's shown `minImageSide` thick and the well crops the rest.
     static let minLetterboxSide: CGFloat = 8
@@ -351,6 +410,8 @@ final class ThumbnailView: NSView {
     /// Held this long without moving, a press opens the editor while still held.
     static let longPressDelay: Duration = .milliseconds(350)
     static let tipDelay: Duration = .milliseconds(600)
+    /// How long after a tooltip hides the next button's shows without the pause.
+    static let tipWarm: Duration = .milliseconds(300)
 
     /// Card size for an image: fixed width; the well follows the image's aspect within a sensible range.
     static func cardSize(forImage s: CGSize) -> NSSize {
@@ -365,7 +426,7 @@ final class ThumbnailView: NSView {
 
     /// The image fitted (aspect kept, centred) into `well`; the whole well when it's within a point
     /// of filling it. A sliver whose fitted short side would be under `minLetterboxSide` keeps
-    /// `minImageSide` instead and shows its start (left or top), overhanging the well, which clips it.
+    /// `minImageSide` instead and shows its start (left or top), overhanging the well.
     static func fittedRect(forImage s: CGSize, in well: CGRect) -> CGRect {
         let sw = max(s.width, 1), sh = max(s.height, 1)
         let k = min(well.width / sw, well.height / sh)
@@ -384,6 +445,33 @@ final class ThumbnailView: NSView {
         return CGRect(x: x, y: y, width: (well.midX + w / 2).rounded() - x, height: (well.midY + h / 2).rounded() - y)
     }
 
+    /// What a well of `size` shows of an image: `frame`, where the image sits (well coordinates),
+    /// and `pixels`, that part of the image (pixels, top-left origin). The whole image unless it's
+    /// a sliver overhanging the well; then only the part inside the well, so the preview stays small.
+    static func visiblePart(ofImage s: CGSize, inWell size: CGSize) -> (frame: CGRect, pixels: CGRect) {
+        let bounds = CGRect(origin: .zero, size: size)
+        let shown = fittedRect(forImage: s, in: bounds)
+        let frame = shown.intersection(bounds)
+        guard frame != shown else { return (shown, CGRect(origin: .zero, size: s)) }
+        let kx = s.width / shown.width, ky = s.height / shown.height
+        let pixels = CGRect(x: (frame.minX - shown.minX) * kx, y: (shown.maxY - frame.maxY) * ky,
+                            width: frame.width * kx, height: frame.height * ky)
+        return (frame, pixels.integral.intersection(CGRect(origin: .zero, size: s)))
+    }
+
+    /// Where a button's tooltip goes, in screen points: centred under the button just below the
+    /// card, so it never covers the capture; beside the card, level with the button, when the
+    /// screen ends below it; above the card as a last resort.
+    static func tipOrigin(size: CGSize, button: CGRect, card: CGRect, visibleFrame vf: CGRect) -> CGPoint {
+        let gap: CGFloat = 4
+        let centredX = min(max((button.midX - size.width / 2).rounded(), vf.minX + gap), vf.maxX - gap - size.width)
+        if card.minY - gap - size.height >= vf.minY { return CGPoint(x: centredX, y: card.minY - gap - size.height) }
+        let y = (button.midY - size.height / 2).rounded()
+        if card.maxX + gap + size.width <= vf.maxX { return CGPoint(x: card.maxX + gap, y: y) }
+        if card.minX - gap - size.width >= vf.minX { return CGPoint(x: card.minX - gap - size.width, y: y) }
+        return CGPoint(x: centredX, y: card.maxY + gap)
+    }
+
     /// Return and keypad Enter edit, Esc closes.
     static func action(forKey code: UInt16) -> Action? {
         switch code {
@@ -397,9 +485,17 @@ final class ThumbnailView: NSView {
 
     /// Where the image sits, in the card's coordinates.
     var imageFrame: CGRect { imageLayer.frame.offsetBy(dx: well.frame.minX, dy: well.frame.minY) }
+    /// The shrunk capture the well shows.
+    var preview: CGImage? {
+        didSet { imageLayer.contents = preview }
+    }
+    /// The preview bitmap's size in pixels.
+    var previewPixels: CGSize { CGSize(width: preview?.width ?? 0, height: preview?.height ?? 0) }
 
-    /// `pointerInside`: the pointer already rests over the card, so it starts out hovered.
-    init(preview: CGImage, imageSize: CGSize, size: NSSize, pointerInside: Bool = false) {
+    /// `imageFrame`: where `preview` will sit in the well. `pointerInside`: the pointer already rests
+    /// over the card, so it starts out hovered.
+    init(imageFrame: CGRect, size: NSSize, pointerInside: Bool = false, clock: ThumbnailClock = .system) {
+        self.clock = clock
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
         let card = layer!
@@ -417,8 +513,7 @@ final class ThumbnailView: NSView {
         well.cornerCurve = .continuous
         well.masksToBounds = true
         card.addSublayer(well)
-        imageLayer.frame = Self.fittedRect(forImage: imageSize, in: CGRect(origin: .zero, size: wellFrame.size))
-        imageLayer.contents = preview
+        imageLayer.frame = imageFrame
         imageLayer.contentsGravity = .resize
         imageLayer.minificationFilter = .trilinear
         well.addSublayer(imageLayer)
@@ -430,14 +525,15 @@ final class ThumbnailView: NSView {
         let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save),
                                                (.ocr, "Recognize Text/QR", .ocr), (.pin, "Pin to Screen", .pin)]
         // Fixed frames, no Auto Layout: the card's first display is on the mouse-up → card path.
-        let pitch: CGFloat = 32, side: CGFloat = 28
-        var x = (size.width - pitch * CGFloat(defs.count - 1) - side) / 2
+        let pitch = Self.buttonPitch, side = Self.buttonSide, rowY = (Self.buttonRow - side) / 2
+        var x = ((size.width - pitch * CGFloat(defs.count - 1) - side) / 2).rounded()
         for (i, (icon, tip, action)) in defs.enumerated() {
             let b = SLIconButton(icon: icon, side: side, iconSide: 18)
             b.setAccessibilityLabel(tip)
             b.tint = SLTheme.hudText
             b.onPress = { [weak self] in self?.onAction?(action) }
-            b.frame = NSRect(x: x, y: (Self.buttonRow - side) / 2, width: side, height: side)
+            b.onPressBegan = { [weak self] in self?.buttonPressed() }
+            b.frame = NSRect(x: x, y: rowY, width: side, height: side)
             addSubview(b)
             buttons.append((b, tip))
             addTrackingArea(NSTrackingArea(rect: b.frame, options: [.mouseEnteredAndExited, .activeAlways], owner: self,
@@ -456,9 +552,17 @@ final class ThumbnailView: NSView {
         closeBadge.frame = NSRect(x: 0, y: 0, width: 18, height: 18)
         badge.frame = NSRect(x: Self.inset + 5, y: size.height - Self.inset - 5 - 18, width: 18, height: 18)
         addSubview(badge)
-        keyHint.setShown(false, animated: false)
-        keyHint.setFrameOrigin(NSPoint(x: wellFrame.maxX - 5 - keyHint.frame.width, y: wellFrame.maxY - 5 - SLTip.height))
-        addSubview(keyHint)
+        // The keycaps fill the space between the well's edges and the first and last buttons.
+        if let first = buttons.first?.button, let last = buttons.last?.button {
+            let capY = (Self.buttonRow - SLKeycap.height) / 2
+            returnCap.frame = NSRect(x: wellFrame.minX, y: capY, width: first.frame.minX - Self.capGap - wellFrame.minX, height: SLKeycap.height)
+            escCap.frame = NSRect(x: last.frame.maxX + Self.capGap, y: capY, width: wellFrame.maxX - last.frame.maxX - Self.capGap,
+                                  height: SLKeycap.height)
+        }
+        for cap in [returnCap, escCap] {
+            cap.setShown(false, animated: false)
+            addSubview(cap)
+        }
         // Assumed inside when the pointer starts there, so leaving reports an exit.
         var hover: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
         if pointerInside { hover.insert(.assumeInside) }
@@ -470,14 +574,14 @@ final class ThumbnailView: NSView {
     private let badge = NSView()
 
     override func mouseEntered(with event: NSEvent) {
-        if let i = event.trackingArea?.userInfo?["tip"] as? Int { return scheduleTip(i) }
+        if let i = event.trackingArea?.userInfo?["tip"] as? Int { return pointerEntered(button: i) }
         badge.isHidden = false
         onHover?(true)
     }
 
     override func mouseExited(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["tip"] != nil { return pointerExitedButton() }
         hideTip()
-        if event.trackingArea?.userInfo?["tip"] != nil { return }
         badge.isHidden = true
         onHover?(false)
     }
@@ -487,44 +591,91 @@ final class ThumbnailView: NSView {
     override var isFlipped: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func showKeyHint(_ on: Bool, animated: Bool) { keyHint.setShown(on, animated: animated) }
+    func showKeyHint(_ on: Bool, animated: Bool) {
+        returnCap.setShown(on, animated: animated)
+        escCap.setShown(on, animated: animated)
+    }
+
+    var isKeyHintShown: Bool { returnCap.isShown && escCap.isShown }
 
     // MARK: - Tooltips
 
-    /// Shows button `index`'s tooltip after a pause, or at once when moving over from another button.
-    private func scheduleTip(_ index: Int) {
-        tipDelay?.cancel()
-        if tip?.isShown == true { return showTip(index) }
-        tipDelay = Task { [weak self] in
-            try? await Task.sleep(for: Self.tipDelay)
-            guard !Task.isCancelled else { return }
-            self?.showTip(index)
-        }
+    /// The pointer entered button `index`: its tooltip shows after a pause, or at once when a
+    /// tooltip is showing or hid moments ago (moving along the row; the exit comes before the enter).
+    func pointerEntered(button index: Int) {
+        tipTimer?.cancel()
+        if tipIndex != nil || tipWarmUntil.map({ clock.now < $0 }) == true { return showTip(index) }
+        tipTimer = clock.after(Self.tipDelay) { [weak self] in self?.showTip(index) }
     }
 
-    /// Button `index`'s tooltip, just above it and inside the card.
+    func pointerExitedButton() {
+        if tipIndex != nil { tipWarmUntil = clock.now + Self.tipWarm }
+        hideTip()
+    }
+
+    /// A press hides the tooltip; it comes back only once the pointer has left the button.
+    private func buttonPressed() {
+        tipWarmUntil = nil
+        hideTip()
+    }
+
+    /// The tooltip's window while one shows.
+    var tipWindow: NSWindow? { tipIndex == nil ? nil : Self.tipPanel }
+
+    /// Button `index`'s tooltip, in its own window just outside the card (see `tipOrigin`).
     func showTip(_ index: Int) {
-        guard buttons.indices.contains(index) else { return }
+        tipTimer?.cancel()
+        tipTimer = nil
+        guard buttons.indices.contains(index), let card = window else { return }
         let (button, text) = buttons[index]
-        let t = tip ?? SLTip(text)
-        if tip == nil { tip = t; addSubview(t) }
-        t.text = text
-        t.sizeToFit()
-        let x = min(max(button.frame.midX - t.frame.width / 2, Self.inset), bounds.width - Self.inset - t.frame.width)
-        t.setFrameOrigin(NSPoint(x: x.rounded(), y: button.frame.maxY + 4))
-        t.setShown(true, animated: false)
+        let panel = Self.tipPanel ?? Self.makeTipPanel()
+        guard let tip = panel.contentView as? SLTip else { return }
+        tip.text = text
+        let size = tip.intrinsicContentSize
+        let onScreen = card.convertToScreen(convert(button.frame, to: nil))
+        let origin = Self.tipOrigin(size: size, button: onScreen, card: card.frame,
+                                    visibleFrame: card.screen?.visibleFrame ?? card.frame.insetBy(dx: -1000, dy: -1000))
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        if panel.parent !== card {
+            panel.parent?.removeChildWindow(panel)
+            card.addChildWindow(panel, ordered: .above)
+        }
+        panel.orderFront(nil)
+        tipIndex = index
     }
 
     private func hideTip() {
-        tipDelay?.cancel()
-        tipDelay = nil
-        tip?.setShown(false, animated: false)
+        tipTimer?.cancel()
+        tipTimer = nil
+        guard tipIndex != nil, let panel = Self.tipPanel else { return }
+        tipIndex = nil
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    private static func makeTipPanel() -> NSPanel {
+        let tip = SLTip("")
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: tip.frame.size), styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.level = .floating
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.animationBehavior = .none
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = tip
+        tipPanel = p
+        return p
     }
 
     /// Drops callbacks and anything pending as the card goes away.
     func tearDown() {
         endPress()
         hideTip()
+        tipWarmUntil = nil
         onAction = nil
         onDragOut = nil
         onHover = nil
@@ -538,9 +689,8 @@ final class ThumbnailView: NSView {
         guard wellRect.contains(convert(event.locationInWindow, from: nil)) else { return }
         mouseDownEvent = event
         setPressed(true)
-        longPress = Task { [weak self] in
-            try? await Task.sleep(for: Self.longPressDelay)
-            guard !Task.isCancelled, let self, self.mouseDownEvent != nil else { return }
+        longPress = clock.after(Self.longPressDelay) { [weak self] in
+            guard let self, self.mouseDownEvent != nil else { return }
             // Opens while still held; the release and any later drag then do nothing.
             self.endPress()
             self.onAction?(.edit)

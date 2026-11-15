@@ -281,9 +281,6 @@ public final class CaptureCoordinator {
                                     ocr: { [weak self] in Task { await self?.recognize(image) } },
                                     pin: { [weak self] in self?.pin(image, scale: scale) },
                                     close: {}))
-            #if SNAPLINE_SELFTEST
-            CATransaction.setCompletionBlock { FlowTrace.mark("card first frame committed") }
-            #endif
         case .none:
             break
         }

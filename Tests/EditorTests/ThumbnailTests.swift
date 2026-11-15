@@ -108,15 +108,47 @@ private let card = CGSize(width: 202, height: 180)
     #expect(ThumbnailPanel.keyCodes.allSatisfy { ThumbnailView.action(forKey: $0) != nil })
 }
 
+
+/// A clock the test moves by hand: delayed actions run inside `advance`, never on real time.
+@MainActor final class ManualClock: ThumbnailClock {
+    private var time = ContinuousClock.now
+    private var pending: [(due: ContinuousClock.Instant, timer: ThumbnailTimer, action: @MainActor () -> Void)] = []
+    override var now: ContinuousClock.Instant { time }
+
+    override func after(_ delay: Duration, _ action: @escaping @MainActor () -> Void) -> ThumbnailTimer {
+        let timer = ThumbnailTimer()
+        pending.append((time + delay, timer, action))
+        return timer
+    }
+
+    /// Moves time on, running what falls due in order.
+    func advance(_ d: Duration) {
+        let target = time + d
+        while let next = pending.enumerated().filter({ $0.element.due <= target }).min(by: { $0.element.due < $1.element.due }) {
+            pending.remove(at: next.offset)
+            time = next.element.due
+            if !next.element.timer.isCancelled { next.element.action() }
+        }
+        time = target
+    }
+}
+
 @MainActor private func mouse(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
     NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
                        eventNumber: 0, clickCount: 1, pressure: 1)!
 }
 
-@MainActor private func makeView() -> (ThumbnailView, CGPoint) {
-    let img = TestImages.solid(width: 400, height: 300, rgba: (9, 9, 9, 255))
+/// A real enter or exit event for `area`, as AppKit sends it (the event carries the area).
+@MainActor private func crossing(_ type: NSEvent.EventType, _ area: NSTrackingArea) -> NSEvent {
+    NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                           trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)!
+}
+
+@MainActor private func makeView(clock: ThumbnailClock = .system) -> (ThumbnailView, CGPoint) {
     let size = ThumbnailView.cardSize(forImage: CGSize(width: 400, height: 300))
-    let view = ThumbnailView(preview: img, imageSize: CGSize(width: 400, height: 300), size: size)
+    let part = ThumbnailView.visiblePart(ofImage: CGSize(width: 400, height: 300), inWell: ThumbnailView.wellRect(cardSize: size).size)
+    let view = ThumbnailView(imageFrame: part.frame, size: size, clock: clock)
+    view.preview = TestImages.solid(width: 400, height: 300, rgba: (9, 9, 9, 255))
     let well = ThumbnailView.wellRect(cardSize: size)
     return (view, CGPoint(x: well.midX, y: well.midY))
 }
@@ -152,8 +184,9 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got.isEmpty)
 }
 
-@MainActor @Test func longPressEditsWhileStillHeld() async {
-    let (view, p) = makeView()
+@MainActor @Test func longPressEditsWhileStillHeld() {
+    let clock = ManualClock()
+    let (view, p) = makeView(clock: clock)
     var got: [ThumbnailView.Action] = []
     var drags = 0
     view.onAction = { got.append($0) }
@@ -162,7 +195,9 @@ private let card = CGSize(width: 202, height: 180)
     #expect(view.isPressed)   // the shade is on at once
     view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 3, y: p.y)))   // a wobble under 4 pt
     #expect(ThumbnailView.longPressDelay == .milliseconds(350))
-    try? await Task.sleep(for: .milliseconds(700))
+    clock.advance(.milliseconds(349))
+    #expect(got.isEmpty && view.isPressed)
+    clock.advance(.milliseconds(1))
     #expect(got == [.edit] && !view.isPressed)
     // A drag or the release after that changes nothing.
     view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 30, y: p.y)))
@@ -170,33 +205,38 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got == [.edit] && drags == 0)
 }
 
-@MainActor @Test func dragBeforeTheLongPressDragsOutAndNeverEdits() async {
-    let (view, p) = makeView()
+@MainActor @Test func dragBeforeTheLongPressDragsOutAndNeverEdits() {
+    let clock = ManualClock()
+    let (view, p) = makeView(clock: clock)
     var got: [ThumbnailView.Action] = []
     var drags = 0
     view.onAction = { got.append($0) }
     view.onDragOut = { _ in drags += 1 }
     view.mouseDown(with: mouse(.leftMouseDown, p))
-    try? await Task.sleep(for: .milliseconds(100))
+    clock.advance(.milliseconds(100))
     view.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 12, y: p.y)))
     #expect(drags == 1 && !view.isPressed)
-    try? await Task.sleep(for: .milliseconds(600))   // well past the long-press delay
+    clock.advance(.milliseconds(600))   // well past the long-press delay
     view.mouseUp(with: mouse(.leftMouseUp, CGPoint(x: p.x + 12, y: p.y)))
     #expect(got.isEmpty)
 }
 
-@MainActor @Test func buttonsDrawTheirOwnTooltips() {
+@MainActor @Test func keycapsSitInTheButtonRowOffTheImage() {
     let (view, _) = makeView()
-    // No AppKit tooltips (they never show while Snapline is inactive): the card draws its own.
-    #expect(view.subviews.compactMap { $0 as? SLIconButton }.allSatisfy { $0.toolTip == nil })
-    view.showTip(3)
-    let tip = view.subviews.compactMap { $0 as? SLTip }.first { $0 !== view.keyHint }
-    #expect(tip?.text == "Recognize Text/QR" && tip?.isShown == true)
-    if let tip { #expect(view.bounds.contains(tip.frame)) }
-    // The key hint starts hidden; the panel shows it while Return and Esc are the card's.
-    #expect(!view.keyHint.isShown)
+    let well = ThumbnailView.wellRect(cardSize: view.bounds.size)
+    // They start hidden; the panel shows them while Return and Esc are the card's.
+    #expect(!view.isKeyHintShown)
     view.showKeyHint(true, animated: false)
-    #expect(view.keyHint.isShown && view.bounds.contains(view.keyHint.frame))
+    #expect(view.isKeyHintShown)
+    let buttons = view.subviews.compactMap { $0 as? SLIconButton }.filter { $0 !== view.closeBadge }.map(\.frame)
+    for cap in [view.returnCap, view.escCap] {
+        #expect(view.bounds.contains(cap.frame) && !cap.frame.intersects(well) && cap.frame.maxY <= ThumbnailView.buttonRow)
+        #expect(buttons.allSatisfy { !$0.intersects(cap.frame) })
+    }
+    // ↩ just before Edit, esc just after the last button, flush with the well's edges.
+    #expect(view.returnCap.frame.maxX < buttons[0].minX && view.escCap.frame.minX > buttons[4].maxX)
+    #expect(view.returnCap.frame.minX == well.minX && view.escCap.frame.maxX == well.maxX)
+    #expect(view.returnCap.frame.size == view.escCap.frame.size)
 }
 
 @MainActor @Test func dismissForgetsAPress() {
@@ -210,9 +250,124 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got.isEmpty)
 }
 
-// MARK: - Panel: hot keys and the hint
+// MARK: - Previews
 
-@MainActor private final class FakeHotKeys {
+@MainActor @Test func sliverPreviewsKeepOnlyWhatTheWellShows() {
+    let wellSize = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 20000, height: 60))).size
+    // 20000x60: shown 36 pt tall from its left edge; only the well's 186 pt of it is kept.
+    let wide = ThumbnailView.visiblePart(ofImage: CGSize(width: 20000, height: 60), inWell: wellSize)
+    #expect(CGRect(origin: .zero, size: wellSize).contains(wide.frame) && wide.frame.width == wellSize.width && wide.frame.height == 36)
+    #expect(wide.pixels.minX == 0 && wide.pixels.minY == 0 && wide.pixels.height == 60 && (309...311).contains(wide.pixels.width))
+    // 120x4000: 36 pt wide from its top; the top of the image (pixel row 0) is what's kept.
+    let tallWell = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 120, height: 4000))).size
+    let tall = ThumbnailView.visiblePart(ofImage: CGSize(width: 120, height: 4000), inWell: tallWell)
+    #expect(tall.frame.height == tallWell.height && tall.frame.width == 36 && tall.frame.maxY == tallWell.height)
+    #expect(tall.pixels.minY == 0 && tall.pixels.width == 120 && abs(tall.pixels.height - 120 * tallWell.height / 36) <= 1)
+    // Anything shown whole keeps the whole image.
+    let whole = ThumbnailView.visiblePart(ofImage: CGSize(width: 1686, height: 970), inWell: CGSize(width: 186, height: 107))
+    #expect(whole.pixels == CGRect(x: 0, y: 0, width: 1686, height: 970))
+}
+
+@MainActor @Test func aSliverCardBuildsASmallPreview() {
+    ThumbnailPanel.show(image: TestImages.solid(width: 20000, height: 60, rgba: (1, 2, 3, 255)), scale: 2, anchor: CGPoint(x: 400, y: 400),
+                        hide: .manual, fileName: { "x" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+    defer { ThumbnailPanel.dismiss() }
+    let view = ThumbnailPanel.currentView!
+    let well = ThumbnailView.wellRect(cardSize: view.bounds.size)
+    // At most 2x the well's points, where the strip once gave a preview of about 24000x72.
+    let px = view.previewPixels
+    #expect(px.width <= well.width * 2 && px.height <= well.height * 2 && px.width > 0)
+    #expect(well.contains(view.imageFrame))
+}
+
+// MARK: - Tooltips
+
+@MainActor @Test func tooltipsGoBelowTheCardOrBesideItNeverOverTheImage() {
+    let vf = CGRect(x: 0, y: 0, width: 1920, height: 1050)
+    let tip = CGSize(width: 60, height: 18)
+    let card = CGRect(x: 800, y: 500, width: 202, height: 226)
+    let button = CGRect(x: 830, y: 509, width: 28, height: 28)
+    // Centred under the button, 4 pt below the card.
+    #expect(ThumbnailView.tipOrigin(size: tip, button: button, card: card, visibleFrame: vf) == CGPoint(x: 814, y: 478))
+    // Under the first button at the screen's left edge: pulled in.
+    let left = ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 2, y: 509, width: 28, height: 28),
+                                       card: card.offsetBy(dx: -798, dy: 0), visibleFrame: vf)
+    #expect(left.x == 4)
+    // The card on the screen's bottom edge: beside it, level with the button; on the left near the right edge.
+    let low = card.offsetBy(dx: 0, dy: -495), lowButton = button.offsetBy(dx: 0, dy: -495)
+    #expect(ThumbnailView.tipOrigin(size: tip, button: lowButton, card: low, visibleFrame: vf) == CGPoint(x: 1006, y: 19))
+    let corner = low.offsetBy(dx: 1920 - 1002, dy: 0)
+    #expect(ThumbnailView.tipOrigin(size: tip, button: lowButton.offsetBy(dx: 918, dy: 0), card: corner, visibleFrame: vf)
+            == CGPoint(x: corner.minX - 64, y: 19))
+    // No room below or either side: above the card.
+    let squeezed = CGRect(x: 0, y: 0, width: 210, height: 1050)
+    let o = ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 30, y: 9, width: 28, height: 28),
+                                    card: CGRect(x: 4, y: 0, width: 202, height: 226), visibleFrame: squeezed)
+    #expect(o.y == 230)
+}
+
+/// Shows a card on a manual clock, for the panel tests below.
+@MainActor private func showCard(_ clock: ManualClock, keys: FakeHotKeys? = nil, hide: ThumbnailHide = .manual) -> ThumbnailPanel {
+    ThumbnailPanel.clock = clock
+    ThumbnailPanel.keyGrab = keys?.grab
+    ThumbnailPanel.accessibilityTrusted = { false }
+    ThumbnailPanel.show(image: TestImages.solid(width: 400, height: 300, rgba: (1, 2, 3, 255)), scale: 1, anchor: CGPoint(x: 600, y: 600),
+                        hide: hide, fileName: { "x" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+    return ThumbnailPanel.currentPanel!
+}
+
+@MainActor private func resetCard() {
+    ThumbnailPanel.dismiss()
+    ThumbnailPanel.clock = .system
+    ThumbnailPanel.keyGrab = nil
+    ThumbnailPanel.accessibilityTrusted = { AXIsProcessTrusted() }
+}
+
+@MainActor @Test func tooltipsHandOffAlongTheRowAndHideOnPress() {
+    let clock = ManualClock()
+    _ = showCard(clock)
+    defer { resetCard() }
+    let view = ThumbnailPanel.currentView!
+    let areas = (0..<5).map { i in view.trackingAreas.first { $0.userInfo?["tip"] as? Int == i }! }
+    view.mouseEntered(with: crossing(.mouseEntered, areas[0]))
+    clock.advance(.milliseconds(599))
+    #expect(view.tipIndex == nil)
+    clock.advance(.milliseconds(1))
+    #expect(view.tipIndex == 0)
+    // Outside the card, under it, and clear of the image.
+    let tipFrame = view.tipWindow!.frame
+    let card = view.window!.frame
+    #expect(tipFrame.maxY <= card.minY && (view.tipWindow!.contentView as? SLTip)?.text == "Edit")
+    // Along the row: the exit comes first, then the next enter; the next tooltip shows at once.
+    view.mouseExited(with: crossing(.mouseExited, areas[0]))
+    #expect(view.tipIndex == nil)
+    clock.advance(.milliseconds(40))
+    view.mouseEntered(with: crossing(.mouseEntered, areas[1]))
+    #expect(view.tipIndex == 1 && (view.tipWindow!.contentView as? SLTip)?.text == "Copy")
+    // Past the warm-up, the pause applies again.
+    view.mouseExited(with: crossing(.mouseExited, areas[1]))
+    clock.advance(.milliseconds(301))
+    view.mouseEntered(with: crossing(.mouseEntered, areas[2]))
+    #expect(view.tipIndex == nil)
+    clock.advance(.milliseconds(600))
+    #expect(view.tipIndex == 2)
+    // Pressing the button hides its tooltip, and it stays hidden while the pointer rests there.
+    let save = view.subviews.compactMap { $0 as? SLIconButton }.first { $0.accessibilityLabel() == "Save" }!
+    save.mouseDown(with: mouse(.leftMouseDown, CGPoint(x: save.frame.midX, y: save.frame.midY)))
+    #expect(view.tipIndex == nil && view.tipWindow == nil)
+    clock.advance(.seconds(2))
+    #expect(view.tipIndex == nil)
+    // No warm-up after a press: the next button waits for the pause.
+    view.mouseExited(with: crossing(.mouseExited, areas[2]))
+    view.mouseEntered(with: crossing(.mouseEntered, areas[3]))
+    #expect(view.tipIndex == nil)
+    // AppKit tooltips stay off (they never show while Snapline is inactive).
+    #expect(view.subviews.compactMap { $0 as? SLIconButton }.allSatisfy { $0.toolTip == nil })
+}
+
+// MARK: - Panel: hot keys, the hint and the claim's lifecycle, through the installed hooks
+
+@MainActor final class FakeHotKeys {
     var held: Set<UInt32> = []
     var next: UInt32 = 0
     var grab: ThumbnailKeyGrab {
@@ -221,15 +376,81 @@ private let card = CGSize(width: 202, height: 180)
     }
 }
 
+private let claimWatches: Set<ThumbnailKeyClaim.Watch> = [.outsideClicks, .ownClicks, .appSwitch, .ownTyping]
+
 // Synchronous on purpose: the card is global, and other tests show and dismiss it in between awaits.
-// (The hint, a frame later, is checked by the flow self-test's `key-hint=true`.)
 @MainActor @Test func showHoldsTheKeysAtOnceAndDismissReleasesThem() {
     let keys = FakeHotKeys()
-    ThumbnailPanel.keyGrab = keys.grab
-    defer { ThumbnailPanel.keyGrab = nil }
-    ThumbnailPanel.show(image: TestImages.solid(width: 40, height: 30, rgba: (1, 2, 3, 255)), scale: 1, anchor: CGPoint(x: 400, y: 400),
-                        hide: .manual, fileName: { "x" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
+    let card = showCard(ManualClock(), keys: keys)
+    defer { resetCard() }
     #expect(keys.held.count == ThumbnailPanel.keyCodes.count)
+    // Monitors and the hint wait for the first frame's commit.
+    #expect(card.installedWatches.isEmpty && !ThumbnailPanel.currentView!.isKeyHintShown)
+    card.firstFrameDone()
+    #expect(card.installedWatches == claimWatches && ThumbnailPanel.currentView!.isKeyHintShown)
     ThumbnailPanel.dismiss()
-    #expect(keys.held.isEmpty)
+    #expect(keys.held.isEmpty && card.installedWatches.isEmpty)
+}
+
+@MainActor @Test func theShortClaimTimesOutAndLeavesNothingRunning() {
+    let keys = FakeHotKeys(), clock = ManualClock()
+    let card = showCard(clock, keys: keys)
+    defer { resetCard() }
+    card.firstFrameDone()
+    clock.advance(.milliseconds(1199))
+    #expect(card.holdsKeys)
+    clock.advance(.milliseconds(1))
+    #expect(!card.holdsKeys && keys.held.isEmpty && card.installedWatches.isEmpty && ThumbnailPanel.isShowing)
+}
+
+@MainActor @Test func anAppSwitchEndsTheClaim() async {
+    let keys = FakeHotKeys()
+    let card = showCard(ManualClock(), keys: keys)
+    defer { resetCard() }
+    card.firstFrameDone()
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
+    for _ in 0..<20 where card.holdsKeys { await Task.yield() }
+    #expect(!card.holdsKeys && keys.held.isEmpty && card.installedWatches.isEmpty)
+}
+
+@MainActor @Test func typingInSnaplinesOwnWindowsEndsTheCardsClaim() {
+    let keys = FakeHotKeys()
+    let card = showCard(ManualClock(), keys: keys)
+    defer { resetCard() }
+    card.firstFrameDone()
+    // A key typed into the card itself is no reason to let go.
+    let window = ThumbnailPanel.currentView!.window!
+    func key(_ window: Int) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window, context: nil,
+                         characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+    }
+    NSApp.sendEvent(key(window.windowNumber))
+    #expect(card.holdsKeys)
+    // Through the installed local monitor, as for a key typed into the editor or Settings.
+    NSApp.sendEvent(key(0))
+    #expect(!card.holdsKeys && keys.held.isEmpty && card.installedWatches.isEmpty)
+}
+
+@MainActor @Test func hoveringTheCardTakesTheKeysBackAndLeavingLetsThemGo() {
+    let keys = FakeHotKeys(), clock = ManualClock()
+    let card = showCard(clock, keys: keys)
+    defer { resetCard() }
+    card.firstFrameDone()
+    clock.advance(.milliseconds(1200))
+    #expect(!card.holdsKeys)
+    let view = ThumbnailPanel.currentView!
+    let hover = view.trackingAreas.first { $0.userInfo == nil }!
+    view.mouseEntered(with: crossing(.mouseEntered, hover))
+    #expect(card.holdsKeys && keys.held.count == 3 && card.installedWatches.isEmpty)
+    view.mouseExited(with: crossing(.mouseExited, hover))
+    #expect(!card.holdsKeys && keys.held.isEmpty)
+}
+
+@MainActor @Test func anOwnWindowClickHidesAnAutoHideCard() {
+    let keys = FakeHotKeys()
+    let card = showCard(ManualClock(), keys: keys, hide: .auto)
+    defer { resetCard() }
+    card.firstFrameDone()
+    NSApp.sendEvent(mouse(.leftMouseDown, CGPoint(x: 5, y: 5)))
+    #expect(!ThumbnailPanel.isShowing && card.installedWatches.isEmpty && keys.held.isEmpty)
 }

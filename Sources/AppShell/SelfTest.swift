@@ -476,11 +476,13 @@ extension AppDelegate {
         let actedOn = ThumbnailPanel.actionsPerformedForSelfTest != ran || !ThumbnailPanel.isShowing
         let held = ThumbnailPanel.grabbedKeyCountForSelfTest
         let hint = ThumbnailPanel.keyHintShownForSelfTest
+        let monitors = ThumbnailPanel.installedWatchCountForSelfTest
         let pass = !keyAtShow && !keyWhenAsked && NSApp.keyWindow == nil && held == ThumbnailPanel.keyCodeCount && !actedOn && hint
+            && monitors >= 4
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return "card-keys \(pass ? "PASS" : "FAIL"): key=\(keyAtShow) key-after-makeKey=\(keyWhenAsked) "
             + "snapline-key-window=\(NSApp.keyWindow == nil ? "none" : "SOME") hotkeys-held=\(held)/\(ThumbnailPanel.keyCodeCount) "
-            + "key-hint=\(hint) stray-key-acted-on=\(actedOn) frontmost-unchanged=\(front == frontmostBefore) snapline-active=\(NSApp.isActive)"
+            + "key-hint=\(hint) monitors=\(monitors) stray-key-acted-on=\(actedOn) frontmost-unchanged=\(front == frontmostBefore) snapline-active=\(NSApp.isActive)"
     }
 
     /// Presses the card's key the way the system does: a hot-key event for the id the card
