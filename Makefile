@@ -1,9 +1,11 @@
 # All build output lives on the internal disk; the repo is on exFAT.
-B := $(HOME)/Library/Caches/Snapline-build
+# Override with SNAPLINE_BUILD_DIR=... to keep parallel checkouts from sharing one build.
+B := $(or $(SNAPLINE_BUILD_DIR),$(HOME)/Library/Caches/Snapline-build)
+export SNAPLINE_BUILD_DIR := $(B)
 APP := $(B)/Snapline.app
 SAPP := $(B)/Snapline-selftest.app
 
-.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest
+.PHONY: app selftest-app test run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest uxshots
 
 app:
 	bash scripts/build-app.sh
@@ -50,6 +52,10 @@ scrolltest: selftest-app
 
 flowtest: selftest-app
 	rm -f "$(B)/flow.txt"; open -n -W --stdout "$(B)/flow.txt" "$(SAPP)" --args --flow-selftest; cat "$(B)/flow.txt"; rm -rf "$(SAPP)"
+
+# UI screenshots from drawn mock images only (never real screen content), for design review.
+uxshots: selftest-app
+	open -n -W "$(SAPP)" --args --ux-snapshots; cat "$(B)/ux/ux.txt"; rm -rf "$(SAPP)"
 
 ocrtest: selftest-app
 	rm -f "$(B)/ocr.txt"; open -n -W --stdout "$(B)/ocr.txt" "$(SAPP)" --args --ocr-selftest; cat "$(B)/ocr.txt"; rm -rf "$(SAPP)"

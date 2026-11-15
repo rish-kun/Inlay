@@ -23,6 +23,7 @@ extension AppDelegate {
         if args.contains("--ocr-selftest") { runOCRSelfTest(); return true }
         if args.contains("--scroll-selftest") { runScrollSelfTest(); return true }
         if args.contains("--flow-selftest") { runFlowSelfTest(); return true }
+        if args.contains("--ux-snapshots") { runUXSnapshots(); return true }
         return false
     }
 
@@ -246,9 +247,9 @@ extension AppDelegate {
     }
 
     /// `--editor-snapshot`: opens an editor on a screen capture, screenshots the editor window
-    /// itself to ~/Library/Caches/Snapline-build/editor-snapshot.png and exits. Checks the UI's look.
+    /// itself to editor-snapshot.png in the build folder and exits. Checks the UI's look.
     func runEditorSnapshot() {
-        let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/Snapline-build/editor-snapshot.png")
+        let url = Self.buildDir.appending(path: "editor-snapshot.png")
         Task {
             await capture.warmUp()
             let display = DisplayInfo.containingMouse()
@@ -338,7 +339,7 @@ extension AppDelegate {
         Task {
             await capture.warmUp()
             SettingsWindowController.show(hotkeys: hotkeys)
-            let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Caches/Snapline-build")
+            let dir = Self.buildDir
             for tab in 0..<3 {
                 SettingsWindowController.selectTabForSelfTest(tab)
                 try? await Task.sleep(for: .milliseconds(700))
@@ -351,6 +352,9 @@ extension AppDelegate {
             exit(0)
         }
     }
+
+    /// The build folder the self-test app sits in (output files go next to it).
+    static var buildDir: URL { Bundle.main.bundleURL.deletingLastPathComponent() }
 
     static func footprintMB() -> Double {
         var info = task_vm_info_data_t()

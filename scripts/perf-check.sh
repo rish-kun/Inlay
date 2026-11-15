@@ -2,7 +2,7 @@
 # Checks Snapline against the spec's efficiency budgets (spec §5) and prints PASS/FAIL lines.
 # Usage: scripts/perf-check.sh [path/to/Snapline.app]   (default: the build in the cache dir)
 set -uo pipefail
-B="$HOME/Library/Caches/Snapline-build"
+B="${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}"
 APP="${1:-$B/Snapline.app}"
 fail=0
 report() { # name value limit unit (value <= limit passes)

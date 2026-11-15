@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-B="$HOME/Library/Caches/Snapline-build"
+B="${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}"
 # SELFTEST=1 builds a separate Snapline-selftest.app with the self-test hooks compiled in.
 # Same bundle ID and signing identity, so it shares the screen-recording grant; the
 # normal app never contains the hooks.
