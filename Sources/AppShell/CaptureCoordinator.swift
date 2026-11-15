@@ -28,6 +28,34 @@ public final class CaptureCoordinator {
         self.overlay = overlay
     }
 
+    // Seams: every capture passes through these, so tests can stand in for the screen.
+    var screenCaptureGranted: @MainActor () -> Bool = { Permissions.screenCaptureGranted }
+    var releaseHUDs: @MainActor () async -> Void = { await CaptureCoordinator.dismissHUDs() }
+    /// The one way into the overlay.
+    lazy var selectOnScreen: @MainActor (_ mode: OverlayMode, _ cursor: Bool, _ triggeredAt: ContinuousClock.Instant,
+                              _ presentsBeneath: Bool) async -> OverlayResult = { [capture, overlay] mode, cursor, t, beneath in
+        if mode == .window { await capture.prefetchShareableContent() }
+        return await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: t, presentsBeneath: beneath)
+    }
+
+    /// Our toast and card must not end up in the capture, and the card's Return and Esc hot keys
+    /// must not outlive it into the overlay (or the editor's Add Capture, or a countdown).
+    static func dismissHUDs() async {
+        let hadHUD = Toast.hideNow() || ThumbnailPanel.isShowing
+        ThumbnailPanel.dismiss()
+        if hadHUD { try? await Task.sleep(for: .milliseconds(80)) }
+    }
+
+    /// The start of every capture, whatever its kind or entry point: one at a time, with
+    /// permission, and with the HUDs gone. The caller clears `busy` when it's done.
+    private func beginCapture() async -> Bool {
+        guard !busy else { return false }
+        guard screenCaptureGranted() else { OnboardingWindow.show(); return false }
+        busy = true
+        await releaseHUDs()
+        return true
+    }
+
     nonisolated static func showsCursor(_ setting: CaptureCursor, kind: CaptureKind) -> Bool {
         switch setting {
         case .include: true
@@ -37,14 +65,8 @@ public final class CaptureCoordinator {
     }
 
     public func perform(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant = .now) async {
-        guard !busy else { return }
-        guard Permissions.screenCaptureGranted else { OnboardingWindow.show(); return }
-        busy = true
+        guard await beginCapture() else { return }
         defer { busy = false }
-        // Our own toast/thumbnail must not end up in the screenshot.
-        let hadHUD = Toast.hideNow() || ThumbnailPanel.isShowing
-        ThumbnailPanel.dismiss()
-        if hadHUD { try? await Task.sleep(for: .milliseconds(80)) }
         let cursor = Self.showsCursor(settings.captureCursor, kind: kind)
         do {
             switch kind {
@@ -83,8 +105,7 @@ public final class CaptureCoordinator {
     }
 
     private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
-        if mode == .window { await capture.prefetchShareableContent() }
-        switch await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: triggeredAt, presentsBeneath: true) {
+        switch await selectOnScreen(mode, cursor, triggeredAt, true) {
         case .area(let img, let d, let localRect, let end):
             let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
             settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
@@ -118,7 +139,7 @@ public final class CaptureCoordinator {
             return
         }
         let d: DisplayInfo, localRect: CGRect
-        switch await overlay.run(mode: .area, showsCursor: false, triggeredAt: triggeredAt) {
+        switch await selectOnScreen(.area, false, triggeredAt, false) {
         case .area(_, let display, let rect, _): (d, localRect) = (display, rect)
         case .failed(let e): handle(e); return
         default: return
@@ -191,12 +212,10 @@ public final class CaptureCoordinator {
 
     /// An area selection whose image is returned instead of delivered (Add Capture, OCR).
     func captureAreaOnly() async -> (CGImage, CGFloat)? {
-        guard !busy else { return nil }
-        guard Permissions.screenCaptureGranted else { OnboardingWindow.show(); return nil }
-        busy = true
+        guard await beginCapture() else { return nil }
         defer { busy = false }
         let cursor = Self.showsCursor(settings.captureCursor, kind: .area)
-        switch await overlay.run(mode: .area, showsCursor: cursor, triggeredAt: .now) {
+        switch await selectOnScreen(.area, cursor, .now, false) {
         case .area(let img, let d, _, _): return (img, d.scale)
         case .failed(let e): handle(e); return nil
         default: return nil
