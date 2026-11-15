@@ -107,11 +107,12 @@ public final class CaptureCoordinator {
     private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
         switch await selectOnScreen(mode, cursor, triggeredAt, true) {
         case .area(let img, let d, let localRect, let end):
-            let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
-            settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
             // The card or editor goes up under the frozen screen, which then leaves in one step.
             await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY))
             overlay.hidePanels()
+            // Stored once the result is up: the write posts Settings.didChange, which others handle.
+            let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
+            settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
         case .window(let id):
             do {
                 let img = try await windowImage(id)
