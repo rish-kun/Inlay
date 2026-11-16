@@ -48,6 +48,21 @@ public actor CaptureService {
         return CapturedImage(image: image, display: d)
     }
 
+    /// Captures every display in `displays` at once and yields each as it lands. One after another,
+    /// a second display waited for the first's whole capture (about 30 ms) before its own began.
+    nonisolated public func captureEach(_ displays: [DisplayInfo], showsCursor: Bool) -> AsyncStream<CapturedImage> {
+        AsyncStream { out in
+            let work = Task {
+                await withTaskGroup(of: CapturedImage?.self) { group in
+                    for d in displays { group.addTask { try? await self.captureDisplay(d, showsCursor: showsCursor) } }
+                    for await cap in group { if let cap { out.yield(cap) } }
+                }
+                out.finish()
+            }
+            out.onTermination = { _ in work.cancel() }
+        }
+    }
+
     /// `cgRect` is in global CoreGraphics points.
     public func captureRect(cgRect: CGRect, display: DisplayInfo, showsCursor: Bool) async throws(CaptureError) -> CGImage {
         let config = SCScreenshotConfiguration()
