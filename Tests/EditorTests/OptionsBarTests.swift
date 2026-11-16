@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import Editor
 import Annotations
@@ -22,4 +23,23 @@ import Annotations
     bar.configure(tool: .rectangle, style: .default)
     bar.fill.press(at: 1)
     #expect(got?.fill == .handDrawn)
+}
+
+// Round 9: Shottr's blur bar: the strength slider, then the modes as words where there's room.
+@Test @MainActor func blurModesReadAsWordsWhenTheBarHasRoom() {
+    let bar = OptionsBar()
+    bar.configure(tool: .blur, style: .default)
+    let compact = bar.contentWidth
+    bar.frame = CGRect(x: 0, y: 0, width: 1686, height: OptionsBar.height)
+    #expect(bar.concealMode.showsTitles && bar.contentWidth == compact)
+    bar.layoutSubtreeIfNeeded()
+    #expect(bar.sizeSlider.frame.maxX < bar.concealMode.frame.minX)
+    #expect(bar.concealMode.frame.maxX <= 1686 - OptionsBar.horizontalInset)
+    bar.frame = CGRect(x: 0, y: 0, width: compact, height: OptionsBar.height)   // the narrowest bar: icons
+    #expect(!bar.concealMode.showsTitles)
+    bar.frame = CGRect(x: 0, y: 0, width: compact + bar.concealMode.width(titled: true) - bar.concealMode.width(titled: false), height: OptionsBar.height)
+    #expect(bar.concealMode.showsTitles)
+    bar.configure(tool: .arrow, style: .default)
+    bar.configure(tool: .blur, style: .default)
+    #expect(bar.concealMode.showsTitles)
 }

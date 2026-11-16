@@ -1,15 +1,20 @@
 import AppKit
 
 /// Input from an overlay panel, in display-local points. `delta` is the device's own movement
-/// (y up), which the cursor warps of ⌘ precision mode don't add to.
+/// (y up), which the cursor warps of ⌘ precision mode don't add to. Pointer events carry the
+/// modifier keys held (Shift, ⌘, ⌥), so a change missed while another window was key is caught up.
 enum OverlayInput {
-    case down(CGPoint)
-    case dragged(CGPoint, shift: Bool, delta: CGVector)
-    case up(CGPoint)
-    case moved(CGPoint, delta: CGVector)
-    case key(code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool)
+    case down(CGPoint, flags: NSEvent.ModifierFlags)
+    case dragged(CGPoint, flags: NSEvent.ModifierFlags, delta: CGVector)
+    case up(CGPoint, flags: NSEvent.ModifierFlags)
+    case moved(CGPoint, delta: CGVector, flags: NSEvent.ModifierFlags)
+    /// `characters`: what the key types on the user's layout, ignoring modifiers (letters are matched by it).
+    case key(code: UInt16, characters: String?, flags: NSEvent.ModifierFlags, isRepeat: Bool)
     case keyUp(code: UInt16)
     case flags(NSEvent.ModifierFlags)
+    /// The panel stopped being key (another window, or another app, took the keyboard): keys
+    /// held now may come up unseen.
+    case resigned
 }
 
 /// A borderless, non-activating, full-screen panel: focus never leaves the user's app.
@@ -34,6 +39,11 @@ final class OverlayPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func resignKey() {
+        super.resignKey()
+        overlayView.onInput?(.resigned)
+    }
 }
 
 /// Layer-hosting view: draws nothing itself, only forwards input.
@@ -69,21 +79,22 @@ final class OverlayView: NSView {
     override func cursorUpdate(with event: NSEvent) { cursor.set() }
 
     private func local(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
+    private static func held(_ e: NSEvent) -> NSEvent.ModifierFlags { e.modifierFlags.intersection([.shift, .command, .option]) }
 
-    override func mouseDown(with e: NSEvent) { onInput?(.down(local(e))) }
+    override func mouseDown(with e: NSEvent) { onInput?(.down(local(e), flags: Self.held(e))) }
     override func mouseDragged(with e: NSEvent) {
-        onInput?(.dragged(local(e), shift: e.modifierFlags.contains(.shift), delta: CGVector(dx: e.deltaX, dy: -e.deltaY)))
+        onInput?(.dragged(local(e), flags: Self.held(e), delta: CGVector(dx: e.deltaX, dy: -e.deltaY)))
     }
-    override func mouseUp(with e: NSEvent) { onInput?(.up(local(e))) }
-    override func mouseMoved(with e: NSEvent) { onInput?(.moved(local(e), delta: CGVector(dx: e.deltaX, dy: -e.deltaY))) }
+    override func mouseUp(with e: NSEvent) { onInput?(.up(local(e), flags: Self.held(e))) }
+    override func mouseMoved(with e: NSEvent) { onInput?(.moved(local(e), delta: CGVector(dx: e.deltaX, dy: -e.deltaY), flags: Self.held(e))) }
     override func flagsChanged(with e: NSEvent) {
         guard Self.isRealKeyboardEvent(e) else { return }
-        onInput?(.flags(e.modifierFlags.intersection([.shift, .command, .option])))
+        onInput?(.flags(Self.held(e)))
     }
 
     override func keyDown(with e: NSEvent) {
         guard Self.isRealKeyboardEvent(e) else { return }
-        onInput?(.key(code: e.keyCode, flags: e.modifierFlags, isRepeat: e.isARepeat))
+        onInput?(.key(code: e.keyCode, characters: e.charactersIgnoringModifiers, flags: e.modifierFlags, isRepeat: e.isARepeat))
     }
 
     override func keyUp(with e: NSEvent) {

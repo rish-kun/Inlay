@@ -55,7 +55,7 @@ private func squareImage() -> CGImage {
     #expect(deleteKey(e) && e.editorDocument.annotations.isEmpty)
 }
 
-@Test @MainActor func copyAndPasteASelectedAnnotation() {
+@Test @MainActor func copyAndPasteASelectedAnnotation() async {
     let copies = Copies()
     let e = makeEditor(copies: copies)
     e.currentTool = .rectangle
@@ -64,9 +64,21 @@ private func squareImage() -> CGImage {
     e.currentTool = .crop
     drag(e, CGPoint(x: 10, y: 20), CGPoint(x: 10, y: 20))          // click its edge → select
     #expect(e.selectedID == original.id)
+    let written = e.copyAnnotation(original)
+    // The annotation is there at once; the composed image (a PNG other apps paste) joins it once encoded.
+    #expect(e.annotationPasteboard.types == [AnnotationClip.type])
+    await written?.value
+    let types = e.annotationPasteboard.types ?? []
+    #expect(types.contains(AnnotationClip.type) && types.contains(.png) && types.contains(.tiff) && copies.count == 0)
+    let png = e.annotationPasteboard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+    #expect(png?.pixelsWide == 200 && png?.pixelsHigh == 100)
+    // Copying something else before the PNG is ready wins: the late image doesn't overwrite it.
+    let late = e.copyAnnotation(original)
+    e.annotationPasteboard.clearContents()
+    e.annotationPasteboard.setString("other", forType: .string)
+    await late?.value
+    #expect(e.annotationPasteboard.types?.contains(.string) == true && e.annotationPasteboard.types?.contains(.png) == false)
     e.copy(nil)
-    // Our own type only; the image was not copied.
-    #expect(e.annotationPasteboard.types == [AnnotationClip.type] && copies.count == 0)
     e.paste(nil)
     e.paste(nil)
     let shapes = e.editorDocument.annotations.map(\.shape)
@@ -98,6 +110,83 @@ private func squareImage() -> CGImage {
     target.paste(nil)
     guard case .image(let id, let rect)? = target.editorDocument.annotations.last?.shape else { Issue.record("no image"); return }
     #expect(rect == CGRect(x: 10, y: 10, width: 8, height: 8) && target.assets[id]?.width == 8)
+}
+
+@Test @MainActor func aCopiedImageIsASnapshotThatSurvivesARotate() {
+    let e = makeEditor()
+    let asset = e.assets.add(TestImages.topRowRed(width: 4, height: 2))
+    let image = Annotation(id: UUID(), shape: .image(asset: asset, rect: CGRect(x: 20, y: 10, width: 4, height: 2)), style: .default)
+    e.apply(.add(image))
+    e.copyAnnotation(image)
+    e.rotateClockwise(nil)                                     // the shared asset turns to 2×4
+    e.paste(nil)
+    guard case .image(let id, let rect)? = e.editorDocument.annotations.last?.shape else { Issue.record("no image"); return }
+    // Its own pixels, under a new id, as copied: 4×2 into a 4×2 rect, not the turned 2×4 stretched.
+    #expect(id != asset && rect == CGRect(x: 30, y: 20, width: 4, height: 2))
+    #expect(e.assets[id]?.width == 4 && e.assets[id]?.height == 2 && e.assets[asset]?.width == 2)
+    var out = e.exportImage()!
+    #expect(PixelReader.color(out, at: CGPoint(x: 31, y: 20))?.g == 0 && PixelReader.color(out, at: CGPoint(x: 31, y: 21))?.g == 255)
+    e.editorUndo(nil)                                          // the paste
+    out = e.exportImage()!
+    #expect(e.editorDocument.annotations.count == 1 && PixelReader.color(out, at: CGPoint(x: 31, y: 20))?.g == 255)
+    e.editorUndo(nil)                                          // the turn
+    #expect(e.baseImage.width == 200 && e.assets[asset]?.width == 4 && e.editorDocument.annotations == [image])
+    // Pasted again into the unturned image, still its own copy.
+    e.paste(nil)
+    guard case .image(let again, _)? = e.editorDocument.annotations.last?.shape else { Issue.record("no image"); return }
+    #expect(again != asset && again != id && e.assets[again]?.width == 4)
+}
+
+@Test @MainActor func rotateUndoAndRedoDropALiveGestureAndThePendingCrop() {
+    let e = makeEditor()
+    e.currentTool = .rectangle
+    drag(e, CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 40))
+    let rect = e.editorDocument.annotations[0]
+    // Mid-move, ⌘R: the turn wins and the drag's release commits nothing.
+    e.currentTool = .crop
+    e.canvas.onMouse?(.down(CGPoint(x: 10, y: 20), shift: false, clicks: 1))
+    e.canvas.onMouse?(.dragged(CGPoint(x: 40, y: 30), shift: false))
+    e.rotateClockwise(nil)
+    e.canvas.onMouse?(.dragged(CGPoint(x: 50, y: 50), shift: false))
+    e.canvas.onMouse?(.up(CGPoint(x: 50, y: 50)))
+    #expect(e.editorDocument.annotations.count == 1 && e.editorDocument.annotations[0].shape == .rect(CGRect(x: 60, y: 10, width: 30, height: 50)))
+    // Mid-draw, ⌘Z: the turn is undone and the new shape never lands.
+    e.currentTool = .oval
+    e.canvas.onMouse?(.down(CGPoint(x: 5, y: 5), shift: false, clicks: 1))
+    e.canvas.onMouse?(.dragged(CGPoint(x: 30, y: 30), shift: false))
+    e.editorUndo(nil)
+    e.canvas.onMouse?(.up(CGPoint(x: 30, y: 30)))
+    #expect(e.editorDocument.annotations == [rect] && e.baseImage.width == 200)
+    // A pending crop is in the old orientation: undo or redo of a turn drops it.
+    e.currentTool = .crop
+    e.setPendingCrop(CGRect(x: 10, y: 10, width: 50, height: 20))
+    e.editorRedo(nil)
+    #expect(e.pendingCrop == nil && e.baseImage.width == 100)
+    e.setPendingCrop(CGRect(x: 10, y: 10, width: 20, height: 50))
+    e.editorUndo(nil)
+    #expect(e.pendingCrop == nil && e.baseImage.width == 200)
+    // An undo that doesn't turn the image keeps it.
+    e.setPendingCrop(CGRect(x: 10, y: 10, width: 50, height: 20))
+    e.editorUndo(nil)
+    #expect(e.pendingCrop == CGRect(x: 10, y: 10, width: 50, height: 20) && e.editorDocument.annotations.isEmpty)
+}
+
+@Test @MainActor func editorLettersFollowTheKeyboardLayout() {
+    let e = makeEditor()
+    func type(_ chars: String, code: UInt16) {
+        let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                  characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+        _ = e.handleKey(ev)
+    }
+    type("a", code: 12)                                         // AZERTY's A, at US Q
+    #expect(e.currentTool == .arrow)
+    type("t", code: 17)
+    #expect(e.currentTool == .text)
+    type("л", code: 37)                                         // Russian: the key at US L falls back to its position
+    #expect(e.currentTool == Tool.forKey("l"))
+    e.currentTool = .crop
+    type(",", code: 46)                                         // AZERTY's comma at US M is no letter
+    #expect(e.currentTool == .crop)
 }
 
 @Test @MainActor func optionDragDuplicatesAndLeavesTheOriginal() {

@@ -50,19 +50,28 @@ public final class OverlayController {
         var shift = false
         /// ⌘ is held: the pointer moves at reduced speed.
         var precision = PrecisionPointer()
+        /// ⌘ as last seen. Starts as held when the capture hotkey's own ⌘ is still down, so
+        /// precision waits for a press made in the overlay.
+        var commandHeld: Bool
         /// Z is held: the frozen screen is shown magnified about the pointer.
         var zoomed = false
+        /// The key whose release ends the zoom (the one that typed Z, on any layout).
+        var zoomKey: UInt16?
+        /// Observes the app losing focus while the overlay is up.
+        var deactivation: NSObjectProtocol?
         #if SNAPLINE_SELFTEST
         var injectedLast: CGPoint?
+        var injectedFlags: NSEvent.ModifierFlags = []
         #endif
         let primaryHeight: CGFloat
         let presentsBeneath: Bool
 
-        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat, presentsBeneath: Bool) {
+        init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat, presentsBeneath: Bool, commandHeld: Bool) {
             self.mode = mode
             self.showsCursor = showsCursor
             self.primaryHeight = primaryHeight
             self.presentsBeneath = presentsBeneath
+            self.commandHeld = commandHeld
         }
     }
 
@@ -88,9 +97,13 @@ public final class OverlayController {
                     presentsBeneath: Bool = false) async -> OverlayResult {
         guard session == nil else { return .cancelled }
         if pool.panels.isEmpty { pool.rebuild() }
-        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight, presentsBeneath: presentsBeneath)
+        let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight, presentsBeneath: presentsBeneath,
+                        commandHeld: NSEvent.modifierFlags.contains(.command))
         if mode == .window { s.windowList = WindowHitTester.candidates() }
         session = s
+        s.deactivation = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.keysLost() }
+        }
         return await withCheckedContinuation { continuation in
             s.continuation = continuation
             Task { await self.present(s, triggeredAt: triggeredAt) }
@@ -103,23 +116,38 @@ public final class OverlayController {
     #if SNAPLINE_SELFTEST
     /// Self-test: feeds pointer input to the active display as if the user moved/dragged.
     /// `kind` 0 = move, 1 = down, 2 = drag, 3 = up; `p` in the display's local points.
-    public func injectForSelfTest(kind: Int, at p: CGPoint) {
+    /// The event carries `flags`, or else the keys last injected as held.
+    public func injectForSelfTest(kind: Int, at p: CGPoint, flags: NSEvent.ModifierFlags? = nil) {
         guard let s = session, let id = s.activeID else { return }
         let delta = s.injectedLast.map { CGVector(dx: p.x - $0.x, dy: p.y - $0.y) } ?? .zero
         s.injectedLast = p
+        let f = flags ?? s.injectedFlags
         let input: OverlayInput = switch kind {
-        case 1: .down(p)
-        case 2: .dragged(p, shift: s.shift, delta: delta)
-        case 3: .up(p)
-        default: .moved(p, delta: delta)
+        case 1: .down(p, flags: f)
+        case 2: .dragged(p, flags: f, delta: delta)
+        case 3: .up(p, flags: f)
+        default: .moved(p, delta: delta, flags: f)
         }
         handle(input, displayID: id)
     }
 
     /// Self-test: the modifier keys now held (Shift, ⌘, ⌥), as if pressed or released.
     public func injectFlagsForSelfTest(_ flags: NSEvent.ModifierFlags) {
-        guard let id = session?.activeID else { return }
+        guard let s = session, let id = s.activeID else { return }
+        s.injectedFlags = flags
         handle(.flags(flags), displayID: id)
+    }
+
+    /// Self-test: as if the capture hotkey's ⌘ were still held when the overlay appeared.
+    public func commandHeldAtStartForSelfTest() {
+        session?.commandHeld = true
+        session?.injectedFlags = .command
+    }
+
+    /// Self-test: the overlay's panel stops being key, as when another app takes the keyboard.
+    public func resignForSelfTest() {
+        guard let id = session?.activeID else { return }
+        handle(.resigned, displayID: id)
     }
 
     /// Self-test: the active display's selection (local points), the pointer the overlay acts on, and the state of its keys.
@@ -130,10 +158,11 @@ public final class OverlayController {
         return "mode=\(s.mode) zoomed=\(s.zoomed) loupe=\(Self.loupeOn) precision=\(s.precision.isEngaged)"
     }
 
-    /// Self-test: a key going down (`up` false) or up on the active display, as if typed.
-    public func injectKeyForSelfTest(_ code: UInt16, flags: NSEvent.ModifierFlags = [], up: Bool = false) {
+    /// Self-test: a key going down (`up` false) or up on the active display, as if typed;
+    /// `characters`: what it types (nil: none, so its US position decides).
+    public func injectKeyForSelfTest(_ code: UInt16, characters: String? = nil, flags: NSEvent.ModifierFlags = [], up: Bool = false) {
         guard let id = session?.activeID else { return }
-        handle(up ? .keyUp(code: code) : .key(code: code, flags: flags, isRepeat: false), displayID: id)
+        handle(up ? .keyUp(code: code) : .key(code: code, characters: characters, flags: flags, isRepeat: false), displayID: id)
     }
 
     /// Self-test: the window window mode would capture now, if any.
@@ -199,7 +228,7 @@ public final class OverlayController {
             setCursor(in: s)
             let mouse = NSEvent.mouseLocation
             let local = CGPoint(x: mouse.x - cap.display.appKitFrame.minX, y: mouse.y - cap.display.appKitFrame.minY)
-            handle(.moved(local, delta: .zero), displayID: cap.display.id)
+            handle(.moved(local, delta: .zero, flags: NSEvent.modifierFlags.intersection([.shift, .command, .option])), displayID: cap.display.id)
         }
     }
 
@@ -209,19 +238,26 @@ public final class OverlayController {
         guard let s = session, s.screens[id] != nil else { return }
         #if SNAPLINE_SELFTEST
         switch input {
-        case .down, .up, .key, .keyUp: FlowTrace.mark("overlay input \(input) on \(id)")
+        case .down(let p, _): FlowTrace.mark("overlay input down(\(p)) on \(id)")
+        case .up(let p, _): FlowTrace.mark("overlay input up(\(p)) on \(id)")
+        case .key(let code, _, _, _): FlowTrace.mark("overlay input key(\(code)) on \(id)")
+        case .keyUp(let code): FlowTrace.mark("overlay input keyUp(\(code)) on \(id)")
         default: break
         }
         #endif
         switch input {
-        case .moved(let raw, let delta):
+        case .moved(let raw, let delta, let flags):
             focus(id, in: s)
+            command(flags, in: s)
+            s.shift = flags.contains(.shift)
             let p = pointer(raw, delta: delta, on: id, in: s)
             s.lastPoint = p
             if s.mode == .window { hover(p, on: id, in: s) }
             moveLoupe(to: p, on: id, in: s)
-        case .down(let p):
+        case .down(let p, let flags):
             focus(id, in: s)
+            command(flags, in: s)
+            s.shift = flags.contains(.shift)
             s.lastPoint = p
             s.buttonDown = true
             if s.mode == .window {
@@ -231,7 +267,9 @@ public final class OverlayController {
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: p)
             }
-        case .dragged(let raw, let shift, let delta):
+        case .dragged(let raw, let flags, let delta):
+            command(flags, in: s)
+            let shift = flags.contains(.shift)
             let p = pointer(raw, delta: delta, on: id, in: s)
             s.shift = shift
             if s.mode == .window, let start = s.windowDownPoint, hypot(p.x - start.x, p.y - start.y) > SelectionModel.minimumDrag {
@@ -250,9 +288,10 @@ public final class OverlayController {
             refresh(id, in: s)
             moveLoupe(to: p, on: id, in: s)
             CATransaction.commit()
-        case .up(let raw):
+        case .up(let raw, let flags):
             // While ⌘ slows the pointer, the release lands where the slowed pointer is.
             let p = s.precision.point ?? raw
+            command(flags, in: s)
             s.buttonDown = false
             s.lastPoint = p
             if s.mode == .window {
@@ -263,31 +302,59 @@ public final class OverlayController {
             }
             s.screens[id]!.selection.mouseUp(at: p)
             if let rect = s.screens[id]!.selection.rect { finishArea(id, rect: rect, end: p, in: s) } else { refresh(id, in: s) }
-        case .key(let code, let flags, let isRepeat):
-            key(code, flags: flags, isRepeat: isRepeat, in: s)
+        case .key(let code, let characters, let flags, let isRepeat):
+            key(code, letter: SLKeys.letter(characters: characters, keyCode: code), flags: flags, isRepeat: isRepeat, in: s)
         case .keyUp(let code):
             if code == 49, let id = s.activeID, s.screens[id]?.selection.isMoving == true, let p = s.lastPoint {
                 s.screens[id]!.selection.endMove(at: p)   // Space released: resizing again
             }
-            if code == 6, s.zoomed, let id = s.activeID {   // Z released: back to the plain screen
-                s.zoomed = false
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                if let screen = s.screens[id] { pool.panels[id]?.layers.setZoom(cursor: nil, bounds: screen.bounds) }
-                if let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) }
-                refresh(id, in: s)
-                CATransaction.commit()
-            }
+            if code == s.zoomKey { unzoom(in: s) }   // Z released: back to the plain screen
         case .flags(let f):
             modifiers(f, in: s)
+        case .resigned:
+            keysLost()
         }
+    }
+
+    /// The keyboard went elsewhere: ⌘ and Z count as released (their key-ups may never come),
+    /// and ⌘ must be pressed again in the overlay to slow the pointer.
+    private func keysLost() {
+        guard let s = session else { return }
+        s.precision.release()
+        s.commandHeld = NSEvent.modifierFlags.contains(.command)
+        unzoom(in: s)
+    }
+
+    /// Ends a held-Z zoom, if one is on.
+    private func unzoom(in s: Session) {
+        s.zoomKey = nil
+        guard s.zoomed else { return }
+        s.zoomed = false
+        guard let id = s.activeID else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let screen = s.screens[id] { pool.panels[id]?.layers.setZoom(cursor: nil, bounds: screen.bounds) }
+        if let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) }
+        refresh(id, in: s)
+        CATransaction.commit()
+    }
+
+    /// ⌘ as an event has it. Precision engages only on a press seen after the overlay appeared
+    /// (not the hotkey's ⌘ still held) and ends whenever an event shows ⌘ up, so a release
+    /// missed while another window was key can't leave the pointer slowed.
+    private func command(_ f: NSEvent.ModifierFlags, in s: Session) {
+        let held = f.contains(.command)
+        if !held {
+            s.precision.release()
+        } else if !s.commandHeld, !s.precision.isEngaged, let p = s.lastPoint {
+            s.precision.engage(at: p)
+        }
+        s.commandHeld = held
     }
 
     /// Shift and ⌘ going down or up, without the pointer moving.
     private func modifiers(_ f: NSEvent.ModifierFlags, in s: Session) {
         guard let id = s.activeID else { return }
-        if f.contains(.command) != s.precision.isEngaged {
-            if s.precision.isEngaged { s.precision.release() } else if let p = s.lastPoint { s.precision.engage(at: p) }
-        }
+        command(f, in: s)
         let shift = f.contains(.shift)
         guard shift != s.shift else { return }
         s.shift = shift
@@ -320,11 +387,12 @@ public final class OverlayController {
         c.set()
     }
 
-    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
+    /// `letter`: the letter the key types on the user's layout (`SLKeys.letter`).
+    private func key(_ code: UInt16, letter: Character?, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
         guard let id = s.activeID else { return }
-        switch code {
-        case 53: finish(.cancelled)                                     // Esc
-        case 36, 76:                                                     // Return, Enter
+        switch (code, letter) {
+        case (53, _): finish(.cancelled)                                // Esc
+        case (36, _), (76, _):                                           // Return, Enter
             if s.mode == .window {
                 if let w = s.hovered ?? s.lastPoint.flatMap({ hitTest($0, on: id, in: s) }) { finish(.window(w.id)) }
             }
@@ -332,7 +400,7 @@ public final class OverlayController {
                 let mouse = NSEvent.mouseLocation
                 finishArea(id, rect: rect, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s)
             }
-        case 49:                                                         // Space
+        case (49, _):                                                    // Space
             guard !isRepeat else { return }
             if s.buttonDown {
                 // Mid-drag, Space moves the selection while it's held (as macOS's own tool does);
@@ -349,23 +417,24 @@ public final class OverlayController {
             }
             setCursor(in: s)
             for other in s.screens.keys { refresh(other, in: s) }
-        case 37:                                                         // L: loupe on or off
+        case (_, "l"):                                                   // L: loupe on or off
             guard !isRepeat else { return }
             Self.loupeOn.toggle()
             CATransaction.begin(); CATransaction.setDisableActions(true)
             if Self.loupeOn, let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) } else { pool.panels[id]?.layers.loupe.isHidden = true }
             refresh(id, in: s)
             CATransaction.commit()
-        case 6:                                                          // Z held: magnify
+        case (_, "z"):                                                   // Z held: magnify
             guard !isRepeat, !s.zoomed, let p = s.lastPoint else { return }
             s.zoomed = true
+            s.zoomKey = code
             CATransaction.begin(); CATransaction.setDisableActions(true)
             pool.panels[id]?.layers.loupe.isHidden = true
             moveLoupe(to: p, on: id, in: s)
             CATransaction.commit()
         default:
             // ← → ↓ ↑ and W A S D: 1 pt, or 10 pt with ⌥; Shift resizes (the right or top edge) instead of moving.
-            guard let d = OverlayGeometry.nudgeDirection(keyCode: code) else { return }
+            guard let d = OverlayGeometry.nudgeDirection(keyCode: code, letter: letter) else { return }
             let step = SelectionModel.nudgeStep(option: flags.contains(.option))
             s.screens[id]?.selection.nudge(dx: d.dx * step, dy: d.dy * step, resize: flags.contains(.shift))
             refresh(id, in: s)
@@ -379,6 +448,8 @@ public final class OverlayController {
             pool.panels[old]?.layers.setZoom(cursor: nil, bounds: .zero)
         }
         s.precision.release()
+        s.zoomed = false   // the zoom was the old display's
+        s.zoomKey = nil
         s.activeID = id
         entry.panel.makeKey()
     }
@@ -477,6 +548,7 @@ public final class OverlayController {
         FlowTrace.mark("overlay finish: \(summary)")
         #endif
         session = nil
+        if let o = s.deactivation { NotificationCenter.default.removeObserver(o) }
         for entry in pool.panels.values {
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil

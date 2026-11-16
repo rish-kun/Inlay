@@ -48,6 +48,8 @@ extension AppDelegate {
             // Then object removal (an area selected in Select & Crop, then Delete: the yellow button
             // is erased into the page), a rectangle copied and pasted twice (the last paste selected),
             // and the annotated reference turned clockwise (the window re-fits the tall image).
+            // Round 9: Blur's modes at the minimum width in the light appearance (icons there; words
+            // in the wider blur shots).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
@@ -56,11 +58,13 @@ extension AppDelegate {
                          ("blur", 1686, 970), ("blur-minimum", 1686, 970),
                          ("light-toolbar", 1686, 970), ("light-narrow", 1686, 970), ("light-optionsbar", 1686, 970),
                          ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970),
-                         ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970)]
+                         ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970),
+                         ("light-blur-minimum", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
-                                         "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop]
+                                         "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop,
+                                         "light-blur-minimum": .blur]
             for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
@@ -90,7 +94,7 @@ extension AppDelegate {
                 if name == "pasted" {
                     let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 440, y: 380, width: 240, height: 110)), style: .default)
                     editor.apply(.add(a))
-                    editor.copyPasteForSelfTest(a, times: 2)
+                    await editor.copyPasteForSelfTest(a, times: 2)
                 }
                 if name == "rotated" {
                     Self.annotate(editor, effects: false)

@@ -397,6 +397,42 @@ private func grow(base: CGFloat, image: CGFloat, bar: CGFloat, userSized: Bool =
     }
 }
 
+// Round 9: wrapped slider rows share columns: each row's sliders and values line up with the row above.
+@Test @MainActor func backdropSliderRowsShareColumns() {
+    let e = makeEditor()
+    let bar = BackdropBar()
+    bar.configure(.default)
+    let sliders = [bar.padding, bar.shadowSlider, bar.inset, bar.outer, bar.inner]
+    var wrapped = 0
+    for width in stride(from: 1600, through: e.window!.minSize.width, by: -3) {
+        bar.fit(width: width)
+        bar.frame = CGRect(x: 0, y: 0, width: width, height: bar.barHeight)
+        bar.layout()
+        guard !bar.collapsed else { continue }
+        let rows = Dictionary(grouping: sliders.indices) { sliders[$0].frame.midY }.values.map { $0.sorted() }.sorted { $0[0] < $1[0] }
+        guard rows.count > 1 else { continue }
+        wrapped += 1
+        for row in rows.dropFirst() {
+            for (column, i) in row.enumerated() {
+                let above = rows[0][column]
+                #expect(sliders[i].frame.minX == sliders[above].frame.minX, "\(width) slider \(i)")
+                #expect(bar.valueLabels[i].frame.minX == bar.valueLabels[above].frame.minX, "\(width) value \(i)")
+            }
+        }
+        // Each label ends the same 6 pt before its slider.
+        let labels = bar.subviews.compactMap { $0 as? SLLabel }.filter { !$0.isHidden && BackdropBar.sliderTitles.contains($0.text) }
+        for l in labels {
+            let s = sliders[BackdropBar.sliderTitles.firstIndex(of: l.text)!]
+            #expect(s.frame.minX - l.frame.maxX == BackdropBar.labelGap, "\(width) \(l.text)")
+        }
+    }
+    #expect(wrapped > 10)
+    // The columns: fewest rows that fit, evened out (five in two rows go three and two).
+    #expect(BackdropBar.grid(labelWidths: [40, 40, 30, 45, 80], cell: 100, spacing: 24, available: 1000).count == 5)
+    #expect(BackdropBar.grid(labelWidths: [40, 40, 30, 45, 80], cell: 100, spacing: 24, available: 700) == [45, 80, 30])
+    #expect(BackdropBar.grid(labelWidths: [40, 40, 30, 45, 80], cell: 100, spacing: 24, available: 100) == [80])
+}
+
 @Test @MainActor func litMoreButtonKeepsItsDistanceFromTheCompactReadout() {
     let e = makeEditor()
     let window = e.window!

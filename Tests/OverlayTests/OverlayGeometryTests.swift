@@ -166,15 +166,18 @@ import Imaging
 
 // Round 8: arrows and W/A/S/D nudge; other keys don't.
 @Test func nudgeKeysMapToDirections() {
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 123) == CGVector(dx: -1, dy: 0))   // ←
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 124) == CGVector(dx: 1, dy: 0))    // →
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 125) == CGVector(dx: 0, dy: -1))   // ↓
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 126) == CGVector(dx: 0, dy: 1))    // ↑
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 0) == CGVector(dx: -1, dy: 0))     // A
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 2) == CGVector(dx: 1, dy: 0))      // D
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 1) == CGVector(dx: 0, dy: -1))     // S
-    #expect(OverlayGeometry.nudgeDirection(keyCode: 13) == CGVector(dx: 0, dy: 1))     // W
-    for code: UInt16 in [6, 37, 49, 53, 36] { #expect(OverlayGeometry.nudgeDirection(keyCode: code) == nil) }
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 123, letter: nil) == CGVector(dx: -1, dy: 0))   // ←
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 124, letter: nil) == CGVector(dx: 1, dy: 0))    // →
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 125, letter: nil) == CGVector(dx: 0, dy: -1))   // ↓
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 126, letter: nil) == CGVector(dx: 0, dy: 1))    // ↑
+    // W/A/S/D by the letter typed, wherever the key is: AZERTY's A and W sit at US Q and Z.
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 12, letter: "a") == CGVector(dx: -1, dy: 0))
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 2, letter: "d") == CGVector(dx: 1, dy: 0))
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 1, letter: "s") == CGVector(dx: 0, dy: -1))
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 6, letter: "w") == CGVector(dx: 0, dy: 1))
+    // AZERTY's Z, at US W, doesn't nudge.
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 13, letter: "z") == nil)
+    for code: UInt16 in [6, 37, 49, 53, 36] { #expect(OverlayGeometry.nudgeDirection(keyCode: code, letter: nil) == nil) }
 }
 
 // A whole-screen selection dragged at a corner: the label slides along the edge just past the loupe.

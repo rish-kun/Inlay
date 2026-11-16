@@ -8,9 +8,9 @@ import SnaplineUI
 ///
 /// The groups flow left to right and wrap onto further rows in a narrow window (the bar grows
 /// a row at a time): the fill controls first, then, from a row of their own, the five labelled
-/// sliders, each with its value, and the aspect, the rows evened out. Only where that would take
-/// more than `maxRows` rows do the sliders collapse into a dropdown that picks which one the
-/// single visible slider sets. Nothing is ever clipped.
+/// sliders, each with its value, in columns (every row's sliders and values line up), and the
+/// aspect. Only where that would take more than `maxRows` rows do the sliders collapse into a
+/// dropdown that picks which one the single visible slider sets. Nothing is ever clipped.
 @MainActor
 final class BackdropBar: NSView {
     nonisolated static let rowHeight: CGFloat = 28
@@ -26,6 +26,8 @@ final class BackdropBar: NSView {
     static let minSliderWidth: CGFloat = 64
     /// Between a slider and its value's slot: the slider's track already stops 8 pt inside it.
     static let valueGap: CGFloat = 2
+    /// Between a slider's label and the slider.
+    static let labelGap: CGFloat = 6
     /// The most rows the bar takes with every slider showing; past that they collapse. Three: a
     /// window too narrow for the fill controls on one row collapses rather than growing a fourth.
     nonisolated static let maxRows = 3
@@ -168,15 +170,78 @@ final class BackdropBar: NSView {
         i == 1 ? "\(Int((v * 100).rounded()))%" : "\(Int(v.rounded()))"
     }
 
-    /// The sections that flow, each from a row of its own: the fill controls, then the sliders
-    /// with their values (`collapsed` or not) and the aspect (`labelsAspect`: with its label).
-    private func sections(collapsed: Bool, labelsAspect: Bool) -> [[Group]] {
-        let fill = [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0)]
+    /// The fill controls, which flow from the first row.
+    private var fillGroups: [Group] {
+        [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0)]
+    }
+
+    /// A collapsed bar's slider row: the picker, the picked slider and its value, then the aspect.
+    private var collapsedGroups: [Group] {
         let picked = sliderPicker.selectedIndex
-        let sliderGroups = collapsed
-            ? [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap])]
-            : sliders.indices.map { Group([sliderLabels[$0], sliders[$0], valueLabels[$0]], gaps: [6, Self.valueGap]) }
-        return [fill, sliderGroups + [labelsAspect ? Group([aspectLabel, aspect], gap: 6) : Group([aspect], gap: 0)]]
+        return [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap]), Group([aspect], gap: 0)]
+    }
+
+    private func aspectGroup(labelled: Bool) -> Group { labelled ? Group([aspectLabel, aspect], gap: Self.labelGap) : Group([aspect], gap: 0) }
+
+    /// A view placed on a section's `row`, `x` from the inset.
+    private typealias Item = (view: NSView, row: Int, x: CGFloat)
+
+    /// `section` flowed onto evened-out rows.
+    private func flowed(_ section: [Group], available: CGFloat) -> (items: [Item], rows: Int) {
+        let rowOf = Self.balancedFlow(section.map(groupWidth), spacing: Self.groupSpacing, available: available)
+        var items: [Item] = [], x: CGFloat = 0, row = 0
+        for (group, r) in zip(section, rowOf) {
+            if r != row { row = r; x = 0 }
+            for (i, v) in group.views.enumerated() {
+                items.append((v, r, x))
+                x += width(of: v) + (i < group.gaps.count ? group.gaps[i] : Self.groupSpacing)
+            }
+        }
+        return (items, (rowOf.last ?? 0) + 1)
+    }
+
+    /// The five sliders in columns (`grid`), each label right-aligned to its slider so every
+    /// row's sliders and values line up, then the aspect: after the last row's sliders if it fits
+    /// there, else on a row of its own.
+    private func sliderGrid(labelsAspect: Bool, available: CGFloat) -> (items: [Item], rows: Int) {
+        let labelWidths = sliderLabels.map { width(of: $0) }
+        let cell = Self.labelGap + sliderSlot + Self.valueGap + valueWidth
+        let columns = Self.grid(labelWidths: labelWidths, cell: cell, spacing: Self.groupSpacing, available: available)
+        let n = columns.count
+        var columnX: [CGFloat] = [], x: CGFloat = 0
+        for w in columns { columnX.append(x); x += w + cell + Self.groupSpacing }
+        var items: [Item] = []
+        for i in sliders.indices {
+            let row = i / n, c = i % n, sliderX = columnX[c] + columns[c] + Self.labelGap
+            items.append((sliderLabels[i], row, sliderX - Self.labelGap - labelWidths[i]))
+            items.append((sliders[i], row, sliderX))
+            items.append((valueLabels[i], row, sliderX + sliderSlot + Self.valueGap))
+        }
+        var rows = (sliders.count - 1) / n + 1
+        let last = (sliders.count - 1) % n
+        let aspect = aspectGroup(labelled: labelsAspect)
+        var aspectX = columnX[last] + columns[last] + cell + Self.groupSpacing
+        if aspectX + groupWidth(aspect) > available { rows += 1; aspectX = 0 }
+        for (i, v) in aspect.views.enumerated() {
+            items.append((v, rows - 1, aspectX))
+            aspectX += width(of: v) + (i < aspect.gaps.count ? aspect.gaps[i] : 0)
+        }
+        return (items, rows)
+    }
+
+    /// The sliders' columns: the fewest rows whose columns fit `available`, filled evenly (five in
+    /// two rows go three and two), as the width of each column's labels (its widest). Each column
+    /// is that plus `cell`, the slider and its value; `spacing` apart. One column if none fits.
+    nonisolated static func grid(labelWidths: [CGFloat], cell: CGFloat, spacing: CGFloat, available: CGFloat) -> [CGFloat] {
+        let n = labelWidths.count
+        var columns: [CGFloat] = []
+        for rows in 1...max(n, 1) {
+            let c = (n + rows - 1) / rows
+            columns = (0..<c).map { j in stride(from: j, to: n, by: c).map { labelWidths[$0] }.max() ?? 0 }
+            let total = columns.reduce(0, +) + CGFloat(c) * cell + CGFloat(c - 1) * spacing
+            if total <= available { break }
+        }
+        return columns
     }
 
     /// Greedy left-to-right flow: the row each of `widths` lands on, `spacing` apart, in
@@ -220,38 +285,30 @@ final class BackdropBar: NSView {
         // Every slider shows, the aspect labelled unless the label alone would cost a row; in a
         // bar that would need too many rows, the sliders collapse.
         sliderSlot = Self.sliderWidth
-        let labelled = laid(sections(collapsed: false, labelsAspect: true))
-        let unlabelled = laid(sections(collapsed: false, labelsAspect: false))
-        var chosen = unlabelled.count < labelled.count ? unlabelled : labelled
-        collapsed = chosen.count > Self.maxRows
+        let fill = flowed(fillGroups, available: available)
+        let labelled = sliderGrid(labelsAspect: true, available: available)
+        let unlabelled = sliderGrid(labelsAspect: false, available: available)
+        var lower = unlabelled.rows < labelled.rows ? unlabelled : labelled
+        collapsed = fill.rows + lower.rows > Self.maxRows
         if collapsed {
             // The one slider shares a row with the aspect; where a few points of its width are all
             // that keep the aspect off a row of its own (past `maxRows`), it gives them up.
-            let row = sections(collapsed: true, labelsAspect: false)[1]
+            let row = collapsedGroups
             let room = available - (row.map(groupWidth).reduce(0, +) - Self.sliderWidth + Self.groupSpacing * CGFloat(row.count - 1))
             if room >= Self.minSliderWidth { sliderSlot = min(Self.sliderWidth, room.rounded(.down)) }
-            chosen = laid(sections(collapsed: true, labelsAspect: false))
+            lower = flowed(collapsedGroups, available: available)
         }
-        let visible = Set(chosen.sections.joined().flatMap(\.views).map(ObjectIdentifier.init))
+        let visible = Set((fill.items + lower.items).map { ObjectIdentifier($0.view) })
         for v in subviews where v !== separator { v.isHidden = !visible.contains(ObjectIdentifier(v)) }
         let oldRows = rows
-        rows = chosen.count
+        rows = fill.rows + lower.rows
         let height = Self.height(rows: rows)
         frames = []
-        var firstRow = 0
-        for (section, rowOf) in zip(chosen.sections, chosen.rows) {
-            var x = Self.horizontalInset, row = 0
-            for (group, r) in zip(section, rowOf) {
-                if r != row { row = r; x = Self.horizontalInset }
-                // Rows run top to bottom; the bar isn't flipped.
-                let midY = height - Self.verticalInset - CGFloat(firstRow + r) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
-                for (i, v) in group.views.enumerated() {
-                    let w = self.width(of: v), h = v.intrinsicContentSize.height
-                    frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: w, height: h)))
-                    x += w + (i < group.gaps.count ? group.gaps[i] : Self.groupSpacing)
-                }
-            }
-            firstRow += (rowOf.last ?? 0) + 1
+        for (item, firstRow) in fill.items.map({ ($0, 0) }) + lower.items.map({ ($0, fill.rows) }) {
+            // Rows run top to bottom; the bar isn't flipped.
+            let midY = height - Self.verticalInset - CGFloat(firstRow + item.row) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
+            let w = self.width(of: item.view), h = item.view.intrinsicContentSize.height
+            frames.append((item.view, CGRect(x: Self.horizontalInset + item.x, y: (midY - h / 2).rounded(), width: w, height: h)))
         }
         heightConstraint?.constant = height
         needsLayout = true

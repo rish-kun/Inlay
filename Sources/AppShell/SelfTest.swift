@@ -547,6 +547,13 @@ extension AppDelegate {
         check("Z held zooms", overlay.stateForSelfTest.contains("zoomed=true"), overlay.stateForSelfTest)
         overlay.injectKeyForSelfTest(6, up: true)
         check("Z released unzooms", overlay.stateForSelfTest.contains("zoomed=false"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(13, characters: "z")             // AZERTY: Z sits at US W
+        check("Z by its letter zooms (AZERTY)", overlay.stateForSelfTest.contains("zoomed=true"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(13, up: true)
+        check("that key's release unzooms", overlay.stateForSelfTest.contains("zoomed=false"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(37, characters: "д")             // Russian: L by its US position
+        check("L by position on a non-Latin layout", overlay.stateForSelfTest.contains("loupe=false"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(37, characters: "д")
         overlay.injectForSelfTest(kind: 1, at: CGPoint(x: 600, y: 500))
         overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 700, y: 450))
         check("drag selects", near(overlay.selectionForSelfTest, CGRect(x: 600, y: 450, width: 100, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
@@ -562,6 +569,8 @@ extension AppDelegate {
         check("⌥→ then D nudge 11 pt", near(overlay.selectionForSelfTest, CGRect(x: 661, y: 480, width: 120, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
         overlay.injectKeyForSelfTest(13, flags: .shift)
         check("⇧W grows by 1 pt", near(overlay.selectionForSelfTest, CGRect(x: 661, y: 480, width: 120, height: 51)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectKeyForSelfTest(6, characters: "w")              // AZERTY: W sits at US Z
+        check("W by its letter nudges (AZERTY)", near(overlay.selectionForSelfTest, CGRect(x: 661, y: 481, width: 120, height: 51)), "\(String(describing: overlay.selectionForSelfTest))")
         overlay.injectForSelfTest(kind: 3, at: CGPoint(x: 770, y: 480))   // ends the run: an area result
         _ = await run.value
         try? await Task.sleep(for: .milliseconds(300))
@@ -582,6 +591,30 @@ extension AppDelegate {
               "pointer \(String(describing: overlay.pointerForSelfTest)) selection \(String(describing: overlay.selectionForSelfTest))")
         overlay.injectFlagsForSelfTest([])
         check("⌘ up: full speed", overlay.stateForSelfTest.contains("precision=false"), overlay.stateForSelfTest)
+        overlay.injectFlagsForSelfTest(.command)
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 560, y: 460), flags: [])   // ⌘'s key-up was missed
+        check("a drag without ⌘ ends precision", overlay.stateForSelfTest.contains("precision=false"), overlay.stateForSelfTest)
+        overlay.injectFlagsForSelfTest(.command)
+        overlay.injectKeyForSelfTest(6)
+        overlay.resignForSelfTest()                                   // another app takes the keyboard
+        check("losing the keyboard ends precision and zoom", overlay.stateForSelfTest.contains("precision=false")
+              && overlay.stateForSelfTest.contains("zoomed=false"), overlay.stateForSelfTest)
+        overlay.injectFlagsForSelfTest([])
+        overlay.injectKeyForSelfTest(53)
+        _ = await run.value
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // The capture hotkey's ⌘, still held as the overlay appears, doesn't slow the pointer.
+        run = Task { await overlay.run(mode: .area, showsCursor: false, triggeredAt: .now) }
+        try? await Task.sleep(for: .milliseconds(400))
+        overlay.commandHeldAtStartForSelfTest()
+        overlay.injectForSelfTest(kind: 0, at: CGPoint(x: 300, y: 300))
+        overlay.injectFlagsForSelfTest([.command, .shift])
+        check("the hotkey's ⌘ doesn't engage precision", overlay.stateForSelfTest.contains("precision=false"), overlay.stateForSelfTest)
+        overlay.injectFlagsForSelfTest([])
+        overlay.injectFlagsForSelfTest(.command)
+        check("a ⌘ pressed in the overlay does", overlay.stateForSelfTest.contains("precision=true"), overlay.stateForSelfTest)
+        overlay.injectFlagsForSelfTest([])
         overlay.injectKeyForSelfTest(53)
         _ = await run.value
         try? await Task.sleep(for: .milliseconds(300))

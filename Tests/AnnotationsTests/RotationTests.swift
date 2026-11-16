@@ -29,13 +29,53 @@ private func ann(_ s: Shape) -> Annotation { Annotation(id: UUID(), shape: s, st
     #expect(ccw.shape == .rect(CGRect(x: 20, y: 290, width: 50, height: 100)))
 }
 
-@Test func rotatedTextStaysUprightAboutItsCentre() {
-    let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 100, y: 50), string: "Hello"), style: .default)
+@Test func rotatedTextStaysUprightBesideWhatItLabels() {
+    let size = CGSize(width: 400, height: 300)
+    let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 100, y: 50), string: "Hello there"), style: .default)
     let before = AnnotationGeometry.bounds(a, scale: 2)
-    let r = AnnotationEditing.rotated(a, clockwise: true, imageSize: CGSize(width: 400, height: 300), scale: 2)
-    let after = AnnotationGeometry.bounds(r, scale: 2)
-    #expect(abs(after.midX - (300 - before.midY)) < 0.001 && abs(after.midY - before.midX) < 0.001)
-    #expect(after.size == before.size)
+    // A box just below the text (what it labels): the turned text stays clear of it.
+    let below = CGRect(x: before.minX - 20, y: before.maxY + 8, width: before.width + 40, height: 40)
+    let cw = AnnotationEditing.rotated(a, clockwise: true, imageSize: size, scale: 2)
+    let ccw = AnnotationEditing.rotated(a, clockwise: false, imageSize: size, scale: 2)
+    let cwBox = AnnotationGeometry.bounds(cw, scale: 2), ccwBox = AnnotationGeometry.bounds(ccw, scale: 2)
+    #expect(cwBox.size == before.size && ccwBox.size == before.size)   // upright
+    #expect(!cwBox.intersects(AnnotationEditing.rotated(below, clockwise: true, imageSize: size)))
+    #expect(!ccwBox.intersects(AnnotationEditing.rotated(below, clockwise: false, imageSize: size)))
+    // Clockwise it starts at the turned footprint's left edge, counter-clockwise it ends at its
+    // right edge, centred along it; a half turn covers it.
+    let cwFoot = AnnotationEditing.rotated(before, clockwise: true, imageSize: size)
+    let ccwFoot = AnnotationEditing.rotated(before, clockwise: false, imageSize: size)
+    #expect(abs(cwBox.minX - cwFoot.minX) < 0.001 && abs(cwBox.midY - cwFoot.midY) < 0.001)
+    #expect(abs(ccwBox.maxX - ccwFoot.maxX) < 0.001 && abs(ccwBox.midY - ccwFoot.midY) < 0.001)
+    let half = AnnotationEditing.rotated(cw, clockwise: true, imageSize: CGSize(width: 300, height: 400), scale: 2)
+    let halfBox = AnnotationGeometry.bounds(half, scale: 2)
+    #expect(abs(halfBox.minX - (400 - before.maxX)) < 0.001 && abs(halfBox.minY - (300 - before.maxY)) < 0.001)
+    #expect(cw.turns == 1 && ccw.turns == 3 && half.turns == 2)
+}
+
+@Test func turningTextBackOrRoundRestoresIt() {
+    let size = CGSize(width: 400, height: 300), turned = CGSize(width: 300, height: 400)
+    for string in ["Hi", "A much longer label", "Two\nlines"] {
+        let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 120.5, y: 40), string: string), style: .default)
+        let back = AnnotationEditing.rotated(AnnotationEditing.rotated(a, clockwise: true, imageSize: size, scale: 2),
+                                             clockwise: false, imageSize: turned, scale: 2)
+        var round = a
+        for i in 0..<4 { round = AnnotationEditing.rotated(round, clockwise: true, imageSize: i % 2 == 0 ? size : turned, scale: 2) }
+        for r in [back, round] {
+            guard case .text(let o, _) = r.shape else { Issue.record("not text"); continue }
+            #expect(abs(o.x - 120.5) < 0.0001 && abs(o.y - 40) < 0.0001 && r.turns == 0, "\(string)")
+        }
+    }
+}
+
+@Test func annotationsKeptBeforeTurnsDecodeUnturned() throws {
+    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 1, y: 2, width: 3, height: 4)), style: .default, turns: 3)
+    let data = try JSONEncoder().encode(a)
+    #expect(try JSONDecoder().decode(Annotation.self, from: data) == a)
+    var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    object["turns"] = nil
+    let old = try JSONDecoder().decode(Annotation.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(old.turns == 0 && old.shape == a.shape)
 }
 
 @Test func rotateOpTurnsTheDocumentAndUndoesExactly() {
