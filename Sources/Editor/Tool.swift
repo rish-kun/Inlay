@@ -58,7 +58,7 @@ public enum Tool: CaseIterable, Sendable {
     /// Tools whose colour and size sliders apply.
     public var showsColor: Bool { ![.crop, .spotlight, .backdrop, .blur].contains(self) }
     public var showsSize: Bool { ![.crop, .spotlight, .backdrop, .highlighter, .ruler].contains(self) }
-    /// Whether the bottom options bar shows for this tool with nothing selected.
+    /// Whether the options panel shows for this tool with nothing selected.
     public var showsOptions: Bool { self != .crop }
 }
 

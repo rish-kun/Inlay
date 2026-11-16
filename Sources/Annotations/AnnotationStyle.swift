@@ -42,7 +42,7 @@ public enum ArrowKind: String, Codable, Sendable, CaseIterable { case straight, 
 public enum TextStyle: String, Codable, Sendable, CaseIterable { case plain, background, outline }
 /// Blur/Erase modes, in Shottr's order and naming.
 /// Shottr has Blur, Blur Text, Erase, Erase Text; Pixelate and Pixelate Text are extras.
-/// Stored by raw value, so the order here only sets the options bar's order.
+/// Stored by raw value, so the order here only sets the order in the options panel.
 public enum ConcealMode: String, Codable, Sendable, CaseIterable { case blur, blurText, pixelate, pixelateText, erase, eraseText
     public var isTextOnly: Bool { self == .blurText || self == .pixelateText || self == .eraseText }
     /// Needs the blur kernel's reach of pixels around what it covers.

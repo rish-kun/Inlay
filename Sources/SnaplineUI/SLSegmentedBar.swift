@@ -1,12 +1,13 @@
 import AppKit
 
-/// A row of icon segments: either one rounded group (options bar) or Shottr's flat toolbar
-/// look, where only the selected tool gets a rounded backing and buttons may be divided. A
+/// A row of icon segments: either a group (the options panel's, Shottr's: the selected segment a
+/// filled accent chip with white content, the others divided by thin lines) or Shottr's flat
+/// toolbar look, where only the selected tool gets a rounded backing and buttons may be divided. A
 /// grouped bar whose items have titles can show those instead of the icons (`showsTitles`),
 /// each segment as wide as its title, like Shottr's Blur | Blur Text | Erase.
 public final class SLSegmentedBar: SLControl {
     public enum Look: Sendable {
-        /// Segments share one rounded track; the selection is a raised chip.
+        /// Segments divided by thin lines; the selection is a filled accent chip.
         case grouped
         /// Flat icons on the bar (Shottr's top toolbar).
         case toolbar
@@ -167,11 +168,6 @@ public final class SLSegmentedBar: SLControl {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if look == .grouped {
-            let r = SLTheme.cornerRadius
-            SLTheme.controlFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
-        }
         // The toolbar chip stays square, a point clear of each neighbour at a tight pitch.
         let enabled = isEnabled, chipSide = min(SLTheme.toolbarChipSide, itemWidth - 2)
         for i in items.indices {
@@ -180,21 +176,20 @@ public final class SLSegmentedBar: SLControl {
             if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
                 let chip = look == .toolbar
                     ? CGRect(x: rect.midX - chipSide / 2, y: rect.midY - chipSide / 2, width: chipSide, height: chipSide)
-                    : rect.insetBy(dx: selected ? 2 : 1, dy: selected ? 2 : 1)
-                let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - (selected ? 2 : 1)
-                ctx.saveGState()
-                if selected, look == .grouped {
-                    ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5, color: SLTheme.selectionShadow.cgColor)
-                }
+                    : rect.insetBy(dx: 1, dy: 1)
+                let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - 1
                 fill.setFill()
                 NSBezierPath(roundedRect: chip, xRadius: radius, yRadius: radius).fill()
-                ctx.restoreGState()
             }
-            if showsDividers, i > 0 {
+            // A grouped bar's lines stop short of the selected chip, as Shottr's do.
+            let divided = look == .grouped ? !(mode == .selectOne && (selectedIndex == i || selectedIndex == i - 1)) : showsDividers
+            if divided, i > 0 {
                 SLTheme.toolbarDivider.setFill()
-                NSRect(x: rect.minX - 0.5, y: rect.midY - 8, width: 1, height: 16).fill()
+                let h: CGFloat = look == .grouped ? 12 : 16
+                NSRect(x: rect.minX - 0.5, y: rect.midY - h / 2, width: 1, height: h).fill()
             }
-            let color = SLTheme.label.withAlphaComponent(enabled ? 1 : 0.3)
+            let onAccent = selected && look == .grouped
+            let color = (onAccent ? NSColor.white : SLTheme.label).withAlphaComponent(enabled ? 1 : onAccent ? 0.6 : 0.3)
             if titled, let title = items[i].title {
                 var attributes = Self.titleAttributes
                 attributes[.foregroundColor] = color
@@ -225,7 +220,7 @@ public final class SLSegmentedBar: SLControl {
     }
 
     private func backing(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor? {
-        if selected { return look == .toolbar ? SLTheme.toolSelected : SLTheme.selectionFill }
+        if selected { return look == .toolbar ? SLTheme.toolSelected : SLTheme.controlAccent }
         if pressed { return SLTheme.controlPressed }
         if hovered { return SLTheme.controlHover }
         return nil

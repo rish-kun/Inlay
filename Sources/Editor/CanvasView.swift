@@ -457,8 +457,16 @@ final class CanvasView: NSView {
     var hoverCursor: NSCursor?
 
     override func mouseMoved(with event: NSEvent) {
+        // Over the options panel floating above the canvas: the panel's arrow, and no reading of the image under it.
+        if isUnderOptionsPanel(event) { NSCursor.arrow.set(); return }
         onHover?(imagePoint(from: event))
         (hoverCursor ?? .crosshair).set()
+    }
+
+    private func isUnderOptionsPanel(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView, let frameView = content.superview,
+              let hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil)) else { return false }
+        return sequence(first: hit, next: \.superview).contains { $0 is OptionsPanel }
     }
 
     override func mouseDown(with event: NSEvent) {

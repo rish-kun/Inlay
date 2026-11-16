@@ -78,7 +78,7 @@ import Imaging
     #expect(!key(e, 7, "x"))
 }
 
-// Shottr opens on Select & Crop with no bottom bar; the bar appears for drawing tools and
+// Shottr opens on Select & Crop with no options; they appear for drawing tools and
 // whenever a shape is selected, and Select & Crop can move shapes.
 @Test @MainActor func selectToolIsDefaultAndShowsOptionsOnlyWhenNeeded() {
     let e = makeEditor()

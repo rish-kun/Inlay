@@ -30,8 +30,9 @@ private func ann(_ s: Shape) -> Annotation { Annotation(id: UUID(), shape: s, st
 }
 
 @Test func rotatedTextStaysUprightBesideWhatItLabels() {
-    let size = CGSize(width: 400, height: 300)
-    let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 100, y: 50), string: "Hello there"), style: .default)
+    // Room on every side: the text keeps the side it takes (see the edge cases below).
+    let size = CGSize(width: 800, height: 600)
+    let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 300, y: 250), string: "Hello there"), style: .default)
     let before = AnnotationGeometry.bounds(a, scale: 2)
     // A box just below the text (what it labels): the turned text stays clear of it.
     let below = CGRect(x: before.minX - 20, y: before.maxY + 8, width: before.width + 40, height: 40)
@@ -47,9 +48,9 @@ private func ann(_ s: Shape) -> Annotation { Annotation(id: UUID(), shape: s, st
     let ccwFoot = AnnotationEditing.rotated(before, clockwise: false, imageSize: size)
     #expect(abs(cwBox.minX - cwFoot.minX) < 0.001 && abs(cwBox.midY - cwFoot.midY) < 0.001)
     #expect(abs(ccwBox.maxX - ccwFoot.maxX) < 0.001 && abs(ccwBox.midY - ccwFoot.midY) < 0.001)
-    let half = AnnotationEditing.rotated(cw, clockwise: true, imageSize: CGSize(width: 300, height: 400), scale: 2)
+    let half = AnnotationEditing.rotated(cw, clockwise: true, imageSize: CGSize(width: 600, height: 800), scale: 2)
     let halfBox = AnnotationGeometry.bounds(half, scale: 2)
-    #expect(abs(halfBox.minX - (400 - before.maxX)) < 0.001 && abs(halfBox.minY - (300 - before.maxY)) < 0.001)
+    #expect(abs(halfBox.minX - (800 - before.maxX)) < 0.001 && abs(halfBox.minY - (600 - before.maxY)) < 0.001)
     #expect(cw.turns == 1 && ccw.turns == 3 && half.turns == 2)
 }
 
@@ -101,4 +102,58 @@ private func ann(_ s: Shape) -> Annotation { Annotation(id: UUID(), shape: s, st
     for _ in 0..<3 { d.apply(.rotate(clockwise: true)) }
     #expect(d.imageSize == CGSize(width: 400, height: 300) && d.annotations == [a])
     #expect(d.cropRect == CGRect(x: 0, y: 0, width: 200, height: 100))
+}
+
+// Round 10: a caption near any edge stays inside the turned image: it takes the other side of its
+// footprint when its own would cross the edge, is pulled in if it still would, and turning back
+// restores it exactly.
+@Test func turnedCaptionsAtEveryEdgeStayInsideTheImage() {
+    let size = CGSize(width: 400, height: 300), turned = CGSize(width: 300, height: 400)
+    let label = "Caption"
+    let text = AnnotationGeometry.textSize(label, fontSize: AnnotationStyle.default.fontSize * 2)
+    let pad = AnnotationGeometry.textPadding(.plain, fontSize: AnnotationStyle.default.fontSize * 2)
+    // Hugging the left, right, top and bottom edges, and a corner.
+    let origins = [CGPoint(x: pad, y: 140), CGPoint(x: size.width - pad - text.width, y: 140), CGPoint(x: 150, y: pad),
+                   CGPoint(x: 150, y: size.height - pad - text.height), CGPoint(x: size.width - pad - text.width, y: size.height - pad - text.height)]
+    for origin in origins {
+        let a = Annotation(id: UUID(), shape: .text(origin: origin, string: label), style: .default)
+        for clockwise in [true, false] {
+            let t = AnnotationEditing.rotated(a, clockwise: clockwise, imageSize: size, scale: 2)
+            let box = AnnotationGeometry.bounds(t, scale: 2)
+            #expect(CGRect(origin: .zero, size: turned).insetBy(dx: -0.001, dy: -0.001).contains(box), "\(origin) \(clockwise) \(box)")
+            // Still beside its footprint: level with it, and overlapping it across.
+            let foot = AnnotationEditing.rotated(CGRect(origin: origin, size: text), clockwise: clockwise, imageSize: size)
+            #expect(box.minX < foot.maxX && box.maxX > foot.minX, "\(origin) \(clockwise)")
+            let back = AnnotationEditing.rotated(t, clockwise: !clockwise, imageSize: turned, scale: 2)
+            guard case .text(let o, _) = back.shape else { Issue.record("not text"); continue }
+            #expect(abs(o.x - origin.x) < 0.0001 && abs(o.y - origin.y) < 0.0001 && back.turns == 0, "\(origin) \(clockwise)")
+        }
+    }
+}
+
+@Test func turnedCaptionTakesTheFootprintsOtherSideAtTheEdge() {
+    let q = CGPoint(x: 280, y: 100), s = CGSize(width: 120, height: 20), image = CGSize(width: 300, height: 400)
+    // Clockwise, it would start at the footprint's left edge (270) and run past 300: it ends at its right edge instead.
+    #expect(AnnotationEditing.textOrigin(anchor: q, size: s, turns: 1, imageSize: image, pad: 0).x == 170)
+    // Counter-clockwise near the left edge: it would end at 30 and start before 0, so it starts at 10.
+    let left = CGPoint(x: 20, y: 300)
+    #expect(AnnotationEditing.textOrigin(anchor: left, size: s, turns: 3, imageSize: image, pad: 0).x == 10)
+    // Too wide for either side: it takes the other side and is pulled in to that edge.
+    #expect(AnnotationEditing.textOrigin(anchor: CGPoint(x: 150, y: 100), size: CGSize(width: 250, height: 20), turns: 1,
+                                         imageSize: image, pad: 4).x == 4)
+    // Upright text stays exactly where it was placed, even past the edge.
+    #expect(AnnotationEditing.textOrigin(anchor: CGPoint(x: 290, y: 100), size: s, turns: 0, imageSize: image, pad: 0) == CGPoint(x: 290, y: 90))
+}
+
+@Test func movedTurnedCaptionForgetsItsHeldAnchor() {
+    let size = CGSize(width: 400, height: 300)
+    let a = Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 300, y: 140), string: "A rather long caption"), style: .default)
+    let t = AnnotationEditing.rotated(a, clockwise: true, imageSize: size, scale: 2)
+    #expect(t.textAnchor != nil)
+    let moved = AnnotationEditing.moved(t, dx: -100, dy: 0)
+    let back = AnnotationEditing.rotated(moved, clockwise: false, imageSize: CGSize(width: 300, height: 400), scale: 2)
+    // Turned back from where it was moved to, as if it had never been turned, not from the anchor it had before.
+    var fresh = moved
+    fresh.textAnchor = nil
+    #expect(back.shape == AnnotationEditing.rotated(fresh, clockwise: false, imageSize: CGSize(width: 300, height: 400), scale: 2).shape)
 }
