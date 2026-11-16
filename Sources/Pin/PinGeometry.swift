@@ -11,6 +11,13 @@ public enum PinGeometry {
         CGSize(width: (imagePixels.width / scale * zoom).rounded(), height: (imagePixels.height / scale * zoom).rounded())
     }
 
+    /// A new pin's frame, centred in `visibleFrame` on whole points: a half-point origin on a 1x
+    /// screen made the window a point taller than the image.
+    public static func centered(_ size: CGSize, in visibleFrame: CGRect) -> CGRect {
+        CGRect(x: (visibleFrame.midX - size.width / 2).rounded(), y: (visibleFrame.midY - size.height / 2).rounded(),
+               width: size.width, height: size.height)
+    }
+
     /// The frame at `zoom` that keeps `anchor` (a screen point inside `oldFrame`) over the
     /// same spot of the image.
     public static func frame(imagePixels: CGSize, scale: CGFloat, zoom: CGFloat, anchor: CGPoint, oldFrame: CGRect) -> CGRect {

@@ -23,15 +23,14 @@ public enum ThumbnailPlacement {
                        y: max(area.minY, min(y, area.maxY - size.height)))
     }
 
-    /// The corner card's distance from the screen's right edge.
-    static let cornerInset: CGFloat = 16
-    /// The corner card's distance from the screen's bottom: room under it for a button's tooltip
-    /// (18 pt, 4 pt below the card; see `ThumbnailView.tipOrigin`) with 4 pt to spare, so the
-    /// tooltip sits under the row it labels instead of above the whole card.
-    static let cornerBottom: CGFloat = 26
+    /// The corner card's distance from the screen's right and bottom edges, the same both ways. It
+    /// leaves room under the card for a button's tooltip (18 pt, 4 pt below the card; see
+    /// `ThumbnailView.tipOrigin`) with 2 pt to spare, so the tooltip sits under the row it labels
+    /// instead of above the whole card.
+    static let cornerInset: CGFloat = 24
 
     /// Bottom-right of the screen, for captures that don't end at a selection (full screen, window, scroll).
     public static func corner(size: CGSize, visibleFrame: CGRect) -> CGPoint {
-        CGPoint(x: visibleFrame.maxX - size.width - cornerInset, y: visibleFrame.minY + cornerBottom)
+        CGPoint(x: visibleFrame.maxX - size.width - cornerInset, y: visibleFrame.minY + cornerInset)
     }
 }

@@ -115,7 +115,7 @@ public final class ThumbnailPanel {
     public static func show(image: CGImage, scale: CGFloat, anchor: CGPoint? = nil, hide: ThumbnailHide,
                             fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
         dismiss()
-        current = ThumbnailPanel(image: image, anchor: anchor, hide: hide, fileName: fileName, actions: actions)
+        current = ThumbnailPanel(image: image, scale: scale, anchor: anchor, hide: hide, fileName: fileName, actions: actions)
     }
 
     public static var isShowing: Bool { current != nil }
@@ -178,6 +178,8 @@ public final class ThumbnailPanel {
     public static var previewPixelsForSelfTest: CGSize? { currentView?.previewPixels }
     /// Self-test: the monitors and observers the card has installed.
     public static var installedWatchCountForSelfTest: Int { current?.watching.count ?? 0 }
+    /// Self-test: presses button `index` (Edit, Copy, Save, Recognize Text, Pin) as a click would.
+    public static func pressButtonForSelfTest(_ index: Int) { currentView?.pressButtonForSelfTest(index) }
     /// Self-test: card actions run so far, to show a stray key ran none.
     public private(set) static var actionsPerformedForSelfTest = 0
     #endif
@@ -188,7 +190,7 @@ public final class ThumbnailPanel {
         current = nil
     }
 
-    private init(image: CGImage, anchor: CGPoint?, hide: ThumbnailHide, fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
+    private init(image: CGImage, scale: CGFloat, anchor: CGPoint?, hide: ThumbnailHide, fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail init")
         #endif
@@ -199,7 +201,7 @@ public final class ThumbnailPanel {
         // The layer only gets the part the well shows, at most about 2x its size; Edit, Copy, Save,
         // Pin and drag-out keep the original. Shrinking it is the slowest step (2–20 ms, with the
         // capture's size), so it runs on another core while the card is built and ordered front.
-        let part = ThumbnailView.visiblePart(ofImage: imageSize, inWell: ThumbnailView.wellRect(cardSize: size).size)
+        let part = ThumbnailView.visiblePart(ofImage: imageSize, inWell: ThumbnailView.wellRect(cardSize: size).size, scale: scale)
         let preview = PreviewJob(image, pixels: part.pixels, fit: CGSize(width: part.frame.width * 2, height: part.frame.height * 2))
         Self.prepare()
         panel = Self.window!
@@ -214,7 +216,7 @@ public final class ThumbnailPanel {
         // A pointer already resting where the card appears counts as hovering it.
         let pointerInside = NSMouseInRect(pointer, frame, false)
 
-        view = ThumbnailView(imageFrame: part.frame, size: size, pointerInside: pointerInside, clock: Self.clock)
+        view = ThumbnailView(imageFrame: part.frame, cropped: part.cropped, size: size, pointerInside: pointerInside, clock: Self.clock)
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
@@ -418,10 +420,14 @@ final class ThumbnailView: NSView {
     static let buttonIconSide: CGFloat = 18
     /// The hint's keycaps sit this far below the well.
     static let hintGap: CGFloat = 2
-    /// A very wide or tall capture is shown whole (letterboxed) unless that leaves its short side
-    /// under `minLetterboxSide`; then it's shown `minImageSide` thick and the well crops the rest.
-    static let minLetterboxSide: CGFloat = 8
+    /// A wide or tall capture is shown whole (letterboxed) unless that leaves its short side under
+    /// this share of the well's; then its start (top or left) is shown at a readable size, and the
+    /// well crops the rest.
+    static let cropBelow: CGFloat = 1.0 / 3
+    /// The thinnest a cropped capture is shown.
     static let minImageSide: CGFloat = 36
+    /// How far the fade at a cropped edge reaches into the image.
+    static let cropFade: CGFloat = 18
     static let dragThreshold: CGFloat = 4
     /// Held this long without moving, a press opens the editor while still held.
     static let longPressDelay: Duration = .milliseconds(350)
@@ -440,39 +446,64 @@ final class ThumbnailView: NSView {
         CGRect(x: inset, y: buttonRow, width: cardSize.width - inset * 2, height: cardSize.height - buttonRow - inset)
     }
 
+    /// The cropped cue: the image fades into the well over its last `cropFade` points at the cut
+    /// edge. A plain gradient over it in the well's own colour, so no mask or offscreen pass.
+    static func cropFadeLayer(over imageFrame: CGRect, at edge: CropEdge) -> CAGradientLayer {
+        let fade = CAGradientLayer()
+        let wellColor = SLTheme.thumbnailBackground.blended(withFraction: 0.3, of: .black) ?? .black
+        fade.colors = [wellColor.withAlphaComponent(0.85).cgColor, wellColor.withAlphaComponent(0).cgColor]
+        switch edge {
+        case .bottom:
+            fade.frame = CGRect(x: imageFrame.minX, y: imageFrame.minY, width: imageFrame.width, height: cropFade)
+            fade.startPoint = CGPoint(x: 0.5, y: 0)
+            fade.endPoint = CGPoint(x: 0.5, y: 1)
+        case .right:
+            fade.frame = CGRect(x: imageFrame.maxX - cropFade, y: imageFrame.minY, width: cropFade, height: imageFrame.height)
+            fade.startPoint = CGPoint(x: 1, y: 0.5)
+            fade.endPoint = CGPoint(x: 0, y: 0.5)
+        }
+        return fade
+    }
+
     /// The image fitted (aspect kept, centred) into `well`; the whole well when it's within a point
-    /// of filling it. A sliver whose fitted short side would be under `minLetterboxSide` keeps
-    /// `minImageSide` instead and shows its start (left or top), overhanging the well.
-    static func fittedRect(forImage s: CGSize, in well: CGRect) -> CGRect {
-        let sw = max(s.width, 1), sh = max(s.height, 1)
+    /// of filling it. A capture whose fitted short side would be under `cropBelow` of the well's
+    /// shows its start instead, overhanging the well: the top of a tall one as wide as the well, the
+    /// left of a wide one as tall as the well. Never wider (or taller) than its own size in points
+    /// (`scale` pixels each), never thinner than `minImageSide`.
+    static func fittedRect(forImage s: CGSize, in well: CGRect, scale: CGFloat) -> CGRect {
+        let sw = max(s.width, 1), sh = max(s.height, 1), scale = max(scale, 1)
         let k = min(well.width / sw, well.height / sh)
         let w = sw * k, h = sh * k
         if well.width - w < 1, well.height - h < 1 { return well }
-        if h < minLetterboxSide {
-            let side = min(minImageSide, well.height)
-            return CGRect(x: well.minX, y: well.midY - side / 2, width: sw * side / sh, height: side).integral
+        if h < well.height * cropBelow {
+            let side = min(well.height, max(sh / scale, minImageSide))
+            if side > h { return CGRect(x: well.minX, y: well.midY - side / 2, width: sw * side / sh, height: side).integral }
         }
-        if w < minLetterboxSide {
-            let side = min(minImageSide, well.width), tall = sh * side / sw
-            return CGRect(x: well.midX - side / 2, y: well.maxY - tall, width: side, height: tall).integral
+        if w < well.width * cropBelow {
+            let side = min(well.width, max(sw / scale, minImageSide)), tall = sh * side / sw
+            if side > w { return CGRect(x: well.midX - side / 2, y: well.maxY - tall, width: side, height: tall).integral }
         }
         // Rounded, not `integral`: float noise must not grow a well-wide image past the well.
         let x = (well.midX - w / 2).rounded(), y = (well.midY - h / 2).rounded()
         return CGRect(x: x, y: y, width: (well.midX + w / 2).rounded() - x, height: (well.midY + h / 2).rounded() - y)
     }
 
+    /// The edge where the well cuts a cropped capture off.
+    enum CropEdge { case bottom, right }
+
     /// What a well of `size` shows of an image: `frame`, where the image sits (well coordinates),
     /// and `pixels`, that part of the image (pixels, top-left origin). The whole image unless it's
-    /// a sliver overhanging the well; then only the part inside the well, so the preview stays small.
-    static func visiblePart(ofImage s: CGSize, inWell size: CGSize) -> (frame: CGRect, pixels: CGRect) {
+    /// cropped (see `fittedRect`); then only the part inside the well, so the preview stays small,
+    /// and `cropped` names the edge it's cut at.
+    static func visiblePart(ofImage s: CGSize, inWell size: CGSize, scale: CGFloat) -> (frame: CGRect, pixels: CGRect, cropped: CropEdge?) {
         let bounds = CGRect(origin: .zero, size: size)
-        let shown = fittedRect(forImage: s, in: bounds)
+        let shown = fittedRect(forImage: s, in: bounds, scale: scale)
         let frame = shown.intersection(bounds)
-        guard frame != shown else { return (shown, CGRect(origin: .zero, size: s)) }
+        guard frame != shown else { return (shown, CGRect(origin: .zero, size: s), nil) }
         let kx = s.width / shown.width, ky = s.height / shown.height
         let pixels = CGRect(x: (frame.minX - shown.minX) * kx, y: (shown.maxY - frame.maxY) * ky,
                             width: frame.width * kx, height: frame.height * ky)
-        return (frame, pixels.integral.intersection(CGRect(origin: .zero, size: s)))
+        return (frame, pixels.integral.intersection(CGRect(origin: .zero, size: s)), shown.height > frame.height ? .bottom : .right)
     }
 
     /// Where a button's tooltip goes, in screen points: centred on the button just below the card,
@@ -506,9 +537,9 @@ final class ThumbnailView: NSView {
     /// The preview bitmap's size in pixels.
     var previewPixels: CGSize { CGSize(width: preview?.width ?? 0, height: preview?.height ?? 0) }
 
-    /// `imageFrame`: where `preview` will sit in the well. `pointerInside`: the pointer already rests
-    /// over the card, so it starts out hovered.
-    init(imageFrame: CGRect, size: NSSize, pointerInside: Bool = false, clock: ThumbnailClock = .system) {
+    /// `imageFrame`: where `preview` will sit in the well; `cropped`: the edge the well cuts it at, if
+    /// any. `pointerInside`: the pointer already rests over the card, so it starts out hovered.
+    init(imageFrame: CGRect, cropped: CropEdge? = nil, size: NSSize, pointerInside: Bool = false, clock: ThumbnailClock = .system) {
         self.clock = clock
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
@@ -531,6 +562,7 @@ final class ThumbnailView: NSView {
         imageLayer.contentsGravity = .resize
         imageLayer.minificationFilter = .trilinear
         well.addSublayer(imageLayer)
+        if let cropped { well.addSublayer(Self.cropFadeLayer(over: imageFrame, at: cropped)) }
         pressShade.frame = CGRect(origin: .zero, size: wellFrame.size)
         pressShade.backgroundColor = NSColor(white: 0, alpha: 0.3).cgColor
         pressShade.isHidden = true
@@ -632,6 +664,12 @@ final class ThumbnailView: NSView {
 
     /// The tooltip's window while one shows.
     var tipWindow: NSWindow? { tipIndex == nil ? nil : Self.tipPanel }
+
+    #if SNAPLINE_SELFTEST
+    func pressButtonForSelfTest(_ index: Int) {
+        if buttons.indices.contains(index) { buttons[index].button.onPress?() }
+    }
+    #endif
 
     /// Button `index`'s tooltip, in its own window just outside the card (see `tipOrigin`).
     func showTip(_ index: Int) {

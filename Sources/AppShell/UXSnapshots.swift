@@ -134,9 +134,13 @@ extension AppDelegate {
                 ("thumbnail-topright", CGPoint(x: vf.maxX - 30, y: vf.maxY - 30), 1686, 970),
                 ("thumbnail-bottomleft", CGPoint(x: vf.minX + 30, y: vf.minY + 30), 1686, 970),
                 ("thumbnail-bottomright", CGPoint(x: vf.maxX - 30, y: vf.minY + 30), 1686, 970),
+                // Very tall or wide: the top or left at a readable size, fading out where the well cuts it;
+                // tall but phone-shaped (and wide but banner-shaped): whole, letterboxed.
                 ("thumbnail-tall", CGPoint(x: vf.midX, y: vf.midY), 700, 2600),
+                ("thumbnail-phone", CGPoint(x: vf.midX, y: vf.midY), 780, 1688),
                 ("thumbnail-wide", CGPoint(x: vf.midX, y: vf.midY), 2800, 260),
-                // Shown whole, letterboxed (9 and 8 pt thick), and a sliver too thin for that (3 pt), cropped to 36 pt.
+                ("thumbnail-banner", CGPoint(x: vf.midX, y: vf.midY), 1920, 400),
+                // A thin tall one no wider than its own 100 pt; a strip as tall as the well; a sliver at its own 50 pt.
                 ("thumbnail-ultrawide", CGPoint(x: vf.midX, y: vf.midY), 3000, 150),
                 ("thumbnail-ultratall", CGPoint(x: vf.midX, y: vf.midY), 200, 4000),
                 ("thumbnail-sliver", CGPoint(x: vf.midX, y: vf.midY), 6000, 100),

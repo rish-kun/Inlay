@@ -44,8 +44,10 @@ private let card = CGSize(width: 202, height: 180)
     #expect(ThumbnailPlacement.origin(at: .zero, size: CGSize(width: 900, height: 900), visibleFrame: small) == CGPoint(x: 8, y: 8))
 }
 
-@Test func nonAreaCapturesGoBottomRight() {
-    #expect(ThumbnailPlacement.corner(size: card, visibleFrame: screen) == CGPoint(x: 1920 - 202 - 16, y: 26))
+@Test func nonAreaCapturesGoBottomRightWithEvenInsets() {
+    let p = ThumbnailPlacement.corner(size: card, visibleFrame: screen)
+    #expect(p == CGPoint(x: 1920 - 202 - 24, y: 24))
+    #expect(screen.maxX - (p.x + card.width) == p.y - screen.minY)
 }
 
 // MARK: - Card geometry
@@ -55,46 +57,55 @@ private let card = CGSize(width: 202, height: 180)
     let tall = ThumbnailView.cardSize(forImage: CGSize(width: 700, height: 2600))
     #expect(wide.width == 202 && tall.width == 202)
     #expect(wide.height == 8 + 72 + 54 && tall.height == 8 + 160 + 54)
-    // Tall: full well height, centred, narrower than the well (aspect-fit, not cropped).
+    // Tall but not extreme (a phone screenshot, 1170x2532 at 3x): whole, full well height, centred.
     let well = ThumbnailView.wellRect(cardSize: tall)
-    let fit = ThumbnailView.fittedRect(forImage: CGSize(width: 700, height: 2600), in: well)
-    #expect(fit.height == well.height && fit.width < 50 && abs(fit.midX - well.midX) <= 1)
+    let phone = ThumbnailView.fittedRect(forImage: CGSize(width: 1170, height: 2532), in: well, scale: 3)
+    #expect(phone.height == well.height && (73...75).contains(phone.width) && abs(phone.midX - well.midX) <= 1)
     // An image the well was sized for fills it exactly.
     let m = ThumbnailView.cardSize(forImage: CGSize(width: 1686, height: 970))
     let mw = ThumbnailView.wellRect(cardSize: m)
-    #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 1686, height: 970), in: mw) == mw)
+    #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 1686, height: 970), in: mw, scale: 2) == mw)
 }
 
-@MainActor @Test func extremeAspectsShowTheWholeImageLetterboxed() {
-    // 2800x260: shown whole, 186x17, centred in the 72 pt well.
-    let wideCard = ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260))
-    let well = ThumbnailView.wellRect(cardSize: wideCard)
-    let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 2800, height: 260), in: well)
-    #expect(wide.minX == well.minX && wide.width == well.width && (17...19).contains(wide.height))
-    #expect(abs(wide.midY - well.midY) <= 1)
-    // 3000x150: about 9 pt, still whole.
-    let ultra = ThumbnailView.fittedRect(forImage: CGSize(width: 3000, height: 150), in: well)
-    #expect(ultra.width == well.width && (9...11).contains(ultra.height))
-    // 200x4000: 8 pt wide when fitted, the edge of readable: whole, centred across.
-    let tallCard = ThumbnailView.cardSize(forImage: CGSize(width: 200, height: 4000))
-    let tw = ThumbnailView.wellRect(cardSize: tallCard)
-    let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 200, height: 4000), in: tw)
-    #expect(tall.minY == tw.minY && tall.maxY == tw.maxY && (8...10).contains(tall.width) && abs(tall.midX - tw.midX) <= 1)
+@MainActor @Test func veryTallCapturesShowTheirTopReadably() {
+    // 700x2600 at 2x: fitted whole it would be 43 pt wide. It fills the well's width from its top
+    // instead, and the well crops the rest.
+    let tw = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 700, height: 2600)))
+    let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 700, height: 2600), in: tw, scale: 2)
+    #expect(tall.minX == tw.minX && tall.width == tw.width && tall.maxY == tw.maxY && tall.height > tw.height * 3)
+    #expect(abs(tall.height / tall.width - 2600.0 / 700) < 0.02)
+    // 200x4000 at 2x: no wider than its own 100 pt, centred across, from its top.
+    let uw = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 200, height: 4000)))
+    let ultra = ThumbnailView.fittedRect(forImage: CGSize(width: 200, height: 4000), in: uw, scale: 2)
+    #expect(ultra.width == 100 && ultra.maxY == uw.maxY && abs(ultra.midX - uw.midX) <= 1)
+    // 120x4000: 60 pt of its own; 40x4000: 20 pt, raised to the 36 pt floor.
+    #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 120, height: 4000), in: uw, scale: 2).width == 60)
+    #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 40, height: 4000), in: uw, scale: 2).width == 36)
 }
 
-@MainActor @Test func sliversTooThinToLetterboxKeepAReadableShortSide() {
-    // 6000x100: 3 pt when fitted; shown 36 tall instead, from its left edge, cropped by the well.
-    let well = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 6000, height: 100)))
-    let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 6000, height: 100), in: well)
-    #expect(wide.height == 36 && wide.minX == well.minX && wide.width > well.width && abs(wide.midY - well.midY) <= 1)
-    #expect(abs(wide.width / wide.height - 6000 / 100) < 1)
-    // 120x4000: under 5 pt wide; shown 36 wide from its top, centred across.
-    let tw = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 120, height: 4000)))
-    let tall = ThumbnailView.fittedRect(forImage: CGSize(width: 120, height: 4000), in: tw)
-    #expect(tall.width == 36 && tall.maxY == tw.maxY && tall.height > tw.height && abs(tall.midX - tw.midX) <= 1)
-    // A well shorter than the minimum caps the short side at the well.
-    let low = ThumbnailView.fittedRect(forImage: CGSize(width: 9000, height: 10), in: CGRect(x: 0, y: 0, width: 186, height: 20))
+@MainActor @Test func veryWideCapturesShowTheirLeftReadably() {
+    // 2800x260 at 2x: fitted whole it would be a 17 pt strip. It fills the well's height from its
+    // left edge instead.
+    let well = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260)))
+    let wide = ThumbnailView.fittedRect(forImage: CGSize(width: 2800, height: 260), in: well, scale: 2)
+    #expect(wide.minX == well.minX && wide.height == well.height && wide.minY == well.minY && wide.width > well.width * 3)
+    // 6000x100: its own 50 pt, centred down the well; 20000x60: the 36 pt floor.
+    let sliver = ThumbnailView.fittedRect(forImage: CGSize(width: 6000, height: 100), in: well, scale: 2)
+    #expect(sliver.height == 50 && sliver.minX == well.minX && abs(sliver.midY - well.midY) <= 1)
+    #expect(ThumbnailView.fittedRect(forImage: CGSize(width: 20000, height: 60), in: well, scale: 2).height == 36)
+    // Wide but not extreme (1920x400, 39 pt fitted): whole, letterboxed.
+    let banner = ThumbnailView.fittedRect(forImage: CGSize(width: 1920, height: 400), in: well, scale: 2)
+    #expect(banner.width == well.width && (38...40).contains(banner.height) && abs(banner.midY - well.midY) <= 1)
+    // A well shorter than the floor caps the short side at the well.
+    let low = ThumbnailView.fittedRect(forImage: CGSize(width: 9000, height: 10), in: CGRect(x: 0, y: 0, width: 186, height: 20), scale: 2)
     #expect(low.height == 20 && low.minX == 0)
+}
+
+@MainActor @Test func smallTallCapturesAreNeverShrunkToBeCropped() {
+    // 100x300 at 2x is 50x150 pt: it fits the 160 pt well whole, so it isn't cropped (or shrunk).
+    let well = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 100, height: 300)))
+    let r = ThumbnailView.fittedRect(forImage: CGSize(width: 100, height: 300), in: well, scale: 2)
+    #expect(well.contains(r) && r.height == well.height)
 }
 
 // MARK: - Input
@@ -146,7 +157,7 @@ private let card = CGSize(width: 202, height: 180)
 
 @MainActor private func makeView(clock: ThumbnailClock = .system) -> (ThumbnailView, CGPoint) {
     let size = ThumbnailView.cardSize(forImage: CGSize(width: 400, height: 300))
-    let part = ThumbnailView.visiblePart(ofImage: CGSize(width: 400, height: 300), inWell: ThumbnailView.wellRect(cardSize: size).size)
+    let part = ThumbnailView.visiblePart(ofImage: CGSize(width: 400, height: 300), inWell: ThumbnailView.wellRect(cardSize: size).size, scale: 2)
     let view = ThumbnailView(imageFrame: part.frame, size: size, clock: clock)
     view.preview = TestImages.solid(width: 400, height: 300, rgba: (9, 9, 9, 255))
     let well = ThumbnailView.wellRect(cardSize: size)
@@ -276,20 +287,22 @@ private let card = CGSize(width: 202, height: 180)
 
 // MARK: - Previews
 
-@MainActor @Test func sliverPreviewsKeepOnlyWhatTheWellShows() {
+@MainActor @Test func croppedPreviewsKeepOnlyWhatTheWellShows() {
     let wellSize = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 20000, height: 60))).size
-    // 20000x60: shown 36 pt tall from its left edge; only the well's 186 pt of it is kept.
-    let wide = ThumbnailView.visiblePart(ofImage: CGSize(width: 20000, height: 60), inWell: wellSize)
+    // 20000x60: shown 36 pt tall from its left edge; only the well's 186 pt of it is kept; cut on the right.
+    let wide = ThumbnailView.visiblePart(ofImage: CGSize(width: 20000, height: 60), inWell: wellSize, scale: 2)
     #expect(CGRect(origin: .zero, size: wellSize).contains(wide.frame) && wide.frame.width == wellSize.width && wide.frame.height == 36)
     #expect(wide.pixels.minX == 0 && wide.pixels.minY == 0 && wide.pixels.height == 60 && (309...311).contains(wide.pixels.width))
-    // 120x4000: 36 pt wide from its top; the top of the image (pixel row 0) is what's kept.
-    let tallWell = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 120, height: 4000))).size
-    let tall = ThumbnailView.visiblePart(ofImage: CGSize(width: 120, height: 4000), inWell: tallWell)
-    #expect(tall.frame.height == tallWell.height && tall.frame.width == 36 && tall.frame.maxY == tallWell.height)
-    #expect(tall.pixels.minY == 0 && tall.pixels.width == 120 && abs(tall.pixels.height - 120 * tallWell.height / 36) <= 1)
-    // Anything shown whole keeps the whole image.
-    let whole = ThumbnailView.visiblePart(ofImage: CGSize(width: 1686, height: 970), inWell: CGSize(width: 186, height: 107))
-    #expect(whole.pixels == CGRect(x: 0, y: 0, width: 1686, height: 970))
+    #expect(wide.cropped == .right)
+    // 700x2600: the well's width from its top; the top of the image (pixel row 0) is what's kept; cut at the bottom.
+    let tallWell = ThumbnailView.wellRect(cardSize: ThumbnailView.cardSize(forImage: CGSize(width: 700, height: 2600))).size
+    let tall = ThumbnailView.visiblePart(ofImage: CGSize(width: 700, height: 2600), inWell: tallWell, scale: 2)
+    #expect(tall.frame == CGRect(origin: .zero, size: tallWell))
+    #expect(tall.pixels.minY == 0 && tall.pixels.width == 700 && abs(tall.pixels.height - 700 * tallWell.height / tallWell.width) <= 1)
+    #expect(tall.cropped == .bottom)
+    // Anything shown whole keeps the whole image, uncut.
+    let whole = ThumbnailView.visiblePart(ofImage: CGSize(width: 1686, height: 970), inWell: CGSize(width: 186, height: 107), scale: 2)
+    #expect(whole.pixels == CGRect(x: 0, y: 0, width: 1686, height: 970) && whole.cropped == nil)
 }
 
 @MainActor @Test func aSliverCardBuildsASmallPreview() {

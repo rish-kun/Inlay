@@ -21,3 +21,10 @@ import Testing
     #expect(PinGeometry.size(imagePixels: CGSize(width: 400, height: 200), scale: 2, zoom: 1) == CGSize(width: 200, height: 100))
     #expect(PinGeometry.zoomLabel(1.5) == "150%")
 }
+
+@Test func aNewPinIsCentredOnWholePoints() {
+    // A 1x screen whose visible frame has an odd height (menu bar and Dock taken off).
+    let f = PinGeometry.centered(CGSize(width: 320, height: 200), in: CGRect(x: 0, y: 70, width: 1920, height: 985))
+    #expect(f == CGRect(x: 800, y: 463, width: 320, height: 200))
+    #expect(f.minY == f.minY.rounded() && f.minX == f.minX.rounded())
+}

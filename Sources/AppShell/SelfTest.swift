@@ -381,6 +381,8 @@ extension AppDelegate {
             let pid = getpid()
             // With the thumbnail (the default), mouse-up shows the card and Enter opens the editor.
             let viaCard = settings.areaPresentation == .thumbnail
+            // The capture's after-capture copy goes to a pasteboard of the test's own, not the user's clipboard.
+            coordinator?.pasteboard = NSPasteboard(name: .init("dev.snapline.selftest.flow"))
             let cardLayer = Int(CGWindowLevelForKey(.floatingWindow))
             let watcher = Thread {
                 let until = Date().addingTimeInterval(20)
@@ -452,6 +454,9 @@ extension AppDelegate {
             try? await Task.sleep(for: .seconds(2))
             FlowTrace.mark(String(format: "+3 s (footprint %.0f MB, cpu in last 2 s %.0f ms)", Self.footprintMB(), cpuMs() - cpu4))
             print(FlowTrace.dump())
+            NSApp.windows.filter { $0.windowController is EditorWindowController }.forEach { $0.close() }
+            try? await Task.sleep(for: .milliseconds(300))
+            print(await self.flowCoverage())
             for w in NSApp.windows where w.isVisible { w.close() }
             exit(0)
         }

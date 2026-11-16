@@ -60,13 +60,17 @@ private func profiles(_ frames: [CGImage]) -> [LumaProfile] { frames.map { LumaP
     let p = profiles(TestImages.frames(page: big, viewport: 1600, offsets: [0, 777]))
     // This thread's CPU time, best of three: other suites running in parallel (Vision OCR) and
     // background daemons can't inflate it the way they inflate wall-clock time.
-    var best = Duration.seconds(1)
+    // Wall-clock time as well, loosely: CPU time alone can't see a match that waits (a lock, a
+    // sleep, a hop to a busy queue) instead of computing.
+    var best = Duration.seconds(1), bestWall = Duration.seconds(60)
     for _ in 0..<3 {
-        let start = threadCPUTime()
+        let start = threadCPUTime(), wall = ContinuousClock.now
         #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 777)
         best = min(best, threadCPUTime() - start)
+        bestWall = min(bestWall, ContinuousClock.now - wall)
     }
     #expect(best < .milliseconds(150))   // debug build ceiling
+    #expect(bestWall < .seconds(1), "wall \(bestWall)")
 }
 
 private func threadCPUTime() -> Duration {

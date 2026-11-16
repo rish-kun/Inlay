@@ -20,6 +20,12 @@ public final class CaptureCoordinator {
     private var busy = false
     /// For Esc/Return while a scrolling capture runs.
     public var hotkeys: HotkeyCenter?
+    /// Where Copy puts captures (the card, the after-capture copy, the editor); tests use their own.
+    var pasteboard: NSPasteboard = .general
+    #if SNAPLINE_SELFTEST
+    /// Self-test: the last capture handed to the card or editor: its pixel size, scale and kind.
+    private(set) var lastDeliveredForSelfTest: (size: CGSize, scale: CGFloat, kind: CaptureKind)?
+    #endif
     private let log = Logger(subsystem: "dev.snapline.Snapline", category: "capture")
 
     public init(settings: Settings, capture: CaptureService, overlay: OverlayController) {
@@ -252,10 +258,10 @@ public final class CaptureCoordinator {
     }
 
     /// Copy/save work for a capture; replaceable in tests.
-    lazy var runOutputs: (CGImage, CGFloat, AfterCapturePlan) async -> Void = { [weak self] image, scale, plan in
+    lazy var runOutputs: @MainActor (CGImage, CGFloat, AfterCapturePlan) async -> Void = { [weak self] image, scale, plan in
         guard let self else { return }
-        if plan.copy { await Output.copy(image) }
-        if plan.save { await Output.save(image, scale: scale, config: outputConfig) }
+        if plan.copy { await Output.copy(image, pasteboard: pasteboard) }
+        if plan.save { await Output.save(image, scale: scale, config: outputConfig, pasteboard: pasteboard) }
         if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
     }
 
@@ -263,6 +269,7 @@ public final class CaptureCoordinator {
     func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil) async {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("deliver \(image.width)x\(image.height)")
+        lastDeliveredForSelfTest = (CGSize(width: image.width, height: image.height), scale, kind)
         #endif
         let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
@@ -280,11 +287,11 @@ public final class CaptureCoordinator {
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
                                 actions: ThumbnailActions(
                                     edit: { [weak self] in self?.openEditor(image, scale: scale) },
-                                    copy: { Task { await Output.copy(image); Toast.show("Copied") } },
+                                    copy: { [pasteboard] in Task { await Output.copy(image, pasteboard: pasteboard); Toast.show("Copied") } },
                                     save: { [weak self] in
                                         guard let self else { return }
-                                        let config = outputConfig
-                                        Task { await Output.save(image, scale: scale, config: config) }
+                                        let config = outputConfig, pasteboard = pasteboard
+                                        Task { await Output.save(image, scale: scale, config: config, pasteboard: pasteboard) }
                                     },
                                     ocr: { [weak self] in Task { await self?.recognize(image) } },
                                     pin: { [weak self] in self?.pin(image, scale: scale) },
@@ -297,11 +304,11 @@ public final class CaptureCoordinator {
     @discardableResult
     public func openEditor(_ image: CGImage, scale: CGFloat) -> EditorWindowController {
         let actions = EditorActions(
-            copy: { img in Task { await Output.copy(img) } },
+            copy: { [pasteboard] img in Task { await Output.copy(img, pasteboard: pasteboard) } },
             save: { [weak self] img in
                 guard let self else { return }
-                let config = outputConfig
-                Task { await Output.save(img, scale: scale, config: config) }
+                let config = outputConfig, pasteboard = pasteboard
+                Task { await Output.save(img, scale: scale, config: config, pasteboard: pasteboard) }
             },
             saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
             pin: { [weak self] img in self?.pin(img, scale: scale) },

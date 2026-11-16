@@ -61,7 +61,7 @@ public final class PinWindowController: NSWindowController, NSWindowDelegate {
         } else {
             let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
             let vf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
-            frame = CGRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height)
+            frame = PinGeometry.centered(size, in: vf)
         }
         let panel = PinPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
