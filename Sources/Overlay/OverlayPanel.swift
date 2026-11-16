@@ -6,7 +6,8 @@ enum OverlayInput {
     case dragged(CGPoint, shift: Bool)
     case up(CGPoint)
     case moved(CGPoint)
-    case key(code: UInt16, flags: NSEvent.ModifierFlags)
+    case key(code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool)
+    case keyUp(code: UInt16)
 }
 
 /// A borderless, non-activating, full-screen panel: focus never leaves the user's app.
@@ -72,7 +73,12 @@ final class OverlayView: NSView {
 
     override func keyDown(with e: NSEvent) {
         guard Self.isRealKeyboardEvent(e) else { return }
-        onInput?(.key(code: e.keyCode, flags: e.modifierFlags))
+        onInput?(.key(code: e.keyCode, flags: e.modifierFlags, isRepeat: e.isARepeat))
+    }
+
+    override func keyUp(with e: NSEvent) {
+        guard Self.isRealKeyboardEvent(e) else { return }
+        onInput?(.keyUp(code: e.keyCode))
     }
 
     /// Ignore synthetic keystrokes other apps post (e.g. a clipboard tool's ⌘C, macshot #477).

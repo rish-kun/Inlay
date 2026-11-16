@@ -60,3 +60,92 @@ private func dragged(_ m: inout SelectionModel, _ a: CGPoint, _ b: CGPoint, shif
     dragged(&m, CGPoint(x: 100, y: 100), CGPoint(x: 101, y: 300))
     #expect(m.rect == nil)
 }
+
+// Round 8: holding Space mid-drag moves the selection (as macOS's own tool does); releasing it resumes resizing.
+@Test func spaceMidDragMovesThenResumesResizing() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+    m.mouseDown(at: CGPoint(x: 100, y: 100)); m.mouseDragged(to: CGPoint(x: 200, y: 50), shift: false)
+    #expect(m.rect == CGRect(x: 100, y: 50, width: 100, height: 50))
+    m.beginMove(at: CGPoint(x: 200, y: 50))
+    #expect(m.isMoving)
+    m.mouseDragged(to: CGPoint(x: 260, y: 80), shift: false)
+    #expect(m.rect == CGRect(x: 160, y: 80, width: 100, height: 50))   // same size, followed the pointer
+    m.endMove(at: CGPoint(x: 260, y: 80))
+    #expect(!m.isMoving)
+    m.mouseDragged(to: CGPoint(x: 300, y: 100), shift: false)          // resizing again, from the moved anchor
+    #expect(m.rect == CGRect(x: 160, y: 100, width: 140, height: 30))
+    m.mouseUp(at: CGPoint(x: 300, y: 100))
+    #expect(m.rect == CGRect(x: 160, y: 100, width: 140, height: 30))
+}
+
+@Test func spaceMoveStaysInsideBoundsAndResumesFromTheClampedAnchor() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    m.mouseDown(at: CGPoint(x: 10, y: 10)); m.mouseDragged(to: CGPoint(x: 110, y: 110), shift: false)
+    m.beginMove(at: CGPoint(x: 110, y: 110))
+    m.mouseDragged(to: CGPoint(x: 1000, y: 110), shift: false)
+    #expect(m.rect == CGRect(x: 400, y: 10, width: 100, height: 100))
+    m.endMove(at: CGPoint(x: 1000, y: 110))
+    m.mouseDragged(to: CGPoint(x: 480, y: 120), shift: false)
+    #expect(m.rect == CGRect(x: 400, y: 10, width: 80, height: 110))
+}
+
+@Test func spaceMoveWhileResizingAHandle() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    dragged(&m, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 110))
+    m.mouseDown(at: CGPoint(x: 110, y: 110)); m.mouseDragged(to: CGPoint(x: 160, y: 130), shift: false)
+    #expect(m.rect == CGRect(x: 10, y: 10, width: 150, height: 120))
+    m.beginMove(at: CGPoint(x: 160, y: 130))
+    m.mouseDragged(to: CGPoint(x: 170, y: 130), shift: false)
+    #expect(m.rect == CGRect(x: 20, y: 10, width: 150, height: 120))
+    m.endMove(at: CGPoint(x: 170, y: 130))
+    m.mouseDragged(to: CGPoint(x: 180, y: 140), shift: false)
+    #expect(m.rect == CGRect(x: 20, y: 10, width: 160, height: 130))
+}
+
+@Test func spaceMoveBeforeTheDragIsBigEnoughMovesItsStart() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    m.mouseDown(at: CGPoint(x: 100, y: 100)); m.mouseDragged(to: CGPoint(x: 101, y: 101), shift: false)
+    #expect(m.rect == nil)
+    m.beginMove(at: CGPoint(x: 101, y: 101))
+    m.mouseDragged(to: CGPoint(x: 151, y: 101), shift: false)
+    #expect(m.rect == nil)
+    m.endMove(at: CGPoint(x: 151, y: 101))
+    m.mouseDragged(to: CGPoint(x: 200, y: 150), shift: false)
+    #expect(m.rect == CGRect(x: 150, y: 100, width: 50, height: 50))
+}
+
+@Test func spaceWithoutADragDoesNothing() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    #expect(!m.isDragging)
+    m.beginMove(at: CGPoint(x: 10, y: 10))
+    #expect(!m.isMoving)
+    dragged(&m, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 110))
+    #expect(!m.isDragging)
+    m.beginMove(at: CGPoint(x: 110, y: 110))
+    #expect(!m.isMoving && m.rect == CGRect(x: 10, y: 10, width: 100, height: 100))
+}
+
+@Test func mouseUpWhileMovingEndsTheMove() {
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    m.mouseDown(at: CGPoint(x: 10, y: 10)); m.mouseDragged(to: CGPoint(x: 110, y: 110), shift: false)
+    m.beginMove(at: CGPoint(x: 110, y: 110))
+    m.mouseDragged(to: CGPoint(x: 120, y: 110), shift: false)
+    m.mouseUp(at: CGPoint(x: 120, y: 110))
+    #expect(!m.isMoving && !m.isDragging && m.rect == CGRect(x: 20, y: 10, width: 100, height: 100))
+}
+
+// Round 8: arrows nudge 1 pt, ⌥ makes it 10 pt; Shift resizes instead of moving.
+@Test func optionArrowNudgesTenPoints() {
+    #expect(SelectionModel.nudgeStep(option: false) == 1)
+    #expect(SelectionModel.nudgeStep(option: true) == 10)
+    var m = SelectionModel(bounds: CGRect(x: 0, y: 0, width: 500, height: 500))
+    dragged(&m, CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 110))
+    let step = SelectionModel.nudgeStep(option: true)
+    m.nudge(dx: step, dy: 0, resize: false); #expect(m.rect == CGRect(x: 20, y: 10, width: 100, height: 100))
+    m.nudge(dx: 0, dy: -step, resize: false); #expect(m.rect == CGRect(x: 20, y: 0, width: 100, height: 100))
+    m.nudge(dx: 0, dy: -step, resize: false); #expect(m.rect?.minY == 0)          // held at the edge
+    m.nudge(dx: step, dy: step, resize: true); #expect(m.rect == CGRect(x: 20, y: 0, width: 110, height: 110))
+    m.nudge(dx: -step, dy: 0, resize: true); #expect(m.rect?.width == 100)
+    for _ in 0..<40 { m.nudge(dx: step, dy: 0, resize: false) }
+    #expect(m.rect?.maxX == 500 && m.rect?.width == 100)
+}

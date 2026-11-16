@@ -10,8 +10,12 @@ final class LoupeLayer {
     static let zoomSide: CGFloat = 120
     static let labelHeight: CGFloat = 20
     static var size: CGSize { CGSize(width: zoomSide, height: zoomSide + labelHeight) }
+    /// Image pixels across the zoom (each `zoomSide / cells` points wide).
+    static let cells = 15
 
     private let zoom = CALayer()
+    /// Faint lines between the zoomed pixels. Static: built once per display scale, never per move.
+    private let grid = CAShapeLayer()
     private let centerBox = CALayer()
     private let centerRing = CALayer()
     let label = GlyphLabel(characters: "#0123456789ABCDEF", font: .monospacedSystemFont(ofSize: 11, weight: .medium),
@@ -33,8 +37,14 @@ final class LoupeLayer {
         zoom.actions = ["contentsRect": NSNull(), "contents": NSNull()]
         layer.addSublayer(zoom)
 
+        grid.frame = zoom.bounds
+        grid.actions = ["path": NSNull(), "lineWidth": NSNull()]
+        grid.fillColor = nil
+        grid.strokeColor = NSColor(white: 0.5, alpha: 0.3).cgColor
+        zoom.addSublayer(grid)
+
         // The centre pixel's box: white inside a dark ring, visible on light and dark pixels alike.
-        let cell = Self.zoomSide / 15
+        let cell = Self.zoomSide / CGFloat(Self.cells)
         centerBox.frame = CGRect(x: 7 * cell, y: Self.labelHeight + 7 * cell, width: cell, height: cell)
         centerBox.borderColor = NSColor.white.cgColor
         centerBox.borderWidth = 1
@@ -64,8 +74,17 @@ final class LoupeLayer {
 
     /// The display's scale (device pixels per point), for the hex label.
     func setScale(_ scale: CGFloat) {
+        guard scale != self.scale || grid.path == nil else { return }
         self.scale = scale
         label.setScale(scale)
+        let path = CGMutablePath(), side = Self.zoomSide
+        for v in OverlayGeometry.loupeGridLines(side: side, cells: Self.cells, scale: scale) {
+            path.move(to: CGPoint(x: v, y: 0)); path.addLine(to: CGPoint(x: v, y: side))
+            path.move(to: CGPoint(x: 0, y: v)); path.addLine(to: CGPoint(x: side, y: v))
+        }
+        grid.path = path
+        grid.lineWidth = 1 / scale
+        grid.contentsScale = scale
     }
 
     /// `pixel` is the cursor position in top-left image pixels.

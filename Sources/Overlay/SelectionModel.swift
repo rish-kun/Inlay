@@ -17,6 +17,13 @@ public struct SelectionModel: Sendable {
         case editing(Handle, start: CGPoint, original: CGRect)
     }
     private var drag: Drag?
+    /// Space held mid-drag: the last pointer position. The rect follows the pointer, size kept.
+    private var moveFrom: CGPoint?
+
+    /// A mouse button is down on this display.
+    public var isDragging: Bool { drag != nil }
+    /// Space is held mid-drag: the pointer moves the selection instead of resizing it.
+    public var isMoving: Bool { moveFrom != nil }
 
     public init(bounds: CGRect) {
         self.bounds = bounds
@@ -31,6 +38,11 @@ public struct SelectionModel: Sendable {
     }
 
     public mutating func mouseDragged(to p: CGPoint, shift: Bool) {
+        if let from = moveFrom {
+            move(by: p.x - from.x, p.y - from.y)
+            moveFrom = p
+            return
+        }
         switch drag {
         case .creating(let anchor):
             rect = creatingRect(anchor: anchor, to: clamp(p), square: shift)
@@ -47,7 +59,38 @@ public struct SelectionModel: Sendable {
             rect = nil
         }
         drag = nil
+        moveFrom = nil
     }
+
+    /// Space pressed while dragging, as in macOS's own screenshot tool: from here the pointer
+    /// moves the selection. Does nothing without a drag.
+    public mutating func beginMove(at p: CGPoint) {
+        guard drag != nil else { return }
+        moveFrom = p
+    }
+
+    /// Space released: back to resizing, from where the move left the selection.
+    public mutating func endMove(at p: CGPoint) {
+        guard moveFrom != nil else { return }
+        moveFrom = nil
+        if case .editing(let h, _, _) = drag, let rect { drag = .editing(h, start: p, original: rect) }
+    }
+
+    /// Moves the selection (or, before it's big enough to show, the drag's start) inside `bounds`.
+    private mutating func move(by dx: CGFloat, _ dy: CGFloat) {
+        guard case .creating(let anchor) = drag else {
+            if let r = rect { rect = shiftedInside(r.offsetBy(dx: dx, dy: dy)) }
+            return
+        }
+        guard let r = rect else { drag = .creating(anchor: clamp(CGPoint(x: anchor.x + dx, y: anchor.y + dy))); return }
+        let moved = shiftedInside(r.offsetBy(dx: dx, dy: dy))
+        rect = moved
+        // The anchor is one of the rect's corners: it moves exactly as far as the rect did.
+        drag = .creating(anchor: CGPoint(x: anchor.x + moved.minX - r.minX, y: anchor.y + moved.minY - r.minY))
+    }
+
+    /// Arrow-key step: 1 pt, or 10 pt with ⌥ held. (Shift makes the arrows resize instead of move.)
+    public static func nudgeStep(option: Bool) -> CGFloat { option ? 10 : 1 }
 
     /// Arrow-key nudge: moves the rect, or with `resize` grows/shrinks its size.
     public mutating func nudge(dx: CGFloat, dy: CGFloat, resize: Bool) {

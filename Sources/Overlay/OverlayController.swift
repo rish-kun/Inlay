@@ -38,6 +38,10 @@ public final class OverlayController {
         var windowList: [WindowCandidate] = []
         var hovered: WindowCandidate?
         var windowDownPoint: CGPoint?
+        /// The pointer's last position, local to the active display.
+        var lastPoint: CGPoint?
+        /// A mouse button is down (Space then moves the selection rather than switching modes).
+        var buttonDown = false
         let primaryHeight: CGFloat
         let presentsBeneath: Bool
 
@@ -96,6 +100,15 @@ public final class OverlayController {
         }
         handle(input, displayID: id)
     }
+
+    /// Self-test: a key going down (`up` false) or up on the active display, as if typed.
+    public func injectKeyForSelfTest(_ code: UInt16, flags: NSEvent.ModifierFlags = [], up: Bool = false) {
+        guard let id = session?.activeID else { return }
+        handle(up ? .keyUp(code: code) : .key(code: code, flags: flags, isRepeat: false), displayID: id)
+    }
+
+    /// Self-test: the window window mode would capture now, if any.
+    public var hoveredWindowForSelfTest: CGWindowID? { session?.hovered?.id }
     #endif
 
     // MARK: - Presenting
@@ -166,19 +179,23 @@ public final class OverlayController {
         guard let s = session, s.screens[id] != nil else { return }
         #if SNAPLINE_SELFTEST
         switch input {
-        case .down, .up, .key: FlowTrace.mark("overlay input \(input) on \(id)")
+        case .down, .up, .key, .keyUp: FlowTrace.mark("overlay input \(input) on \(id)")
         default: break
         }
         #endif
         switch input {
         case .moved(let p):
             focus(id, in: s)
+            s.lastPoint = p
             if s.mode == .window { hover(p, on: id, in: s) }
             moveLoupe(to: p, on: id, in: s)
         case .down(let p):
             focus(id, in: s)
+            s.lastPoint = p
+            s.buttonDown = true
             if s.mode == .window {
                 s.windowDownPoint = p
+                hover(p, on: id, in: s)   // the window clicked, even if the pointer never moved
             } else {
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: p)
@@ -192,6 +209,7 @@ public final class OverlayController {
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: start)
             }
+            s.lastPoint = p
             guard s.mode == .area else { return }
             s.screens[id]!.selection.mouseDragged(to: p, shift: shift)
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -199,35 +217,57 @@ public final class OverlayController {
             moveLoupe(to: p, on: id, in: s)
             CATransaction.commit()
         case .up(let p):
+            s.buttonDown = false
+            s.lastPoint = p
             if s.mode == .window {
                 s.windowDownPoint = nil
+                hover(p, on: id, in: s)
                 if let w = s.hovered { finish(.window(w.id)) }
                 return
             }
             s.screens[id]!.selection.mouseUp(at: p)
             if let rect = s.screens[id]!.selection.rect { finishArea(id, rect: rect, end: p, in: s) } else { refresh(id, in: s) }
-        case .key(let code, let flags):
-            key(code, flags: flags, in: s)
+        case .key(let code, let flags, let isRepeat):
+            key(code, flags: flags, isRepeat: isRepeat, in: s)
+        case .keyUp(let code):
+            if code == 49, let id = s.activeID, s.screens[id]?.selection.isMoving == true, let p = s.lastPoint {
+                s.screens[id]!.selection.endMove(at: p)   // Space released: resizing again
+            }
         }
     }
 
-    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags, in s: Session) {
+    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
         guard let id = s.activeID else { return }
         switch code {
         case 53: finish(.cancelled)                                     // Esc
         case 36, 76:                                                     // Return, Enter
-            if s.mode == .window, let w = s.hovered { finish(.window(w.id)) }
+            if s.mode == .window {
+                if let w = s.hovered ?? s.lastPoint.flatMap({ hitTest($0, on: id, in: s) }) { finish(.window(w.id)) }
+            }
             else if let rect = s.screens[id]?.selection.rect, let frame = s.screens[id]?.display.appKitFrame {
                 let mouse = NSEvent.mouseLocation
                 finishArea(id, rect: rect, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s)
             }
         case 49:                                                         // Space
+            guard !isRepeat else { return }
+            if s.buttonDown {
+                // Mid-drag, Space moves the selection while it's held (as macOS's own tool does);
+                // it never switches modes with a button down.
+                if s.mode == .area, let p = s.lastPoint { s.screens[id]?.selection.beginMove(at: p) }
+                return
+            }
             s.mode = s.mode == .area ? .window : .area
             s.hovered = nil
-            if s.mode == .window && s.windowList.isEmpty { s.windowList = WindowHitTester.candidates() }
+            if s.mode == .window {
+                if s.windowList.isEmpty { s.windowList = WindowHitTester.candidates() }
+                // Highlight what's under the pointer now, not after it next moves.
+                if let p = s.lastPoint { s.hovered = hitTest(p, on: id, in: s) }
+            }
+            setCursor(in: s)
             for other in s.screens.keys { refresh(other, in: s) }
         case 123, 124, 125, 126:                                         // ← → ↓ ↑
-            let step: CGFloat = 1
+            // 1 pt, or 10 pt with ⌥; Shift resizes (the right or top edge) instead of moving.
+            let step = SelectionModel.nudgeStep(option: flags.contains(.option))
             let (dx, dy): (CGFloat, CGFloat) = code == 123 ? (-step, 0) : code == 124 ? (step, 0) : code == 125 ? (0, -step) : (0, step)
             s.screens[id]?.selection.nudge(dx: dx, dy: dy, resize: flags.contains(.shift))
             refresh(id, in: s)
@@ -249,11 +289,14 @@ public final class OverlayController {
         }
     }
 
+    private func hitTest(_ p: CGPoint, on id: CGDirectDisplayID, in s: Session) -> WindowCandidate? {
+        guard let screen = s.screens[id] else { return nil }
+        let cg = OverlayGeometry.cgPoint(local: p, displayFrame: screen.display.appKitFrame, primaryHeight: s.primaryHeight)
+        return WindowHitTester.window(at: cg, in: s.windowList, excludingPID: getpid())
+    }
+
     private func hover(_ p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
-        guard let screen = s.screens[id] else { return }
-        let frame = screen.display.appKitFrame
-        let cg = CGPoint(x: p.x + frame.minX, y: s.primaryHeight - (p.y + frame.minY))
-        let w = WindowHitTester.window(at: cg, in: s.windowList, excludingPID: getpid())
+        let w = hitTest(p, on: id, in: s)
         guard w != s.hovered else { return }
         s.hovered = w
         for other in s.screens.keys { refresh(other, in: s) }
@@ -290,7 +333,12 @@ public final class OverlayController {
         } else {
             let rect = screen.selection.rect
             let px = rect.map { ScreenGeometry.pixelRect(forLocal: $0, in: screen.display).size }
-            entry.layers.update(bounds: screen.bounds, selection: rect, pixelSize: px, highlight: false)
+            // The size label sits by the corner under the pointer, clear of the loupe beside it.
+            let cursor = id == s.activeID ? s.lastPoint : nil
+            let safeTop = screen.display.safeTopInset
+            let loupe = cursor.map { OverlayGeometry.loupeFrame(cursor: $0, size: LoupeLayer.size, bounds: screen.bounds, safeTop: safeTop) }
+            entry.layers.update(bounds: screen.bounds, selection: rect, pixelSize: px, highlight: false,
+                                cursor: cursor, safeTop: safeTop, avoid: loupe)
         }
     }
 
