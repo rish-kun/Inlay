@@ -17,6 +17,7 @@ final class StatusMenu {
         var openFromClipboard: () -> Void
         var showSettings: () -> Void
         var restorePrevious: () -> Void = {}
+        var clearHistory: () -> Void = {}
     }
 
     init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
@@ -61,6 +62,7 @@ final class StatusMenu {
             .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
             .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },
             .item(title: "Restore Previous Capture", shortcut: nil, checked: nil) { [weak self] in self?.commands.restorePrevious() },
+            .item(title: "Clear Capture History", shortcut: nil, checked: nil) { [weak self] in self?.commands.clearHistory() },
             .separator,
             .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },
             .item(title: "Launch at Login", shortcut: nil, checked: settings.launchAtLogin) { [weak self] in

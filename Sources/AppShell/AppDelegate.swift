@@ -28,8 +28,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator?.hotkeys = hotkeys
         #if !SNAPLINE_SELFTEST
         // Self-test builds capture the real screen: they never keep captures.
-        coordinator?.history = CaptureHistory(directory: CaptureHistory.standardDirectory)
+        let history = CaptureHistory(directory: CaptureHistory.standardDirectory)
+        coordinator?.history = history
+        // Expired captures go at launch; with the setting off, any left from before go too.
+        if settings.keepCaptureHistory { history.prune() } else { history.removeAll() }
         #endif
+        SettingsWindowController.clearCaptureHistory = { [weak self] in self?.coordinator?.clearCaptureHistory() }
         ThumbnailPanel.prepare()
         // The card never takes key focus; it holds Return and Esc as hot keys while it wants them.
         ThumbnailPanel.keyGrab = ThumbnailKeyGrab(
@@ -62,6 +66,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             OnboardingWindow.show()
         }
+    }
+
+    /// Open editors keep what they show for Restore Previous Capture, as they would on close.
+    public func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.keepOpenEditorsForQuit()
     }
 
     /// Reopening the app (e.g. from Finder) with the menu-bar icon hidden opens Settings.
@@ -127,7 +136,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                     openFile: { [weak self] in self?.openImageFile(nil) },
                                                     openFromClipboard: { [weak self] in self?.openFromClipboard(nil) },
                                                     showSettings: { [weak self] in self?.showSettings(nil) },
-                                                    restorePrevious: { [weak self] in self?.coordinator?.restorePreviousCapture() }))
+                                                    restorePrevious: { [weak self] in self?.coordinator?.restorePreviousCapture() },
+                                                    clearHistory: { [weak self] in
+                                                        self?.coordinator?.clearCaptureHistory()
+                                                        Toast.show("Capture history cleared")
+                                                    }))
         }
     }
 

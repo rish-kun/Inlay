@@ -371,8 +371,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     isolated deinit { removeObservers() }
 
     /// Opens the window hugging the image at 100% (scaled to fit when it doesn't), centred on
-    /// the screen under the cursor; see `EditorWindowSizing`.
-    public func show() {
+    /// the screen under the cursor; see `EditorWindowSizing`. A restored capture passes the frame
+    /// its window last had, used while it still lies on a screen.
+    public func show(restoringFrame saved: CGRect? = nil) {
         guard let window else { return }
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
@@ -380,7 +381,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateInfo()
         // At least as wide as the toolbar needs to show this image's size beside the zoom.
         let minSize = CGSize(width: max(window.minSize.width, topBar.compactWidth), height: window.minSize.height)
-        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible, minSize: minSize)
+        var layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: chrome, visibleFrame: visible, minSize: minSize)
+        if let frame = saved.flatMap({ EditorWindowSizing.restored($0, minSize: minSize, visibleFrames: NSScreen.screens.map(\.visibleFrame)) }) {
+            userResized = frame.size != layout.frame.size
+            layout = .init(frame: frame, magnification: EditorWindowSizing.zoomToShow(canvas.bounds.size, width: frame.width,
+                                                                                      maxHeight: frame.height, chromeHeight: chrome))
+        }
         window.setFrame(layout.frame, display: false)
         topBar.fit(width: layout.frame.width)
         scrollView.magnification = layout.magnification

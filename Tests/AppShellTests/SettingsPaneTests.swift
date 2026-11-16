@@ -89,3 +89,17 @@ import Testing
     let actions = HotkeysSettingsPane.actions.map(\.0)
     #expect(actions.contains(.ocr) && actions.contains(.scrolling) && actions.contains(.scrollingUp) && actions.contains(.manualScrolling))
 }
+
+@Test @MainActor func advancedPaneKeepsOrClearsCaptureHistory() {
+    let s = freshSettings()
+    var cleared = 0
+    let pane = AdvancedSettingsPane(settings: s, clearHistory: { cleared += 1 })
+    #expect(pane.keepHistory.isOn && s.keepCaptureHistory)
+    pane.clearHistory.performPress()
+    #expect(cleared == 1 && s.keepCaptureHistory)
+    // Turning it off forgets what's kept; turning it back on clears nothing.
+    pane.keepHistory.performPress()
+    #expect(!s.keepCaptureHistory && cleared == 2)
+    pane.keepHistory.performPress()
+    #expect(s.keepCaptureHistory && cleared == 2)
+}
