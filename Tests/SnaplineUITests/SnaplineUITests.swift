@@ -278,6 +278,68 @@ private final class KeylessWindow: NSWindow {
     editor.close()
 }
 
+@Test @MainActor func aMenuBarPopoverOpenedWhileAnotherAppIsActiveTakesTheKeyboardItself() {
+    _ = NSApplication.shared
+    let bar = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 30, height: 22), styleMask: [.borderless], backing: .buffered, defer: true)
+    bar.isReleasedWhenClosed = false
+    let button = NSView(frame: bar.contentView!.bounds)
+    bar.contentView!.addSubview(button)
+    func key(_ code: UInt16) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    var fired: [String] = []
+    let popover = SLPopover()
+    popover.isAppActive = { false }                    // another app is frontmost, and stays so
+    let menu = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) { fired.append("a") },
+                                  .item(title: "B", shortcut: nil, checked: nil) { fired.append("b") }])
+    menu.onActivate = { popover.close() }
+    popover.show(content: menu, relativeTo: button)
+    // Its own panel takes the keyboard, as a menu does, without activating Snapline; that panel
+    // resigning key is one more way for it to close.
+    let panel = popover.window!
+    #expect(panel.canBecomeKey && panel.isKeyWindow && popover.installedHooks == 5)
+    #expect(popover.keyDown(key(125)) == nil && popover.keyDown(key(125)) == nil && menu.highlightedRow == 1)
+    #expect(popover.keyDown(key(36)) == nil && fired == ["b"] && !popover.isShown && popover.installedHooks == 0)
+    // Opened again: Esc closes it; and a click in the other app (its panel resigning key) does too.
+    popover.show(content: menu, relativeTo: button)
+    #expect(popover.keyDown(key(53)) == nil && !popover.isShown)
+    popover.show(content: menu, relativeTo: button)
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: popover.window!)
+    #expect(!popover.isShown && popover.installedHooks == 0 && fired == ["b"])
+    bar.close()
+}
+
+@Test @MainActor func dropdownListTakesArrowsReturnAndEscThroughItsPopover() {
+    _ = NSApplication.shared
+    // A parent that can't be key, with Snapline active, so the popover takes keys without a key window.
+    let window = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let d = SLDropdown(options: ["PNG", "JPEG", "HEIC"], selected: 1)
+    d.frame = CGRect(x: 10, y: 10, width: 120, height: 26)
+    window.contentView!.addSubview(d)
+    d.popover.isAppActive = { true }
+    var got: [Int] = []
+    d.onChange = { got.append($0) }
+    func key(_ code: UInt16) -> NSEvent? {
+        d.popover.keyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                           characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+    }
+    d.performPress()
+    #expect(d.popover.isShown)
+    #expect(key(36) != nil && d.popover.isShown)       // Return with nothing highlighted goes on
+    #expect(key(0) != nil)                             // other keys pass through
+    #expect(key(126) == nil && key(126) == nil && key(126) == nil)   // starts on the checked row, stops at the top
+    #expect(key(125) == nil && key(125) == nil && key(125) == nil)   // and at the bottom
+    #expect(key(36) == nil && !d.popover.isShown && got == [2] && d.title == "HEIC")
+    // Space picks too; Esc closes without changing anything.
+    d.performPress()
+    #expect(key(126) == nil && key(126) == nil && key(49) == nil && !d.popover.isShown && got == [2, 1])
+    d.performPress()
+    #expect(key(125) == nil && key(53) == nil && !d.popover.isShown && got == [2, 1] && d.selectedIndex == 1)
+    window.close()
+}
+
 @Test @MainActor func sliderReportsFinalOnMouseUp() {
     let s = SLSlider(value: 10, range: 0...100)
     s.frame = NSRect(x: 0, y: 0, width: 116, height: 24)

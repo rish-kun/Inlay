@@ -7,7 +7,8 @@ public final class SLDropdown: SLControl {
     public var onChange: ((Int) -> Void)?
     public var title: String { options.indices.contains(selectedIndex) ? options[selectedIndex] : "" }
 
-    private let popover = SLPopover()
+    /// Internal for tests.
+    let popover = SLPopover()
 
     public init(options: [String], selected: Int = 0) {
         self.options = options
@@ -59,13 +60,15 @@ public final class SLDropdown: SLControl {
     }
 }
 
-/// The list shown by `SLDropdown`.
-final class SLMenuList: NSView {
+/// The list shown by `SLDropdown`. Its popover hands it the arrow keys (move the highlight, which
+/// starts on the checked row), Return and Space (pick); Esc closes the popover, as in `SLMenuPanel`.
+final class SLMenuList: NSView, SLPopoverKeyHandling {
     var onPick: ((Int) -> Void)?
     private let options: [String]
     private let selected: Int
     private let rowHeight: CGFloat = 22
-    private var hover: Int?
+    /// The highlighted row, from the pointer or the arrow keys.
+    private(set) var highlighted: Int?
     private let width: CGFloat
 
     init(options: [String], selected: Int, width: CGFloat) {
@@ -87,15 +90,40 @@ final class SLMenuList: NSView {
         return options.indices.contains(i) && p.x >= 0 && p.x <= bounds.width ? i : nil
     }
 
-    override func mouseMoved(with e: NSEvent) { hover = row(at: convert(e.locationInWindow, from: nil)); needsDisplay = true }
-    override func mouseExited(with e: NSEvent) { hover = nil; needsDisplay = true }
+    override func mouseMoved(with e: NSEvent) { setHighlight(row(at: convert(e.locationInWindow, from: nil))) }
+    override func mouseExited(with e: NSEvent) { setHighlight(nil) }
     override func mouseUp(with e: NSEvent) { if let i = row(at: convert(e.locationInWindow, from: nil)) { onPick?(i) } }
+
+    /// Moves the highlight `step` rows down (up when negative), stopping at the ends; with nothing
+    /// highlighted, the first press lands on the checked row.
+    func moveHighlight(_ step: Int) {
+        guard !options.isEmpty else { return }
+        setHighlight(highlighted.map { min(max($0 + step, 0), options.count - 1) } ?? selected)
+    }
+
+    func popoverKeyDown(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case 125: moveHighlight(1)                       // ↓
+        case 126: moveHighlight(-1)                      // ↑
+        case 36, 76, 49:                                 // Return, Enter, Space
+            guard let h = highlighted else { return false }
+            onPick?(h)
+        default: return false
+        }
+        return true
+    }
+
+    private func setHighlight(_ i: Int?) {
+        guard i != highlighted else { return }
+        highlighted = i
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: SLTheme.label]
         for (i, o) in options.enumerated() {
             let r = CGRect(x: 0, y: CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight)
-            if hover == i {
+            if highlighted == i {
                 SLTheme.controlHover.setFill()
                 NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
             }

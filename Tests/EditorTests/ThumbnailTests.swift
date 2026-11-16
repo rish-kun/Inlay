@@ -54,7 +54,7 @@ private let card = CGSize(width: 202, height: 180)
     let wide = ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260))
     let tall = ThumbnailView.cardSize(forImage: CGSize(width: 700, height: 2600))
     #expect(wide.width == 202 && tall.width == 202)
-    #expect(wide.height == 8 + 72 + 46 && tall.height == 8 + 160 + 46)
+    #expect(wide.height == 8 + 72 + 50 && tall.height == 8 + 160 + 50)
     // Tall: full well height, centred, narrower than the well (aspect-fit, not cropped).
     let well = ThumbnailView.wellRect(cardSize: tall)
     let fit = ThumbnailView.fittedRect(forImage: CGSize(width: 700, height: 2600), in: well)
@@ -221,22 +221,41 @@ private let card = CGSize(width: 202, height: 180)
     #expect(got.isEmpty)
 }
 
-@MainActor @Test func keycapsSitInTheButtonRowOffTheImage() {
+@MainActor @Test func buttonsSpreadEvenlyAcrossTheCardAsInShottr() {
+    let (view, _) = makeView()
+    let buttons = view.subviews.compactMap { $0 as? SLIconButton }.filter { $0 !== view.closeBadge }.map(\.frame)
+    #expect(buttons.count == 5)
+    // A 32 pt pitch, centred: Edit and Pin the same distance from the card's edges.
+    #expect(zip(buttons, buttons.dropFirst()).allSatisfy { $1.midX - $0.midX == ThumbnailView.buttonPitch })
+    #expect(buttons[0].minX == view.bounds.maxX - buttons[4].maxX && buttons[2].midX == view.bounds.midX)
+    #expect(buttons.allSatisfy { $0.minY == ThumbnailView.buttonY && $0.height == ThumbnailView.buttonSide })
+}
+
+@MainActor @Test func keycapsSitInAStripUnderTheImageAndNeverMoveTheRow() {
     let (view, _) = makeView()
     let well = ThumbnailView.wellRect(cardSize: view.bounds.size)
+    let buttonViews = view.subviews.compactMap { $0 as? SLIconButton }.filter { $0 !== view.closeBadge }
+    let rowBefore = buttonViews.map(\.frame)
     // They start hidden; the panel shows them while Return and Esc are the card's.
     #expect(!view.isKeyHintShown)
     view.showKeyHint(true, animated: false)
     #expect(view.isKeyHintShown)
-    let buttons = view.subviews.compactMap { $0 as? SLIconButton }.filter { $0 !== view.closeBadge }.map(\.frame)
+    let buttons = buttonViews.map(\.frame)
     for cap in [view.returnCap, view.escCap] {
-        #expect(view.bounds.contains(cap.frame) && !cap.frame.intersects(well) && cap.frame.maxY <= ThumbnailView.buttonRow)
-        #expect(buttons.allSatisfy { !$0.intersects(cap.frame) })
+        // On the card's chrome between the image and the buttons, clear of both.
+        #expect(view.bounds.contains(cap.frame) && cap.frame.maxY == well.minY - ThumbnailView.hintGap)
+        #expect(buttons.allSatisfy { !$0.intersects(cap.frame) && $0.maxY <= cap.frame.minY })
     }
-    // ↩ just before Edit, esc just after the last button, flush with the well's edges.
-    #expect(view.returnCap.frame.maxX < buttons[0].minX && view.escCap.frame.minX > buttons[4].maxX)
+    // "↩ Edit" from the well's left edge; "Close esc" out to its right edge, the esc cap outermost,
+    // past Pin's icon, and labelled, so it can't pass for Pin's key.
     #expect(view.returnCap.frame.minX == well.minX && view.escCap.frame.maxX == well.maxX)
-    #expect(view.returnCap.frame.size == view.escCap.frame.size)
+    #expect(view.returnCap.caption == "Edit" && view.escCap.caption == "Close")
+    let escKey = view.escCap.capFrame.offsetBy(dx: view.escCap.frame.minX, dy: view.escCap.frame.minY)
+    #expect(escKey.maxX == well.maxX && escKey.minX >= buttons[4].midX + ThumbnailView.buttonIconSide / 2)
+    #expect(view.returnCap.capFrame.minX == 0 && view.returnCap.frame.maxX < view.escCap.frame.minX)
+    // Showing and hiding the hint leaves the row where it was.
+    view.showKeyHint(false, animated: false)
+    #expect(buttonViews.map(\.frame) == rowBefore && buttons == rowBefore)
 }
 
 @MainActor @Test func dismissForgetsAPress() {
@@ -390,6 +409,28 @@ private let claimWatches: Set<ThumbnailKeyClaim.Watch> = [.outsideClicks, .ownCl
     #expect(card.installedWatches == claimWatches && ThumbnailPanel.currentView!.isKeyHintShown)
     ThumbnailPanel.dismiss()
     #expect(keys.held.isEmpty && card.installedWatches.isEmpty)
+}
+
+@MainActor @Test func aReplacedCompletionBlockStillInstallsTheMonitorsOnce() {
+    // Stands in for the run-loop observer that runs just after the turn's commit.
+    let original = ThumbnailPanel.afterCommit
+    var afterCommit: [@MainActor () -> Void] = []
+    ThumbnailPanel.afterCommit = { afterCommit.append($0) }
+    let keys = FakeHotKeys(), clock = ManualClock()
+    let card = showCard(clock, keys: keys)
+    defer { resetCard(); ThumbnailPanel.afterCommit = original }
+    // Code later in the same turn sets its own completion block, replacing the card's.
+    CATransaction.setCompletionBlock {}
+    #expect(afterCommit.count == 1 && card.installedWatches.isEmpty && !ThumbnailPanel.currentView!.isKeyHintShown)
+    // The turn's commit: the backstop installs them all the same.
+    afterCommit.forEach { $0() }
+    #expect(card.installedWatches == claimWatches && ThumbnailPanel.currentView!.isKeyHintShown)
+    // Only once: after the claim is over, a late call (the completion block, or the backstop) puts nothing back.
+    clock.advance(ThumbnailKeyClaim.shortClaim)
+    #expect(card.installedWatches.isEmpty && !card.holdsKeys)
+    card.firstFrameDone()
+    afterCommit.forEach { $0() }
+    #expect(card.installedWatches.isEmpty && !card.holdsKeys && !ThumbnailPanel.currentView!.isKeyHintShown)
 }
 
 @MainActor @Test func theShortClaimTimesOutAndLeavesNothingRunning() {

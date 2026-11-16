@@ -63,7 +63,7 @@ extension AppDelegate {
                 if let win = editor.window {
                     note("editor-\(name) image=\(w)x\(h)px frame=\(win.frame) content=\(win.contentLayoutRect.size) "
                          + "onscreen=\(screen.visibleFrame.contains(win.frame)) \(editor.uxSummary)\(extraNote)")
-                    if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true) {
+                    if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false) {
                         write(shot, "editor-\(name).png")
                     }
                     if name == "narrow" {
@@ -75,7 +75,7 @@ extension AppDelegate {
                         try? await Task.sleep(for: .milliseconds(300))
                         if let menu = win.childWindows?.first {
                             note("overflow-menu frame=\(menu.frame)")
-                            if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false) {
+                            if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false, showsCursor: false) {
                                 write(shot, "editor-overflow.png")
                             }
                         }
@@ -101,7 +101,7 @@ extension AppDelegate {
                 ("thumbnail-ultratall", CGPoint(x: vf.midX, y: vf.midY), 200, 4000),
                 ("thumbnail-sliver", CGPoint(x: vf.midX, y: vf.midY), 6000, 100),
                 ("thumbnail-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
-                // Return and Esc claimed: the ↩ and esc keycaps in the button row; and a button's
+                // Return and Esc claimed: the "↩ Edit" and "Close esc" legends over the row; and a button's
                 // tooltip, in its own window under the card, or beside a card on the screen's bottom edge.
                 ("thumbnail-keyhint", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
@@ -134,7 +134,7 @@ extension AppDelegate {
                 note("\(name) image=\(w)x\(h)px end=\(end.map { "\($0)" } ?? "none") frame=\(f) \(onScreen)\(pointer) key=\(thumb.isKeyWindow) "
                      + "shown=\(ThumbnailPanel.imageFrameForSelfTest.map { "\($0)" } ?? "-") preview=\(preview) "
                      + "key-hint=\(ThumbnailPanel.keyHintShownForSelfTest)\(tipNote)")
-                if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false) {
+                if let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false, showsCursor: false) {
                     note("  \(name).png \(t.width)x\(t.height)px")
                     write(t, "\(name).png")
                 }
@@ -144,7 +144,7 @@ extension AppDelegate {
             let overlay = OverlayController.mockWindow(image: Self.mockUI(width: 1686, height: 970), scale: scale, on: screen)
             try? await Task.sleep(for: .milliseconds(400))
             note("overlay frame=\(overlay.frame)")
-            if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true) { write(o, "overlay.png") }
+            if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true, showsCursor: false) { write(o, "overlay.png") }
             overlay.close()
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)

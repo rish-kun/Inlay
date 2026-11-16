@@ -57,9 +57,6 @@ public final class SLTip: SLFadeView {
         NSSize(width: ceil((text as NSString).size(withAttributes: Self.attributes).width) + 14, height: Self.height)
     }
 
-    /// Resizes to fit the text.
-    public func sizeToFit() { setFrameSize(intrinsicContentSize) }
-
     public override func draw(_ dirtyRect: NSRect) {
         NSColor(white: 0, alpha: 0.72).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
@@ -68,29 +65,47 @@ public final class SLTip: SLFadeView {
     }
 }
 
-/// A key legend drawn as a small keycap: a drawn icon (↩) or a short word (esc).
+/// A key legend: a small keycap holding a drawn icon (↩) or a short word (esc), and optionally a
+/// caption beside it, in quieter text, saying what the key does.
 public final class SLKeycap: SLFadeView {
     public enum Label { case icon(SLIcon), text(String) }
     public let label: Label
-    public static let height: CGFloat = 14
-    private static let textAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.5, weight: .semibold),
-                                                                        .foregroundColor: NSColor(white: 1, alpha: 0.62)]
-    private static let iconSide: CGFloat = 9
+    public let caption: String?
+    /// The caption comes before the cap (a legend at a right-hand edge, cap outermost).
+    public let captionLeads: Bool
+    public static let height: CGFloat = 12
+    private static let ink = NSColor(white: 1, alpha: 0.62)
+    private static let textAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5, weight: .semibold),
+                                                                        .foregroundColor: ink]
+    private static let captionAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium),
+                                                                           .foregroundColor: NSColor(white: 1, alpha: 0.5)]
+    private static let iconSide: CGFloat = 8
+    private static let captionGap: CGFloat = 4
+    /// The cap's own width, without the caption.
+    private let capWidth: CGFloat
 
-    public init(_ label: Label) {
+    public init(_ label: Label, caption: String? = nil, captionLeads: Bool = false) {
         self.label = label
-        super.init(frame: .zero)
-        let width: CGFloat = switch label {
+        self.caption = caption
+        self.captionLeads = captionLeads
+        capWidth = switch label {
         case .icon: Self.height
-        case .text(let t): ceil((t as NSString).size(withAttributes: Self.textAttributes).width) + 8
+        case .text(let t): ceil((t as NSString).size(withAttributes: Self.textAttributes).width) + 6
         }
-        setFrameSize(NSSize(width: width, height: Self.height))
+        let captionWidth = caption.map { ceil(($0 as NSString).size(withAttributes: Self.captionAttributes).width) + Self.captionGap } ?? 0
+        super.init(frame: NSRect(x: 0, y: 0, width: capWidth + captionWidth, height: Self.height))
     }
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Where the cap sits in the view.
+    public var capFrame: CGRect {
+        CGRect(x: captionLeads ? bounds.width - capWidth : 0, y: 0, width: capWidth, height: bounds.height)
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
-        let cap = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
+        let capRect = capFrame
+        let cap = NSBezierPath(roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
         NSColor(white: 1, alpha: 0.07).setFill()
         cap.fill()
         NSColor(white: 1, alpha: 0.26).setStroke()
@@ -98,14 +113,20 @@ public final class SLKeycap: SLFadeView {
         cap.stroke()
         switch label {
         case .icon(let icon):
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-            let side = Self.iconSide
-            icon.draw(in: CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side),
-                      color: NSColor(white: 1, alpha: 0.62), context: ctx)
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                let side = Self.iconSide
+                icon.draw(in: CGRect(x: capRect.midX - side / 2, y: capRect.midY - side / 2, width: side, height: side),
+                          color: Self.ink, context: ctx)
+            }
         case .text(let t):
             let s = (t as NSString).size(withAttributes: Self.textAttributes)
-            (t as NSString).draw(at: NSPoint(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2 + 0.5),
+            (t as NSString).draw(at: NSPoint(x: capRect.midX - s.width / 2, y: (bounds.height - s.height) / 2 + 0.5),
                                  withAttributes: Self.textAttributes)
+        }
+        if let caption {
+            let s = (caption as NSString).size(withAttributes: Self.captionAttributes)
+            let x = captionLeads ? capRect.minX - Self.captionGap - s.width : capRect.maxX + Self.captionGap
+            (caption as NSString).draw(at: NSPoint(x: x, y: (bounds.height - s.height) / 2), withAttributes: Self.captionAttributes)
         }
     }
 }

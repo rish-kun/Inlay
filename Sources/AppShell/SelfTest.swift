@@ -260,14 +260,14 @@ extension AppDelegate {
             }
             try? await Task.sleep(for: .milliseconds(900))
             guard let id = editor.window.map({ CGWindowID($0.windowNumber) }),
-                  let shot = try? await capture.captureWindow(id: id, ignoreShadow: true),
+                  let shot = try? await capture.captureWindow(id: id, ignoreShadow: true, showsCursor: false),
                   let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
             try? data.write(to: url)
             print("wrote \(url.path) \(shot.width)x\(shot.height)")
             // The same editor with a backdrop, through the Backdrop tool.
             editor.currentTool = .backdrop
             try? await Task.sleep(for: .milliseconds(700))
-            if let b = try? await capture.captureWindow(id: id, ignoreShadow: true),
+            if let b = try? await capture.captureWindow(id: id, ignoreShadow: true, showsCursor: false),
                let d = try? ImageEncoder.encode(b, as: .png, downscaleTo1x: false, scale: 1) {
                 try? d.write(to: url.deletingLastPathComponent().appending(path: "backdrop-snapshot.png"))
                 print("wrote backdrop-snapshot.png")
@@ -277,7 +277,7 @@ extension AppDelegate {
                                 actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
             try? await Task.sleep(for: .milliseconds(500))
             if let thumb = NSApp.windows.first(where: { $0.isVisible && $0 is NSPanel && $0.level == .floating }),
-               let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false),
+               let t = try? await capture.captureWindow(id: CGWindowID(thumb.windowNumber), ignoreShadow: false, showsCursor: false),
                let d = try? ImageEncoder.encode(t, as: .png, downscaleTo1x: false, scale: 1) {
                 try? d.write(to: url.deletingLastPathComponent().appending(path: "thumbnail-snapshot.png"))
                 print("wrote thumbnail-snapshot.png")
@@ -289,7 +289,7 @@ extension AppDelegate {
                 let pin = PinManager.shared.pin(ImageCopy.region(part, pixelRect: CGRect(x: 0, y: 0, width: 1000, height: 640)) ?? part,
                                                 scale: display.scale, actions: PinActions(edit: { _, _ in }, fileName: { "x" }))
                 try? await Task.sleep(for: .milliseconds(500))
-                if let w = pin.window, let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: false),
+                if let w = pin.window, let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: false, showsCursor: false),
                    let d = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) {
                     try? d.write(to: url.deletingLastPathComponent().appending(path: "pin-snapshot.png"))
                     print("wrote pin-snapshot.png \(shot.width)x\(shot.height)")
@@ -344,7 +344,7 @@ extension AppDelegate {
                 SettingsWindowController.selectTabForSelfTest(tab)
                 try? await Task.sleep(for: .milliseconds(700))
                 guard let w = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
-                      let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: true),
+                      let shot = try? await capture.captureWindow(id: CGWindowID(w.windowNumber), ignoreShadow: true, showsCursor: false),
                       let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
                 try? data.write(to: dir.appending(path: "settings-\(tab).png"))
             }

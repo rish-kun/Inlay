@@ -48,7 +48,7 @@ public actor CaptureService {
         return try await screenshot(rect: cgRect, config: config)
     }
 
-    public func captureWindow(id: CGWindowID, ignoreShadow: Bool) async throws(CaptureError) -> CGImage {
+    public func captureWindow(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CGImage {
         let window: SCWindow
         do {
             // Always fresh: a cached list would carry stale frames for a window that was just resized.
@@ -66,6 +66,7 @@ public actor CaptureService {
         config.width = Int((filter.contentRect.width * scale).rounded())
         config.height = Int((filter.contentRect.height * scale).rounded())
         config.ignoreShadows = ignoreShadow
+        config.showsCursor = showsCursor
         config.dynamicRange = .sdr
         config.displayIntent = .canonical
         do {

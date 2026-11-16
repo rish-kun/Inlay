@@ -34,6 +34,8 @@ public final class SLPopover {
     public var isShown: Bool { panel != nil }
     /// Event monitors and observers currently installed (for tests).
     var installedHooks: Int { monitors.count + parentObservers.count }
+    /// The popover's window while shown (for tests).
+    var window: NSWindow? { panel }
 
     public init() {}
 

@@ -82,7 +82,7 @@ public final class CaptureCoordinator {
                     Toast.show("No active window to capture")
                     return
                 }
-                let img = try await windowImage(w.id)
+                let img = try await windowImage(w.id, kind: kind)
                 await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: kind)
             case .repeatArea:
                 guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
@@ -115,7 +115,7 @@ public final class CaptureCoordinator {
             settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
         case .window(let id):
             do {
-                let img = try await windowImage(id)
+                let img = try await windowImage(id, kind: .anyWindow)
                 await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: .anyWindow)
             } catch {
                 handle(error)
@@ -163,9 +163,10 @@ public final class CaptureCoordinator {
 
     /// A window capture on the chosen background: transparent or trimmed as captured, or
     /// composed over the desktop picture or a solid colour (Shottr's window backgrounds).
-    private func windowImage(_ id: CGWindowID) async throws(CaptureError) -> CGImage {
+    private func windowImage(_ id: CGWindowID, kind: CaptureKind) async throws(CaptureError) -> CGImage {
         let bg = settings.windowBackground
-        let img = try await capture.captureWindow(id: id, ignoreShadow: bg == .trimShadow)
+        let img = try await capture.captureWindow(id: id, ignoreShadow: bg == .trimShadow,
+                                                  showsCursor: Self.showsCursor(settings.captureCursor, kind: kind))
         let solid = RGBA8(hex: settings.windowSolidColor) ?? RGBA8(r: 0xE9, g: 0xE9, b: 0xEB, a: 255)
         switch bg {
         case .solid:

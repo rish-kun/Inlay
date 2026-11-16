@@ -86,6 +86,14 @@ public final class ThumbnailPanel {
     static var clock = ThumbnailClock.system
     /// Whether Snapline has Accessibility access (tests replace it).
     static var accessibilityTrusted: () -> Bool = { AXIsProcessTrusted() }
+    /// Runs an action once, just after this run-loop turn's Core Animation commit: an observer
+    /// ordered after Core Animation's own (2000000), which nothing else can replace (tests replace it).
+    static var afterCommit: (@escaping @MainActor () -> Void) -> Void = { action in
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.beforeWaiting, .exit]).rawValue, false, 2_000_001) { _, _ in
+            MainActor.assumeIsolated(action)
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
     /// Return, keypad Enter and Esc.
     static let keyCodes: [UInt16] = [36, 76, 53]
 
@@ -232,18 +240,20 @@ public final class ThumbnailPanel {
         FlowTrace.mark("thumbnail preview in")
         #endif
         // Runs once the transaction holding the card's first frame has gone to the render server.
-        CATransaction.setCompletionBlock { [weak self] in
-            #if SNAPLINE_SELFTEST
-            FlowTrace.mark("card first frame committed")
-            #endif
-            MainActor.assumeIsolated { self?.firstFrameDone() }
-        }
+        CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.firstFrameDone() } }
+        // A completion block set later in this turn would replace that one; this backstop, just
+        // after the same commit, puts the monitors and hint in all the same. The later of the two
+        // does nothing.
+        Self.afterCommit { [weak self] in self?.firstFrameDone() }
     }
 
-    /// Shows the hint and adds the monitors held back from the first frame. Internal for tests,
-    /// which have no render server commit to wait for.
+    /// The card's first frame is out: shows the hint and adds the monitors held back from it. Only
+    /// the first call does anything. Internal for tests, which have no render server commit to wait for.
     func firstFrameDone() {
         guard !firstFrameOut, !tornDown else { return }
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("card first frame committed")
+        #endif
         firstFrameOut = true
         // The hint comes a frame after the card, keeping the first frame as light as it can be.
         view.showKeyHint(!grabbed.isEmpty, animated: false)
@@ -359,7 +369,7 @@ public final class ThumbnailPanel {
 
 /// The thumbnail card, as in Shottr: the capture fitted into a rounded well, a row of buttons
 /// underneath (Edit, Copy, Save, Recognize Text, Pin), a close badge on hover and, while Return
-/// and Esc are the card's, a ↩ keycap beside Edit and an esc keycap at the row's other end.
+/// and Esc are the card's, "↩ Edit" and "Close esc" legends in a strip between the image and the row.
 @MainActor
 final class ThumbnailView: NSView {
     enum Action { case edit, copy, save, ocr, pin, close }
@@ -375,9 +385,9 @@ final class ThumbnailView: NSView {
     private var mouseDownEvent: NSEvent?
     private var longPress: ThumbnailTimer?
     private(set) var isPressed = false
-    /// Shown while Return, Enter and Esc act on the card: in the button row, off the image.
-    let returnCap = SLKeycap(.icon(.returnKey))
-    let escCap = SLKeycap(.text("esc"))
+    /// Shown while Return, Enter and Esc act on the card: in a strip between the image and the buttons.
+    let returnCap = SLKeycap(.icon(.returnKey), caption: "Edit")
+    let escCap = SLKeycap(.text("esc"), caption: "Close", captionLeads: true)
     /// The buttons and their tooltips. The card is never key and Snapline usually isn't active,
     /// and AppKit shows tooltips only in the active app, so the card draws its own.
     private var buttons: [(button: SLIconButton, tip: String)] = []
@@ -390,18 +400,22 @@ final class ThumbnailView: NSView {
     /// so a tooltip never covers the capture.
     private static var tipPanel: NSPanel?
 
-    // Shottr's card: about 202 pt wide, an 8 pt inset, five buttons in the row.
+    // Shottr's card: about 202 pt wide, an 8 pt inset, five buttons spread across it on a 32 pt pitch.
     static let width: CGFloat = 202
     static let inset: CGFloat = 8
-    static let buttonRow: CGFloat = 46
+    /// The chrome under the well: the buttons, and above them a strip for the key hint, so the
+    /// hint never moves or squeezes the buttons.
+    static let buttonRow: CGFloat = 50
+    static let buttonY: CGFloat = 7
     static let radius: CGFloat = 12
     static let wellRadius: CGFloat = 6
     static let minWellHeight: CGFloat = 72
     static let maxWellHeight: CGFloat = 160
-    /// Buttons on a 29 pt pitch, so the keycaps either side line up with the well's edges.
-    static let buttonPitch: CGFloat = 29
+    static let buttonPitch: CGFloat = 32
     static let buttonSide: CGFloat = 28
-    static let capGap: CGFloat = 2
+    static let buttonIconSide: CGFloat = 18
+    /// The hint's keycaps sit this far below the well.
+    static let hintGap: CGFloat = 3
     /// A very wide or tall capture is shown whole (letterboxed) unless that leaves its short side
     /// under `minLetterboxSide`; then it's shown `minImageSide` thick and the well crops the rest.
     static let minLetterboxSide: CGFloat = 8
@@ -525,10 +539,10 @@ final class ThumbnailView: NSView {
         let defs: [(SLIcon, String, Action)] = [(.edit, "Edit", .edit), (.copy, "Copy", .copy), (.save, "Save", .save),
                                                (.ocr, "Recognize Text/QR", .ocr), (.pin, "Pin to Screen", .pin)]
         // Fixed frames, no Auto Layout: the card's first display is on the mouse-up → card path.
-        let pitch = Self.buttonPitch, side = Self.buttonSide, rowY = (Self.buttonRow - side) / 2
+        let pitch = Self.buttonPitch, side = Self.buttonSide, rowY = Self.buttonY
         var x = ((size.width - pitch * CGFloat(defs.count - 1) - side) / 2).rounded()
         for (i, (icon, tip, action)) in defs.enumerated() {
-            let b = SLIconButton(icon: icon, side: side, iconSide: 18)
+            let b = SLIconButton(icon: icon, side: side, iconSide: Self.buttonIconSide)
             b.setAccessibilityLabel(tip)
             b.tint = SLTheme.hudText
             b.onPress = { [weak self] in self?.onAction?(action) }
@@ -552,13 +566,10 @@ final class ThumbnailView: NSView {
         closeBadge.frame = NSRect(x: 0, y: 0, width: 18, height: 18)
         badge.frame = NSRect(x: Self.inset + 5, y: size.height - Self.inset - 5 - 18, width: 18, height: 18)
         addSubview(badge)
-        // The keycaps fill the space between the well's edges and the first and last buttons.
-        if let first = buttons.first?.button, let last = buttons.last?.button {
-            let capY = (Self.buttonRow - SLKeycap.height) / 2
-            returnCap.frame = NSRect(x: wellFrame.minX, y: capY, width: first.frame.minX - Self.capGap - wellFrame.minX, height: SLKeycap.height)
-            escCap.frame = NSRect(x: last.frame.maxX + Self.capGap, y: capY, width: wellFrame.maxX - last.frame.maxX - Self.capGap,
-                                  height: SLKeycap.height)
-        }
+        // The hint's strip, just under the well: "↩ Edit" from its left edge, "Close esc" out to its right.
+        let capY = wellFrame.minY - Self.hintGap - SLKeycap.height
+        returnCap.setFrameOrigin(NSPoint(x: wellFrame.minX, y: capY))
+        escCap.setFrameOrigin(NSPoint(x: wellFrame.maxX - escCap.frame.width, y: capY))
         for cap in [returnCap, escCap] {
             cap.setShown(false, animated: false)
             addSubview(cap)
