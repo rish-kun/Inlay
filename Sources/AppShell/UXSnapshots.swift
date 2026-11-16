@@ -237,7 +237,7 @@ extension AppDelegate {
         _ = add(.highlight(CGRect(x: 416, y: line(14) - 8, width: 520, height: 33)),
                 AnnotationStyle(color: RGBAColor.highlighterPalette[0], sizeStep: 2, line: .solid, fill: .none))
         _ = add(.ruler(from: CGPoint(x: 420, y: 790.5), to: CGPoint(x: 1100, y: 790.5), label: "340 pt"), style(2))
-        _ = add(.magnifier(center: CGPoint(x: 1240, y: 860), radius: 90, zoom: 2.5))
+        _ = add(.magnifier(center: CGPoint(x: 1180, y: 840), radius: 90, zoom: 2.5))   // over the button's corner
         editor.selectForSelfTest(rect)
     }
 
