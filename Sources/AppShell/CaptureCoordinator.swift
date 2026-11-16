@@ -21,6 +21,9 @@ public final class CaptureCoordinator {
     /// so they never keep captures), and which entry each editor shows.
     var history: CaptureHistory?
     private var historyIDs: [ObjectIdentifier: String] = [:]
+    /// Bumped by each Restore Previous or step load, and by Clear: a load that comes back after
+    /// a newer one, or after the history was cleared, does nothing.
+    private var historyGeneration = 0
     /// The store, while the setting to keep captures is on.
     private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : nil }
     private var busy = false
@@ -270,12 +273,12 @@ public final class CaptureCoordinator {
         FileNameTemplate.render(settings.fileNameTemplate, date: .now, timeZone: .current)
     }
 
-    /// Copy/save work for a capture; replaceable in tests.
-    lazy var runOutputs: @MainActor (CGImage, CGFloat, AfterCapturePlan) async -> Void = { [weak self] image, scale, plan in
+    /// Copy/save work for a capture, sharing its one PNG encode; replaceable in tests.
+    lazy var runOutputs: @MainActor (CGImage, CGFloat, AfterCapturePlan, SharedPNG) async -> Void = { [weak self] image, scale, plan, png in
         guard let self else { return }
-        if plan.copy { await Output.copy(image, pasteboard: pasteboard) }
-        if plan.save { await Output.save(image, scale: scale, config: outputConfig, pasteboard: pasteboard) }
-        if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
+        let copied = plan.copy ? await Output.copy(png, pasteboard: pasteboard) : true
+        if plan.save { await Output.save(image, scale: scale, config: outputConfig, png: png, pasteboard: pasteboard) }
+        if !copied { Toast.show("Couldn't copy the image", kind: .error) } else if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
     }
 
     /// `anchor`: where an area selection ended (global AppKit points); the thumbnail appears there.
@@ -286,13 +289,15 @@ public final class CaptureCoordinator {
         #endif
         let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
+        // One PNG encode, made by whichever of history, Copy and Save gets to it first.
+        let png = SharedPNG(image)
         // Only queues the write: encoding runs on the history's own background queue.
-        let historyID = keptHistory?.add(image, scale: scale)
+        let historyID = keptHistory?.add(image, scale: scale, png: png)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
             if plan.copy || plan.save {
                 let run = runOutputs
-                Task { await run(image, scale, plan) }
+                Task { await run(image, scale, plan, png) }
             }
         }
         switch plan.present {
@@ -300,29 +305,36 @@ public final class CaptureCoordinator {
             openEditor(image, scale: scale, historyID: historyID)
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
-                                actions: cardActions(image, scale: scale, historyID: historyID))
+                                actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save))
         case .none:
             break
         }
     }
 
-    /// The card's buttons. A card closed (Esc or its close badge) before Copy, Save or Recognize
-    /// Text ran discards the capture from Restore Previous.
-    func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?) -> ThumbnailActions {
-        let used = Flag()
+    /// The card's buttons, sharing the capture's PNG encode. A card closed (Esc or its close badge)
+    /// before anyone used the capture discards it from Restore Previous; `used` when it was already
+    /// copied or saved automatically. Copy, Save, Recognize Text and a drag-out use it.
+    func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG? = nil, used: Bool = false) -> ThumbnailActions {
+        let usedFlag = Flag()
+        usedFlag.on = used
+        let png = png ?? SharedPNG(image)
         return ThumbnailActions(
             edit: { [weak self] in self?.openEditor(image, scale: scale, historyID: historyID) },
-            copy: { [pasteboard] in used.on = true; Task { await Output.copy(image, pasteboard: pasteboard); Toast.show("Copied") } },
+            copy: { [pasteboard] in
+                usedFlag.on = true
+                Task { Toast.show(await Output.copy(png, pasteboard: pasteboard) ? "Copied" : "Couldn't copy the image") }
+            },
             save: { [weak self] in
                 guard let self else { return }
-                used.on = true
+                usedFlag.on = true
                 let config = outputConfig, pasteboard = pasteboard
-                Task { await Output.save(image, scale: scale, config: config, pasteboard: pasteboard) }
+                Task { await Output.save(image, scale: scale, config: config, png: png, pasteboard: pasteboard) }
             },
-            ocr: { [weak self] in used.on = true; Task { await self?.recognize(image) } },
+            ocr: { [weak self] in usedFlag.on = true; Task { await self?.recognize(image) } },
             pin: { [weak self] in self?.pin(image, scale: scale) },
+            dragOut: { usedFlag.on = true },
             close: { [weak self] in
-                if !used.on, let historyID { self?.history?.remove(historyID) }
+                if !usedFlag.on, let historyID { self?.history?.remove(historyID) }
             })
     }
 
@@ -337,7 +349,9 @@ public final class CaptureCoordinator {
     func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
                     restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil) -> EditorWindowController {
         let actions = EditorActions(
-            copy: { [pasteboard] img in Task { await Output.copy(img, pasteboard: pasteboard) } },
+            copy: { [pasteboard] img in
+                Task { if !(await Output.copy(img, pasteboard: pasteboard)) { Toast.show("Couldn't copy the image", kind: .error) } }
+            },
             save: { [weak self] img in
                 guard let self else { return }
                 let config = outputConfig, pasteboard = pasteboard
@@ -386,20 +400,37 @@ public final class CaptureCoordinator {
     /// The status menu's Restore Previous Capture: the newest capture in an editor, as last edited.
     public func restorePreviousCapture() {
         guard let history = keptHistory else { Toast.show(history == nil ? "No previous capture" : "Capture history is off in Settings"); return }
-        history.load(.newest) { [weak self] entry in self?.open(entry, empty: "No previous capture") }
+        let generation = nextHistoryGeneration()
+        history.load(.newest) { [weak self] entry in
+            guard let self, historyLoadIsCurrent(generation) else { return }
+            open(entry, empty: "No previous capture")
+        }
+    }
+
+    private func nextHistoryGeneration() -> Int {
+        historyGeneration += 1
+        return historyGeneration
+    }
+
+    /// A load still wanted: no newer load or Clear since it was asked for, and the setting still on.
+    private func historyLoadIsCurrent(_ generation: Int) -> Bool {
+        generation == historyGeneration && keptHistory != nil
     }
 
     /// ⌘[ / ⌘] in an editor: the capture before or after the one it shows, in its place. An editor
     /// showing no capture (a file, the clipboard) stays open, edits and all: ⌘[ opens the newest
     /// capture beside it, and there's nothing after it.
     func stepHistory(from editor: EditorWindowController, older: Bool) {
-        let current = historyIDs[ObjectIdentifier(editor)]
+        let key = ObjectIdentifier(editor)
+        let current = historyIDs[key]
         let empty = older ? "No earlier capture" : "No later capture"
         guard let history = keptHistory, current != nil || older else { Toast.show(empty); return }
+        let generation = nextHistoryGeneration()
         history.load(.neighbour(of: current, older: older)) { [weak self, weak editor] entry in
-            guard let self else { return }
+            // Nothing if the editor stepped from has closed, or shows another capture by now.
+            guard let self, historyLoadIsCurrent(generation), let editor, editors[key] === editor, historyIDs[key] == current else { return }
             // An entry already open elsewhere comes forward; this editor stays.
-            if let entry, current != nil, !historyIDs.values.contains(entry.id) { editor?.close() }   // keeps its document first
+            if let entry, current != nil, !historyIDs.values.contains(entry.id) { editor.close() }   // keeps its document first
             open(entry, empty: empty)
         }
     }
@@ -422,12 +453,17 @@ public final class CaptureCoordinator {
     public func clearCaptureHistory() {
         history?.removeAll()
         historyIDs = [:]
+        historyGeneration += 1
     }
 
-    /// At quit: keeps what each open editor shows, then waits briefly for the writes.
+    /// At quit: keeps what each open editor shows (while the setting is on), then waits briefly
+    /// for the history's queue, whatever the setting: a Clear or a turn-off just before quitting
+    /// still finishes deleting.
     public func keepOpenEditorsForQuit(timeout: TimeInterval = 1) {
-        guard let history = keptHistory else { return }
-        for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
+        guard let history else { return }
+        if keptHistory != nil {
+            for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
+        }
         history.drain(timeout: timeout)
     }
 
@@ -447,7 +483,7 @@ public final class CaptureCoordinator {
         let format = formats[picker.selectedIndex]
         Task.detached {
             do {
-                try ImageEncoder.encode(image, as: format, downscaleTo1x: downscale, scale: scale).write(to: url, options: .atomic)
+                try ImageEncoder.write(image, as: format, downscaleTo1x: downscale, scale: scale, to: url)
                 await MainActor.run { Toast.show("Saved") }
             } catch {
                 await MainActor.run { Toast.show("Couldn't save the image") }

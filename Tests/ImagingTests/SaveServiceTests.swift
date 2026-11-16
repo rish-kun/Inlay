@@ -38,3 +38,42 @@ import TestSupport
         #expect(CGImageSourceGetType(src) as String? == f.utType.identifier)
     }
 }
+
+@Test func writeEncodesStraightIntoTheFileAndReplacesAtomically() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "x.jpg")
+    try Data("old".utf8).write(to: url)
+    #expect(try ImageEncoder.write(TestImages.flatUI(width: 64, height: 32), as: .jpeg, downscaleTo1x: true, scale: 2, to: url) == .jpeg)
+    let src = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+    #expect(CGImageSourceGetType(src) as String? == "public.jpeg" && CGImageSourceCreateImageAtIndex(src, 0, nil)?.width == 32)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["x.jpg"])
+}
+
+@Test func aSharedPNGIsEncodedOnceForEveryoneAndGoesWithItsLastUser() async throws {
+    final class Count: @unchecked Sendable {
+        let lock = NSLock()
+        var n = 0
+        func bump() { lock.withLock { n += 1 } }
+    }
+    let renders = Count()
+    // Many asking at once: one encode, one file, every caller gets it.
+    func encodeShared() async throws -> URL {
+        let shared = SharedPNG { renders.bump(); return TestImages.flatUI(width: 300, height: 200) }
+        let urls = await withTaskGroup(of: URL?.self) { group in
+            for _ in 0..<8 { group.addTask { shared.file() } }
+            return await group.reduce(into: [URL?]()) { $0.append($1) }
+        }
+        let file = try #require(urls.compactMap { $0 }.first)
+        #expect(renders.n == 1 && Set(urls) == [file] && shared.isFinished)
+        #expect(CGImageSourceCreateWithData(try #require(shared.data()) as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width == 300)
+        return file
+    }
+    // Gone once nobody holds it.
+    let file = try await encodeShared()
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    // An image that can't be made: nil, and asked again, still nil without trying again.
+    let failing = SharedPNG { renders.bump(); return nil }
+    #expect(failing.file() == nil && failing.file() == nil && renders.n == 2)
+}

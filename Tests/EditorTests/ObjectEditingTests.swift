@@ -65,19 +65,21 @@ private func squareImage() -> CGImage {
     drag(e, CGPoint(x: 10, y: 20), CGPoint(x: 10, y: 20))          // click its edge → select
     #expect(e.selectedID == original.id)
     let written = e.copyAnnotation(original)
-    // The annotation is there at once; the composed image (a PNG other apps paste) joins it once encoded.
-    #expect(e.annotationPasteboard.types == [AnnotationClip.type])
-    await written?.value
+    // One item, there at once: the annotation, and the composed image (PNG and TIFF for other apps),
+    // pasteable before its encode has finished.
     let types = e.annotationPasteboard.types ?? []
     #expect(types.contains(AnnotationClip.type) && types.contains(.png) && types.contains(.tiff) && copies.count == 0)
+    #expect(e.annotationPasteboard.pasteboardItems?.count == 1)
     let png = e.annotationPasteboard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
     #expect(png?.pixelsWide == 200 && png?.pixelsHigh == 100)
-    // Copying something else before the PNG is ready wins: the late image doesn't overwrite it.
+    await written?.value
+    // A snapshot: an edit after the copy doesn't change what pastes into other apps.
     let late = e.copyAnnotation(original)
-    e.annotationPasteboard.clearContents()
-    e.annotationPasteboard.setString("other", forType: .string)
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 100, y: 60, width: 20, height: 20)), style: .default)))
     await late?.value
-    #expect(e.annotationPasteboard.types?.contains(.string) == true && e.annotationPasteboard.types?.contains(.png) == false)
+    let lateImage = e.annotationPasteboard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }?.cgImage
+    #expect(lateImage.flatMap { PixelReader.color($0, at: CGPoint(x: 100, y: 70)) } == RGBA8(r: 255, g: 255, b: 255, a: 255))
+    e.editorUndo(nil)
     e.copy(nil)
     e.paste(nil)
     e.paste(nil)
@@ -246,4 +248,36 @@ private func squareImage() -> CGImage {
     let other = makeEditor()
     other.restore(state.document, images: [:])
     #expect(other.editorDocument.annotations.isEmpty)
+}
+
+@Test @MainActor func aLargeCopyPastesInAnotherAppAtOnce() async {
+    // 3600×2200, with an arrow: the composed image is promised, composed and encoded in the
+    // background; a paste that comes first waits for it and gets it whole.
+    let e = makeEditor(TestImages.solid(width: 3600, height: 2200, rgba: (20, 40, 60, 255)))
+    let arrow = Annotation(id: UUID(), shape: .arrow(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 1800, y: 1100)), style: .default)
+    e.apply(.add(arrow))
+    let written = e.copyAnnotation(arrow)
+    let png = e.annotationPasteboard.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+    #expect(png?.pixelsWide == 3600 && png?.pixelsHigh == 2200)
+    #expect(NSBitmapImageRep(data: e.annotationPasteboard.data(forType: .tiff) ?? Data())?.pixelsWide == 3600)
+    await written?.value
+    e.annotationPasteboard.releaseGlobally()
+}
+
+@Test @MainActor func pastesOfOneCopyShareOneImageUntilItTurns() {
+    let e = makeEditor()
+    let asset = e.assets.add(TestImages.topRowRed(width: 4, height: 2))
+    let image = Annotation(id: UUID(), shape: .image(asset: asset, rect: CGRect(x: 20, y: 10, width: 4, height: 2)), style: .default)
+    e.apply(.add(image))
+    e.copyAnnotation(image)
+    for _ in 0..<5 { e.paste(nil) }
+    func pastedAssets() -> [UUID] {
+        e.editorDocument.annotations.dropFirst().compactMap { if case .image(let id, _) = $0.shape { id } else { nil } }
+    }
+    // Five pastes, one decoded copy of the clip's pixels (not the source asset, which may change).
+    #expect(pastedAssets().count == 5 && Set(pastedAssets()).count == 1 && pastedAssets()[0] != asset && e.assets.count == 2)
+    // After a turn, the next paste is the clip's own unturned pixels again: a new asset.
+    e.rotateClockwise(nil)
+    e.paste(nil)
+    #expect(Set(pastedAssets()).count == 2 && e.assets[pastedAssets().last!]?.width == 4 && e.assets.count == 3)
 }

@@ -17,15 +17,19 @@ public struct ThumbnailActions {
     /// Recognize Text/QR in the capture.
     public var ocr: @MainActor () -> Void
     public var pin: @MainActor () -> Void
+    /// The capture was dragged out of the card (as a file).
+    public var dragOut: @MainActor () -> Void
     public var close: @MainActor () -> Void
     public init(edit: @escaping @MainActor () -> Void, copy: @escaping @MainActor () -> Void,
                 save: @escaping @MainActor () -> Void, ocr: @escaping @MainActor () -> Void = {},
-                pin: @escaping @MainActor () -> Void = {}, close: @escaping @MainActor () -> Void) {
+                pin: @escaping @MainActor () -> Void = {}, dragOut: @escaping @MainActor () -> Void = {},
+                close: @escaping @MainActor () -> Void) {
         self.edit = edit
         self.copy = copy
         self.save = save
         self.ocr = ocr
         self.pin = pin
+        self.dragOut = dragOut
         self.close = close
     }
 }
@@ -219,6 +223,7 @@ public final class ThumbnailPanel {
         view = ThumbnailView(imageFrame: part.frame, cropped: part.cropped, size: size, pointerInside: pointerInside, clock: Self.clock)
         view.onDragOut = { [weak view] event in
             guard let view else { return }
+            actions.dragOut()
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
         }
         view.onAction = { [weak self] action in self?.perform(action) }

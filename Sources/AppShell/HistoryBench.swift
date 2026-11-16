@@ -81,6 +81,47 @@ extension AppDelegate {
         }
     }
 
+    /// `make uxshots`, output section: the footprint over 10 Copies and then 10 Saves of one capture
+    /// (noise, the worst case for PNG: about 23 MB encoded), through a private pasteboard (never the
+    /// user's clipboard) and into a scratch folder that's deleted afterwards. Anything an encode
+    /// leaves behind shows as a footprint that climbs with each one.
+    func runOutputBench(note: (String) -> Void) async {
+        let dir = Self.buildDir.appending(path: "output-bench")
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pb = NSPasteboard(name: NSPasteboard.Name("dev.snapline.uxshots.output.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        let image = Self.noise(width: 3600, height: 2200)
+        let config = OutputConfig(folder: dir, template: "bench", format: .png, downscaleTo1x: false)
+        let base = Self.footprintMB()
+        for action in ["copy", "save"] {
+            var marks: [String] = []
+            let t0 = ContinuousClock.now
+            for _ in 1...10 {
+                if action == "copy" {
+                    await Output.copy(image, pasteboard: pb)
+                    // A paste reads the PNG back, as another app's would.
+                    _ = pb.data(forType: .png)?.count
+                } else {
+                    await Output.save(image, scale: 2, config: config, notify: { _ in })
+                }
+                marks.append(String(format: "%.0f", Self.footprintMB()))
+            }
+            let wall = ContinuousClock.now - t0
+            note(String(format: "output-bench %@ x10 image=3600x2200px noise baseline-mb=%.1f footprint-after-each-mb=[%@] wall-ms=%.0f",
+                        action, base, marks.joined(separator: " "),
+                        Double(wall.components.seconds) * 1000 + Double(wall.components.attoseconds) / 1e15))
+        }
+    }
+
+    private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView?) -> T? {
+        guard let view else { return nil }
+        if let v = view as? T { return v }
+        for sub in view.subviews { if let v = firstSubview(of: type, in: sub) { return v } }
+        return nil
+    }
+
     /// Random pixels: as hard to compress as a capture gets.
     private static func noise(width: Int, height: Int) -> CGImage {
         let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -94,7 +135,8 @@ extension AppDelegate {
         return ctx.makeImage()!
     }
 
-    /// Settings → Advanced, where the history setting, its note and Clear Capture History sit.
+    /// Settings → Advanced, where the history setting, its note and Clear Capture History sit, and
+    /// the confirmation Clear asks first.
     func snapshotHistorySettings(write: (CGImage, String) -> Void, note: (String) -> Void) async {
         SettingsWindowController.show(hotkeys: hotkeys)
         SettingsWindowController.selectTabForSelfTest(2)
@@ -107,6 +149,18 @@ extension AppDelegate {
                 write(shot, name)
                 note("\(name) frame=\(w.frame)")
             }
+            // Clear Capture History… asks first, in a popover under the button.
+            guard let pane = Self.firstSubview(of: AdvancedSettingsPane.self, in: w.contentView) else { continue }
+            pane.clearHistory.performPress()
+            try? await Task.sleep(for: .milliseconds(300))
+            let confirm = "settings-clear-confirm-\(dark ? "dark" : "light").png"
+            if let pop = w.childWindows?.first(where: { $0.isVisible }),
+               let shot = try? await capture.captureWindow(id: CGWindowID(pop.windowNumber), ignoreShadow: false, showsCursor: false) {
+                write(shot, confirm)
+                let button = pane.clearHistory.convert(pane.clearHistory.bounds, to: nil)
+                note("\(confirm) frame=\(pop.frame) button=\(w.convertToScreen(button)) \(w.screen.map { $0.visibleFrame.contains(pop.frame) } == true ? "inside" : "OUTSIDE") visible frame")
+            }
+            pane.confirmation.close()
         }
         NSApp.windows.first { $0.title == "Settings" }?.close()
     }

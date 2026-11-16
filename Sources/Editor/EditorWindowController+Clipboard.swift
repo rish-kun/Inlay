@@ -1,7 +1,7 @@
 import AppKit
 import Annotations
 import ImageIO
-import UniformTypeIdentifiers
+import Imaging
 
 /// A copied annotation on the pasteboard, under Snapline's own type, beside the composed image
 /// (for pasting into other apps). A snapshot: an image annotation carries its own pixels, so a
@@ -13,28 +13,48 @@ struct AnnotationClip: Codable {
     var image: Data?
     /// Tells one copy from the next: each paste of the same copy lands further on.
     var copyID = UUID()
+
+    /// The clip's JSON, with `pixels` (an image annotation's, as copied) as its PNG.
+    func encoded(pixels: CGImage?) -> Data? {
+        var clip = self
+        if let pixels {
+            guard let png = try? ImageEncoder.encode(pixels, as: .png, downscaleTo1x: false, scale: 1) else { return nil }
+            clip.image = png
+        }
+        return try? JSONEncoder().encode(clip)
+    }
 }
 
 /// ⌘C / ⌘V of annotations and ⌥-drag duplicates.
 extension EditorWindowController {
-    /// ⌘C with an annotation selected: the annotation goes on the pasteboard at once (a quick ⌘V
-    /// finds it); the composed image, as Copy Image makes it, joins it once encoded (off the main
-    /// thread), unless something else was copied meanwhile. The task is for tests to await.
+    /// ⌘C with an annotation selected: one pasteboard item, there at once, with the annotation and
+    /// the composed image (as Copy Image makes it, PNG and TIFF for other apps). Both are promised:
+    /// made from a snapshot of the editor as it is now, the image composed and encoded right away
+    /// off the main thread, so a paste rarely waits and later edits never change it. "Copied" once
+    /// that's done (an error if it failed). The task is for tests to await.
     @discardableResult
     func copyAnnotation(_ a: Annotation) -> Task<Void, Never>? {
-        var clip = AnnotationClip(annotation: a)
+        let pixels: CGImage?
         if case .image(let asset, _) = a.shape {
-            guard let img = assets[asset], let png = Self.png(img) else { return nil }
-            clip.image = png
+            guard let img = assets[asset] else { return nil }
+            pixels = img
+        } else {
+            pixels = nil
         }
-        guard let data = try? JSONEncoder().encode(clip) else { return nil }
-        let pb = annotationPasteboard
-        pb.clearContents()
-        pb.setData(data, forType: AnnotationClip.type)
-        guard let image = exportImage() else { Toast.show("Couldn't export the image"); return nil }
-        Toast.show("Copied")
-        let change = pb.changeCount
-        return Task { await PasteboardWriter.shared.write(image, to: pb, extra: [AnnotationClip.type: data], unlessChangedSince: change) }
+        let clip = AnnotationClip(annotation: a)
+        let png = exportSnapshot()
+        guard let written = PasteboardWriter.shared.write(png, to: annotationPasteboard, extra: [AnnotationClip.type: { clip.encoded(pixels: pixels) }])
+        else { Toast.show("Couldn't copy the image", kind: .error); return nil }
+        return Task { Toast.show(await written.value ? "Copied" : "Couldn't copy the image") }
+    }
+
+    /// The image Copy Image would make, composed later (off the main thread) from what the editor
+    /// shows now: text being typed committed, and the base, document and images as they are.
+    func exportSnapshot() -> SharedPNG {
+        finishTextEditing()
+        let base = baseImage, document = editorDocument, scale = scale, wallpaper = canvas.wallpaper
+        let images = assets.snapshot(document.annotations.compactMap { if case .image(let id, _) = $0.shape { id } else { nil } })
+        return SharedPNG { Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper) }
     }
 
     /// ⌘V: a copied annotation if there is one, 10 pt further on with each paste of the same copy,
@@ -56,10 +76,12 @@ extension EditorWindowController {
         case .counter(let c, _):
             a.shape = .counter(center: c, number: editorDocument.nextCounterNumber)
         case .image(_, let rect):
-            // Always the copy's own pixels, under a new id: the copied asset may have turned or gone since.
-            guard let png = clip.image, let src = CGImageSourceCreateWithData(png as CFData, nil),
-                  let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return false }
-            a.shape = .image(asset: assets.add(img), rect: rect)
+            // Always the copy's own pixels: the copied asset may have turned or gone since. Every
+            // paste of one copy shares the one decoded image, until the image turns.
+            guard let asset = assets.add(key: clip.copyID, {
+                clip.image.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            }) else { return false }
+            a.shape = .image(asset: asset, rect: rect)
         default:
             break
         }
@@ -76,12 +98,5 @@ extension EditorWindowController {
         }
         apply(.add(a))
         select(a)
-    }
-
-    private static func png(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, image, nil)
-        return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 }

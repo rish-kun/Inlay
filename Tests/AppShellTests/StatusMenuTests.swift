@@ -75,3 +75,39 @@ import Testing
     click()
     #expect(key(",", 43, .command) == nil && shown == 1 && !menu.popover.isShown)
 }
+
+/// Restore Previous and Clear Capture History show only while captures are kept, and Clear asks first.
+@Test @MainActor func statusMenuHistoryRowsFollowTheSettingAndClearAsksFirst() {
+    _ = NSApplication.shared
+    let settings = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
+    var restored = 0, cleared = 0, shown = 0
+    let menu = StatusMenu(settings: settings, perform: { _ in },
+                          commands: .init(recognizeText: {}, openFile: {}, openFromClipboard: {}, showSettings: { shown += 1 },
+                                          restorePrevious: { restored += 1 }, clearHistory: { cleared += 1 }))
+    defer { menu.remove() }
+    menu.popover.isAppActive = { false }
+    guard let button = menu.item.button, let action = button.action else { Issue.record("no status item button"); return }
+    func click() { NSApp.sendAction(action, to: button.target, from: button) }
+    func content() -> NSView? { menu.popover.window?.contentView?.subviews.first }
+    // On: Restore Previous (row 13), then Clear Capture History… (14), which asks in the same popover.
+    click()
+    (content() as? SLMenuPanel)?.activate(row: 13)
+    #expect(restored == 1 && !menu.popover.isShown)
+    click()
+    (content() as? SLMenuPanel)?.activate(row: 14)
+    let confirm = content() as? ClearHistoryConfirmation
+    #expect(confirm != nil && menu.popover.isShown && cleared == 0)
+    confirm?.cancel.performPress()
+    #expect(!menu.popover.isShown && cleared == 0)
+    click()
+    (content() as? SLMenuPanel)?.activate(row: 14)
+    (content() as? ClearHistoryConfirmation)?.clear.performPress()
+    #expect(!menu.popover.isShown && cleared == 1)
+    // Off: both rows are gone (13 is the separator, 14 Settings…).
+    settings.keepCaptureHistory = false
+    click()
+    (content() as? SLMenuPanel)?.activate(row: 13)
+    #expect(menu.popover.isShown && restored == 1)
+    (content() as? SLMenuPanel)?.activate(row: 14)
+    #expect(shown == 1 && restored == 1 && cleared == 1)
+}

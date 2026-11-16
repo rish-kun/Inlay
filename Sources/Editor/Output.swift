@@ -19,22 +19,30 @@ public struct OutputConfig: Sendable {
 /// Copy and save with user feedback, shared by the editor, thumbnail and capture flows.
 @MainActor
 public enum Output {
-    public static func copy(_ image: CGImage, pasteboard: NSPasteboard = .general) async {
-        await PasteboardWriter.shared.write(image, to: pasteboard)
+    /// Copies `png`'s image (pasteable at once); true once it's encoded.
+    @discardableResult
+    public static func copy(_ png: SharedPNG, pasteboard: NSPasteboard = .general) async -> Bool {
+        await PasteboardWriter.shared.write(png, to: pasteboard)?.value ?? false
+    }
+
+    @discardableResult
+    public static func copy(_ image: CGImage, pasteboard: NSPasteboard = .general) async -> Bool {
+        await copy(SharedPNG(image), pasteboard: pasteboard)
     }
 
     /// Saves and confirms with a toast. If the folder is unavailable (e.g. a cloud folder is
-    /// offline) the image is copied instead so it's never lost. Returns the file URL.
+    /// offline) the image is copied instead so it's never lost. Returns the file URL. `png`: the
+    /// image's PNG if it's already being made (for Copy or Restore Previous), reused.
     @discardableResult
-    public static func save(_ image: CGImage, scale: CGFloat, config: OutputConfig, pasteboard: NSPasteboard = .general,
+    public static func save(_ image: CGImage, scale: CGFloat, config: OutputConfig, png: SharedPNG? = nil, pasteboard: NSPasteboard = .general,
                             notify: (String) -> Void = { Toast.show($0) }) async -> URL? {
         let service = SaveService(folder: config.folder, template: config.template, format: config.format, downscaleTo1x: config.downscaleTo1x)
         do {
-            let url = try await service.save(image, scale: scale, date: .now)
+            let url = try await service.save(image, scale: scale, date: .now, png: png)
             notify("Saved")
             return url
         } catch SaveError.folderUnavailable {
-            await copy(image, pasteboard: pasteboard)
+            await copy(png ?? SharedPNG(image), pasteboard: pasteboard)
             notify("Save folder unavailable — image copied instead")
             return nil
         } catch {

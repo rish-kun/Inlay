@@ -31,7 +31,7 @@ import Overlay
     let coordinator = CaptureCoordinator(settings: s, capture: capture, overlay: OverlayController(capture: capture))
     final class Box: @unchecked Sendable { var started = false }
     let box = Box()
-    coordinator.runOutputs = { _, _, _ in
+    coordinator.runOutputs = { _, _, _, _ in
         box.started = true
         try? await Task.sleep(for: .seconds(2))
     }

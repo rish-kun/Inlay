@@ -101,7 +101,7 @@ private func makeCoordinator(log: Log, settings s: Settings = Settings(defaults:
         return CapturedWindow(image: TestImages.solid(width: 30, height: 20, rgba: (9, 9, 9, 255)), scale: odd)
     }
     let delivered: CGFloat = await withCheckedContinuation { done in
-        c.runOutputs = { _, scale, _ in done.resume(returning: scale) }
+        c.runOutputs = { _, scale, _, _ in done.resume(returning: scale) }
         Task { await c.perform(.anyWindow) }
     }
     #expect(delivered == odd)

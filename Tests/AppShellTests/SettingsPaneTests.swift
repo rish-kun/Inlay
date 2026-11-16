@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 @testable import AppShell
+@testable import SnaplineUI
 
 @MainActor private func freshSettings() -> Settings { Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!) }
 
@@ -94,12 +95,27 @@ import Testing
     let s = freshSettings()
     var cleared = 0
     let pane = AdvancedSettingsPane(settings: s, clearHistory: { cleared += 1 })
-    #expect(pane.keepHistory.isOn && s.keepCaptureHistory)
+    // In a window off screen: the confirmation is a popover beside the button.
+    let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 520, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = pane
+    defer { pane.confirmation.close(); window.close() }
+    #expect(pane.keepHistory.isOn && s.keepCaptureHistory && pane.clearHistory.isEnabled)
+    // Clear asks first: Cancel keeps everything; Clear clears.
+    func confirmation() -> ClearHistoryConfirmation? { pane.confirmation.window?.contentView?.subviews.first as? ClearHistoryConfirmation }
     pane.clearHistory.performPress()
-    #expect(cleared == 1 && s.keepCaptureHistory)
-    // Turning it off forgets what's kept; turning it back on clears nothing.
+    #expect(pane.confirmation.isShown && cleared == 0)
+    confirmation()?.cancel.performPress()
+    #expect(!pane.confirmation.isShown && cleared == 0)
+    pane.clearHistory.performPress()
+    confirmation()?.clear.performPress()
+    #expect(!pane.confirmation.isShown && cleared == 1 && s.keepCaptureHistory)
+    // Turning it off forgets what's kept, at once, and the button has nothing left to clear;
+    // turning it back on clears nothing.
     pane.keepHistory.performPress()
-    #expect(!s.keepCaptureHistory && cleared == 2)
+    #expect(!s.keepCaptureHistory && cleared == 2 && !pane.clearHistory.isEnabled)
+    pane.clearHistory.performPress()
+    #expect(!pane.confirmation.isShown && cleared == 2)
     pane.keepHistory.performPress()
-    #expect(s.keepCaptureHistory && cleared == 2)
+    #expect(s.keepCaptureHistory && cleared == 2 && pane.clearHistory.isEnabled)
 }

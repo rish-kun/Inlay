@@ -17,7 +17,9 @@ final class AdvancedSettingsPane: NSView {
     let openAccessibility = SLButton(title: "Allow in Settings…")
     let keepHistory = SLCheckbox(title: "Keep recent captures")
     let historyNote = SLLabel("The last 5 captures, kept unredacted in Caches for up to 7 days.", style: .small)
-    let clearHistory = SLButton(title: "Clear Capture History")
+    let clearHistory = SLButton(title: "Clear Capture History…")
+    /// Where Clear Capture History asks first.
+    let confirmation = SLPopover()
     private let clearCaptureHistory: () -> Void
 
     /// Vision's accurate-model languages (macOS 15+). Listed here rather than asked from
@@ -46,6 +48,7 @@ final class AdvancedSettingsPane: NSView {
         ocrLanguage.select(settings.ocrLanguage.flatMap { Self.languages.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, fromUser: false)
         removeLineBreaks.isOn = settings.ocrRemoveLineBreaks
         keepHistory.isOn = settings.keepCaptureHistory
+        clearHistory.isEnabled = settings.keepCaptureHistory
         refreshAccessibility()
     }
 
@@ -57,13 +60,17 @@ final class AdvancedSettingsPane: NSView {
         ocrLanguage.onChange = { s.ocrLanguage = $0 == 0 ? nil : Self.languages[$0 - 1] }
         removeLineBreaks.onChange = { s.ocrRemoveLineBreaks = $0 }
         // Turning it off forgets what's kept.
-        keepHistory.onChange = { [clearCaptureHistory] on in
+        keepHistory.onChange = { [clearCaptureHistory, clearHistory] on in
             s.keepCaptureHistory = on
+            clearHistory.isEnabled = on
             if !on { clearCaptureHistory() }
         }
-        clearHistory.onPress = { [clearCaptureHistory] in
-            clearCaptureHistory()
-            Toast.show("Capture history cleared")
+        clearHistory.onPress = { [weak self, clearCaptureHistory] in
+            guard let self else { return }
+            ClearHistoryConfirmation.show(in: confirmation, relativeTo: clearHistory) {
+                clearCaptureHistory()
+                Toast.show("Capture history cleared")
+            }
         }
         openAccessibility.onPress = {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)

@@ -2,7 +2,7 @@ import Annotations
 import CoreGraphics
 import Foundation
 import ImageIO
-import UniformTypeIdentifiers
+import Imaging
 import os
 
 /// Restore Previous Capture: the last few captures, each with the document it was last edited
@@ -72,15 +72,16 @@ final class CaptureHistory: Sendable {
     // MARK: - Writing
 
     /// Keeps `image` as the newest capture and returns its id at once; the file is written later,
-    /// off the main thread.
-    func add(_ image: CGImage, scale: CGFloat) -> String {
+    /// off the main thread. `png`: the capture's PNG, shared with Copy and Save, so it's encoded once.
+    func add(_ image: CGImage, scale: CGFloat, png: SharedPNG? = nil) -> String {
         // Nanoseconds first, so names sort by age.
         let ns = UInt64(max(0, now().timeIntervalSince1970) * 1e9)
         let id = String(format: "%019llu-", ns) + UUID().uuidString.prefix(8)
         queue.async { [self] in
             pruneNow()
             commit(id) { staging in
-                try Self.writePNG(image, to: staging.appending(path: Self.captureFile))
+                let capture = staging.appending(path: Self.captureFile)
+                if let file = png?.file() { try Self.link(file, to: capture) } else { try Self.writePNG(image, to: capture) }
                 try Self.writeJSON(Meta(scale: scale, width: image.width, height: image.height), to: staging.appending(path: Self.metaFile))
             }
         }
@@ -123,12 +124,20 @@ final class CaptureHistory: Sendable {
         queue.async { [self] in try? FileManager.default.removeItem(at: directory) }
     }
 
-    /// Waits up to `timeout` for the writes asked for so far (at quit); false if they're still running.
+    /// Waits up to `timeout` for the writes and removals asked for so far (at quit); false if
+    /// they're still running. Waiting on a work item lifts the queue to the waiter's priority, so
+    /// the utility-priority writes ahead of it aren't left to efficiency cores while the app quits.
     @discardableResult
     func drain(timeout: TimeInterval) -> Bool {
-        let done = DispatchSemaphore(value: 0)
-        queue.async { done.signal() }
+        let done = DispatchWorkItem(qos: .userInitiated, flags: .enforceQoS) {}
+        queue.async(execute: done)
         return done.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// Holds back the queue's work until the returned function runs (tests: a load that comes back late).
+    func hold() -> @Sendable () -> Void {
+        queue.suspend()
+        return { [queue] in queue.resume() }
     }
 
     /// Builds the entry `id` in a hidden folder beside the others with `write`, checks it, makes
@@ -231,8 +240,9 @@ final class CaptureHistory: Sendable {
 
     /// Reads the entry `target` names, skipping (and removing) any that can't be read, then hands
     /// it (or nil if there's none) to `done` on the main actor.
+    /// The user is waiting: the read (and the writes queued ahead of it) run at user-initiated priority.
     func load(_ target: Target, done: @escaping @MainActor @Sendable (Entry?) -> Void) {
-        queue.async { [self] in
+        queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
             let ids = ids()
             let candidates: [String] = switch target {
             case .newest, .neighbour(nil, true): ids
@@ -285,12 +295,9 @@ final class CaptureHistory: Sendable {
         try JSONEncoder().encode(value).write(to: url)
     }
 
-    /// Encodes straight into the file: the PNG is never held in memory (encoding into a data
-    /// buffer instead leaves its size behind in the footprint on every write).
+    /// Encodes straight into the file: the PNG is never held in memory.
     private static func writePNG(_ image: CGImage, to url: URL) throws {
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw Failure("no PNG encoder") }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else { throw Failure("PNG encoding failed") }
+        try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
     }
 
     /// A second name for an unchanged file (no copy); a copy where links aren't supported.

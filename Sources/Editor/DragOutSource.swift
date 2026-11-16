@@ -23,7 +23,7 @@ final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked S
 
     func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
         do {
-            try ImageEncoder.encode(image, as: .png, downscaleTo1x: false, scale: 1).write(to: url, options: .atomic)
+            try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
             completionHandler(nil)
         } catch {
             completionHandler(error)

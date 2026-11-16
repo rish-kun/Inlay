@@ -22,7 +22,7 @@ import TestSupport
         let capture = CaptureService()
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: OverlayController(capture: capture))
         coordinator.history = history
-        coordinator.runOutputs = { _, _, _ in }
+        coordinator.runOutputs = { _, _, _, _ in }
         // Editors stay off screen: showing one activates the app, which other tests running alongside would feel.
         coordinator.presentEditor = { [unowned self] _, frame, open in shown.append(open ? "forward" : frame.map { "\($0)" } ?? "sized") }
         settings.areaPresentation = presentation
@@ -191,4 +191,104 @@ import TestSupport
     rig.coordinator.keepOpenEditorsForQuit()
     let entry = await withCheckedContinuation { c in rig.history.load(.newest) { c.resume(returning: $0) } }
     #expect(entry?.document?.annotations.count == 1 && entry?.frame == e.editor.window?.frame)
+}
+
+/// Loads held on the history's queue (`hold`) come back only after what the user did meanwhile.
+@Test @MainActor func aRestoreThatComesBackAfterAClearOrTurnOffOpensNothing() async {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    await rig.capture(width: 100)
+    for e in rig.editors { e.editor.close() }
+    await rig.settle()
+    // Cleared while Restore Previous reads: the read finds the capture, but nothing opens.
+    var release = rig.history.hold()
+    rig.coordinator.restorePreviousCapture()
+    rig.coordinator.clearCaptureHistory()
+    release()
+    await rig.settle()
+    #expect(rig.editors.isEmpty)
+    // Turned off while it reads.
+    await rig.capture(width: 110)
+    for e in rig.editors { e.editor.close() }
+    await rig.settle()
+    release = rig.history.hold()
+    rig.coordinator.restorePreviousCapture()
+    rig.settings.keepCaptureHistory = false
+    release()
+    await rig.settle()
+    #expect(rig.editors.isEmpty)
+    // A newer Restore wins over an older one still reading: one editor, not two answers.
+    rig.settings.keepCaptureHistory = true
+    release = rig.history.hold()
+    rig.coordinator.restorePreviousCapture()
+    rig.coordinator.restorePreviousCapture()
+    release()
+    await rig.settle()
+    #expect(rig.editors.count == 1 && rig.shown.filter { $0 == "forward" }.isEmpty)
+}
+
+@Test @MainActor func aStepThatComesBackAfterItsEditorClosedOpensNothing() async {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    for w in [100, 110] { await rig.capture(width: w) }
+    await rig.settle()
+    let ids = rig.entries()
+    for e in rig.editors where e.historyID != ids[1] { e.editor.close() }
+    await rig.settle()
+    guard let source = rig.editors.first?.editor else { Issue.record("no editor"); return }
+    annotate(source)
+    // ⌘[ then ⌘W before the read comes back: the closed editor's capture is kept as edited, and
+    // the step neither closes nor opens anything.
+    let release = rig.history.hold()
+    rig.coordinator.stepHistory(from: source, older: true)
+    source.close()
+    release()
+    await rig.settle()
+    #expect(rig.editors.isEmpty)
+    let newest = await withCheckedContinuation { c in rig.history.load(.newest) { c.resume(returning: $0) } }
+    #expect(newest?.id == ids[1] && newest?.document?.annotations.count == 1)
+    // Cleared while a step reads: its editor stays as it is.
+    await rig.capture(width: 120)
+    guard let open = rig.editors.first?.editor else { Issue.record("no editor"); return }
+    let hold = rig.history.hold()
+    rig.coordinator.stepHistory(from: open, older: true)
+    rig.coordinator.clearCaptureHistory()
+    hold()
+    await rig.settle()
+    #expect(rig.editors.count == 1 && rig.editors.first?.editor === open)
+}
+
+@Test @MainActor func quittingRightAfterTurningHistoryOffStillFinishesDeleting() async {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    await rig.capture(width: 100)
+    await rig.settle()
+    // A second capture's write is still queued when the setting goes off and the app quits.
+    let release = rig.history.hold()
+    await rig.capture(width: 110)
+    rig.settings.keepCaptureHistory = false
+    rig.coordinator.clearCaptureHistory()
+    release()
+    rig.coordinator.keepOpenEditorsForQuit(timeout: 5)
+    // No settling: the quit waited for the write and then the deletion.
+    #expect(!FileManager.default.fileExists(atPath: rig.history.directory.path))
+}
+
+@Test @MainActor func aCardAlreadyCopiedSavedOrDraggedOutKeepsItsCaptureOnEsc() async {
+    let rig = Rig(presentation: .thumbnail)
+    defer { rig.tearDown() }
+    let image = TestImages.solid(width: 100, height: 60, rgba: (0, 0, 200, 255))
+    // Copied or saved automatically after the capture: the card starts out used.
+    let automatic = rig.history.add(image, scale: 1)
+    rig.coordinator.cardActions(image, scale: 1, historyID: automatic, used: true).close()
+    // Dragged out of the card as a file.
+    let dragged = rig.history.add(image, scale: 1)
+    let card = rig.coordinator.cardActions(image, scale: 1, historyID: dragged)
+    card.dragOut()
+    card.close()
+    // Nobody used it: it goes.
+    let unused = rig.history.add(image, scale: 1)
+    rig.coordinator.cardActions(image, scale: 1, historyID: unused).close()
+    await rig.settle()
+    #expect(rig.entries() == [automatic, dragged])
 }

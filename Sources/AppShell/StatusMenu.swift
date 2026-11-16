@@ -45,6 +45,11 @@ final class StatusMenu {
         func capture(_ title: String, _ action: HotkeyAction, _ kind: CaptureKind) -> SLMenuPanel.Row {
             .item(title: title, shortcut: hk[action]?.displayString, checked: nil) { [weak self] in self?.run(kind) }
         }
+        // Restore Previous and its Clear only while captures are kept.
+        let history: [SLMenuPanel.Row] = settings.keepCaptureHistory ? [
+            .item(title: "Restore Previous Capture", shortcut: nil, checked: nil) { [weak self] in self?.commands.restorePrevious() },
+            .item(title: "Clear Capture History…", shortcut: nil, checked: nil) { [weak self] in self?.confirmClearHistory() },
+        ] : []
         let menu = SLMenuPanel(rows: [
             capture("Fullscreen Screenshot", .fullscreen, .fullscreen),
             capture("Area Capture", .area, .area),
@@ -61,8 +66,7 @@ final class StatusMenu {
             .separator,
             .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
             .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },
-            .item(title: "Restore Previous Capture", shortcut: nil, checked: nil) { [weak self] in self?.commands.restorePrevious() },
-            .item(title: "Clear Capture History", shortcut: nil, checked: nil) { [weak self] in self?.commands.clearHistory() },
+        ] + history + [
             .separator,
             .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },
             .item(title: "Launch at Login", shortcut: nil, checked: settings.launchAtLogin) { [weak self] in
@@ -74,6 +78,12 @@ final class StatusMenu {
         ])
         menu.onActivate = { [weak self] in self?.popover.close() }
         popover.show(content: menu, relativeTo: button, edge: .below)
+    }
+
+    /// Clear Capture History…: asks first, in the same popover under the item.
+    private func confirmClearHistory() {
+        guard let button = item.button else { return }
+        ClearHistoryConfirmation.show(in: popover, relativeTo: button) { [weak self] in self?.commands.clearHistory() }
     }
 
     private func run(_ kind: CaptureKind) {

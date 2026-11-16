@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 
 public enum ImageEncoderError: Error, Equatable {
     case encodeFailed
@@ -21,16 +22,47 @@ public enum ImageEncoder {
         return seen.count > photoColorThreshold ? .heic : .png
     }
 
+    /// The encoded bytes, in memory. For small images only: encoding into a data buffer leaves the
+    /// encoded size behind in the footprint on every call, so captures go through `write` instead.
     public static func encode(_ image: CGImage, as format: SaveFormat, downscaleTo1x: Bool, scale: CGFloat) throws -> Data {
         let concrete = resolvedFormat(format, for: image)
-        var source = image
-        if downscaleTo1x, scale > 1 {
-            source = try downscale(image, by: scale)
-        }
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, concrete.utType.identifier as CFString, 1, nil) else {
             throw ImageEncoderError.encodeFailed
         }
+        try finish(dest, image, concrete, downscaleTo1x: downscaleTo1x, scale: scale)
+        return data as Data
+    }
+
+    /// Encodes straight into the file at `url`, never holding the encoded bytes in memory. It's
+    /// written beside `url` and renamed into place (replacing what was there), so nobody sees half
+    /// a file. Returns the concrete format written.
+    @discardableResult
+    public static func write(_ image: CGImage, as format: SaveFormat, downscaleTo1x: Bool, scale: CGFloat, to url: URL) throws -> SaveFormat {
+        let concrete = resolvedFormat(format, for: image)
+        try placeAtomically(at: url) { temp in
+            guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, concrete.utType.identifier as CFString, 1, nil) else {
+                throw ImageEncoderError.encodeFailed
+            }
+            try finish(dest, image, concrete, downscaleTo1x: downscaleTo1x, scale: scale)
+        }
+        return concrete
+    }
+
+    /// Runs `make` on a hidden name beside `url`, then renames it to `url`; the hidden file goes on failure.
+    public static func placeAtomically(at url: URL, _ make: (URL) throws -> Void) throws {
+        let temp = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+        do {
+            try make(temp)
+            guard rename(temp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    private static func finish(_ dest: CGImageDestination, _ image: CGImage, _ concrete: SaveFormat, downscaleTo1x: Bool, scale: CGFloat) throws {
+        let source = downscaleTo1x && scale > 1 ? try downscale(image, by: scale) : image
         var props: [CFString: Any] = [:]
         switch concrete {
         case .jpeg: props[kCGImageDestinationLossyCompressionQuality] = 0.9
@@ -39,7 +71,6 @@ public enum ImageEncoder {
         }
         CGImageDestinationAddImage(dest, source, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ImageEncoderError.encodeFailed }
-        return data as Data
     }
 
     private static func downscale(_ image: CGImage, by scale: CGFloat) throws -> CGImage {
@@ -55,4 +86,44 @@ public enum ImageEncoder {
         guard let out = ctx.makeImage() else { throw ImageEncoderError.encodeFailed }
         return out
     }
+}
+
+/// One PNG encode of an image, shared by everything that wants it (Copy, Save, Restore Previous,
+/// pastes): made on first use, into a temporary file that goes when the last user lets go. Whoever
+/// asks while it's being made waits for it, and lends the encoder their priority. The image (or
+/// whatever `render` holds to make it) is let go once encoded.
+public final class SharedPNG: Sendable {
+    private enum State { case pending(@Sendable () -> CGImage?), done(URL?) }
+    private let state: OSAllocatedUnfairLock<State>
+    private let url: URL
+
+    /// `render` makes the image when it's first needed: a composed export, say, made off the main
+    /// thread unless a paste asks for it first.
+    public init(render: @escaping @Sendable () -> CGImage?) {
+        state = OSAllocatedUnfairLock(initialState: .pending(render))
+        url = FileManager.default.temporaryDirectory.appending(path: "snapline-\(UUID().uuidString).png")
+    }
+
+    public convenience init(_ image: CGImage) { self.init { image } }
+
+    /// The PNG file, encoded on the first call; nil if the image couldn't be made or encoded.
+    public func file() -> URL? {
+        state.withLockUnchecked { s in
+            switch s {
+            case .done(let u): return u
+            case .pending(let render):
+                let written = render().map { (try? ImageEncoder.write($0, as: .png, downscaleTo1x: false, scale: 1, to: url)) != nil } ?? false
+                s = .done(written ? url : nil)
+                return written ? url : nil
+            }
+        }
+    }
+
+    /// Whether the encode has run (successfully or not).
+    public var isFinished: Bool { state.withLockUnchecked { if case .done = $0 { true } else { false } } }
+
+    /// The PNG's bytes, mapped from its file: clean pages that never count in the footprint.
+    public func data() -> Data? { file().flatMap { try? Data(contentsOf: $0, options: .alwaysMapped) } }
+
+    deinit { try? FileManager.default.removeItem(at: url) }
 }

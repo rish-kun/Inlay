@@ -214,3 +214,19 @@ private extension EditorDocument.Snapshot {
         return s
     }
 }
+
+@Test @MainActor func aCaptureSharedWithCopyIsEncodedOnceAndLinked() async throws {
+    let h = tempHistory()
+    defer { try? FileManager.default.removeItem(at: h.directory) }
+    let image = TestImages.solid(width: 40, height: 30, rgba: (0, 0, 255, 255))
+    let renders = Mutex(0)
+    let png = SharedPNG { renders.withLock { $0 += 1 }; return image }
+    let id = h.add(image, scale: 1, png: png)
+    #expect(h.drain(timeout: 5))
+    // History made the PNG; Copy finds it made and gets the same file (one encode, one inode).
+    let file = try #require(png.file())
+    let kept = h.directory.appending(path: id).appending(path: "capture.png")
+    func inode(_ u: URL) -> Int? { (try? FileManager.default.attributesOfItem(atPath: u.path))?[.systemFileNumber] as? Int }
+    #expect(renders.withLock { $0 } == 1 && inode(file) != nil && inode(file) == inode(kept))
+    #expect(await load(h, .newest)?.image.width == 40)
+}

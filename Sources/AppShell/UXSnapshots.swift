@@ -229,6 +229,7 @@ extension AppDelegate {
             }
             // Lane a: capture history (Restore Previous): its cost on the large mock, and its settings.
             await runHistoryBench(note: note)
+            await runOutputBench(note: note)
             await snapshotHistorySettings(write: write, note: note)
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)
