@@ -91,3 +91,50 @@ private func inkPixels(_ image: CGImage, in r: CGRect) -> Int {
         #expect(e.currentTool == tool, "\(c)")
     }
 }
+
+/// The pixel at (`x`, `y`) (top-left origin), on an sRGB copy.
+private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> RGBA8 {
+    PixelReader.sample(image, pixelRect: CGRect(x: x, y: y, width: 1, height: 1), convertToSRGB: true)[0]
+}
+
+private func near(_ p: RGBA8, _ hex: UInt32, tolerance: Int = 24) -> Bool {
+    abs(Int(p.r) - Int(hex >> 16 & 255)) <= tolerance && abs(Int(p.g) - Int(hex >> 8 & 255)) <= tolerance
+        && abs(Int(p.b) - Int(hex & 255)) <= tolerance
+}
+
+@Test @MainActor func anAnnotatedDocumentsExportHoldsEachAnnotationsPixels() {
+    let e = makeEditor(Exports())
+    func add(_ shape: Shape, color: Int = 0, fill: FillMode = .none, text: TextStyle = .plain) {
+        let style = AnnotationStyle(color: RGBAColor.palette[color], sizeStep: 2, line: .solid, fill: fill, text: text)
+        e.apply(.add(Annotation(id: UUID(), shape: shape, style: style)))
+    }
+    add(.rect(CGRect(x: 20, y: 20, width: 100, height: 60)))                          // red outline
+    add(.oval(CGRect(x: 150, y: 20, width: 100, height: 60)), color: 2, fill: .opaque) // blue disc
+    add(.arrow(from: CGPoint(x: 150, y: 150), to: CGPoint(x: 260, y: 150)))
+    add(.counter(center: CGPoint(x: 50, y: 150), number: 1))
+    add(.text(origin: CGPoint(x: 20, y: 220), string: "Hi"), color: 2, text: .background)
+    e.apply(.add(Annotation(id: UUID(), shape: .highlight(CGRect(x: 300, y: 20, width: 80, height: 40)),
+                            style: AnnotationStyle(color: RGBAColor.highlighterPalette[0], sizeStep: 2, line: .solid, fill: .none))))
+    guard let img = e.exportImage() else { Issue.record("no export"); return }
+    #expect(img.width == 400 && img.height == 300)
+    #expect(near(pixel(img, 20, 50), 0xFF0C01))                     // the rectangle's left edge
+    #expect(near(pixel(img, 70, 50), 0xFFFFFF))                     // its inside stays clear
+    #expect(near(pixel(img, 200, 50), 0x00AFEE))                    // the oval's fill
+    #expect(near(pixel(img, 190, 150), 0xFF0C01))                   // the arrow's shaft
+    #expect(near(pixel(img, 42, 150), 0xFF0C01))                    // the counter's disc beside its digit
+    #expect(near(pixel(img, 340, 40), 0xFFF68D))                    // the highlighter on white
+    let label = PixelReader.sample(img, pixelRect: CGRect(x: 10, y: 210, width: 80, height: 50), convertToSRGB: true)
+    #expect(label.filter { near($0, 0x00AFEE) }.count > 200)        // the text's background box
+    #expect(near(pixel(img, 390, 290), 0xFFFFFF))                   // and nothing where there's nothing
+}
+
+@Test @MainActor func theSelectionOutlineKeepsItsScreenWeightAtAnyZoom() {
+    let e = makeEditor(Exports())
+    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 20, y: 20, width: 100, height: 60)), style: .default)
+    e.apply(.add(a))
+    e.select(a)
+    for m: CGFloat in [0.25, 1, 4] {
+        e.canvas.setMagnification(m, backingScale: 2)
+        #expect(e.canvas.selectionLineWidth.map { abs($0 - 1.5 / m) < 0.001 } == true, "\(m)")
+    }
+}

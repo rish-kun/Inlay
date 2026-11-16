@@ -1,5 +1,6 @@
 #if SNAPLINE_SELFTEST
 import AppKit
+import Annotations
 import Capture
 import Editor
 import Imaging
@@ -24,7 +25,7 @@ extension AppDelegate {
             await capture.warmUp()
             let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
             let scale = screen.backingScaleFactor
-            note("screen visible=\(screen.visibleFrame) scale=\(scale) appearance=\(NSApp.effectiveAppearance.name.rawValue) (editor-dark-* force darkAqua)")
+            note("screen visible=\(screen.visibleFrame) scale=\(scale) appearance=\(NSApp.effectiveAppearance.name.rawValue) (editor-dark-* force darkAqua, editor-light-* aqua)")
             // Image sizes in pixels: small, Shottr's reference (1686x970), large, tall, wide.
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
@@ -40,21 +41,27 @@ extension AppDelegate {
             // (the window takes the bar's room back), and the minimum width at 1600% (the compact
             // size and zoom readout, its slot fixed). Then the Backdrop bar widened to two rows and
             // narrowed to 600 pt while it shows (it re-flows to three; the minimum height follows).
-            // Last, in the dark appearance: the reference with the toolbar, the narrow window with its
-            // "…" menu open, and the Backdrop bar.
+            // Then in the dark appearance: the reference with the toolbar, the narrow window with its
+            // "…" menu open, and the Backdrop bar; and the same in the light one, plus the Arrow and
+            // Blur options bars. Last, the reference with annotations made through the document:
+            // every tool's rendering, one selected with its handles; then spotlights and an erase.
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
                          ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970),
                          ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970),
-                         ("blur", 1686, 970), ("blur-minimum", 1686, 970)]
+                         ("blur", 1686, 970), ("blur-minimum", 1686, 970),
+                         ("light-toolbar", 1686, 970), ("light-narrow", 1686, 970), ("light-optionsbar", 1686, 970),
+                         ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
-                                         "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur]
+                                         "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
+                                         "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop]
             for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
+                if name.hasPrefix("light-") { editor.window?.appearance = NSAppearance(named: .aqua) }
                 let narrow = name.hasSuffix("narrow")
                 var extraNote = ""
                 if narrow || name.hasSuffix("minimum"), let win = editor.window {
@@ -73,6 +80,7 @@ extension AppDelegate {
                 }
                 if name == "zoomed-minimum" { editor.zoomForSelfTest(16) }
                 if let tool = tools[name] { editor.currentTool = tool }
+                if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 // Window heights step by step through a transition.
                 let steps: [(String, @MainActor () -> Void)] = switch name {
                 case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
@@ -96,6 +104,8 @@ extension AppDelegate {
                     if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false) {
                         write(shot, "editor-\(name).png")
                     }
+                    // The annotated exports too, at native pixels: what Copy and Save hand out.
+                    if name.hasPrefix("annotated"), let out = editor.exportImage() { write(out, "export-\(name).png") }
                     if narrow {
                         // The "…" menu, on its own (only our windows, never what's behind them),
                         // with its second row highlighted from the keyboard.
@@ -106,7 +116,7 @@ extension AppDelegate {
                         if let menu = win.childWindows?.first {
                             note("overflow-menu frame=\(menu.frame)")
                             if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false, showsCursor: false) {
-                                write(shot, name == "narrow" ? "editor-overflow.png" : "editor-dark-overflow.png")
+                                write(shot, name == "narrow" ? "editor-overflow.png" : "editor-\(name.dropLast("narrow".count))overflow.png")
                             }
                         }
                     }
@@ -185,6 +195,50 @@ extension AppDelegate {
     private static func setWidth(_ window: NSWindow?, _ width: CGFloat) {
         guard let window else { return }
         window.setFrame(CGRect(x: window.frame.midX - width / 2, y: window.frame.minY, width: width, height: window.frame.height), display: true)
+    }
+
+    /// Annotations on the reference mock (1686x970 px), made through the document as the tools
+    /// would: arrows of each kind, rectangle and oval, text plain and on a background, counters,
+    /// blur, pixelate and blur-text over the mock's text lines, a highlighter, a ruler, a magnifier,
+    /// and the rectangle selected; or (`effects`) spotlights and an erase.
+    private static func annotate(_ editor: EditorWindowController, effects: Bool) {
+        func style(_ color: Int = 0, step: Int = 2, fill: FillMode = .none, arrow: ArrowKind = .straight, text: TextStyle = .plain) -> AnnotationStyle {
+            AnnotationStyle(color: RGBAColor.palette[color], sizeStep: step, line: .solid, fill: fill, arrow: arrow, text: text)
+        }
+        func add(_ shape: Shape, _ s: AnnotationStyle = style()) -> Annotation {
+            let a = Annotation(id: UUID(), shape: shape, style: s)
+            editor.apply(.add(a))
+            return a
+        }
+        // The mock's text lines start at x 420, 17 px tall, every 38.8 px from y 152.8.
+        func line(_ i: Int) -> CGFloat { 152.8 + 38.8 * CGFloat(i) }
+        if effects {
+            // Two holes in the dim, and the title bar erased into the page around it.
+            _ = add(.spotlight(CGRect(x: 410, y: 140, width: 520, height: 120), oval: false))
+            _ = add(.spotlight(CGRect(x: 1000, y: 330, width: 260, height: 160), oval: true))
+            _ = add(.conceal(CGRect(x: 405, y: 45, width: 705, height: 65), mode: .erase, regions: []))
+            return
+        }
+        _ = add(.arrow(from: CGPoint(x: 520, y: 330), to: CGPoint(x: 700, y: 210)))
+        _ = add(.arrow(from: CGPoint(x: 780, y: 330), to: CGPoint(x: 960, y: 210), control: CGPoint(x: 930, y: 340)), style(arrow: .curved))
+        _ = add(.arrow(from: CGPoint(x: 1040, y: 330), to: CGPoint(x: 1220, y: 210)), style(arrow: .double))
+        _ = add(.arrow(from: CGPoint(x: 1300, y: 330), to: CGPoint(x: 1480, y: 210)), style(arrow: .handDrawn))
+        let rect = add(.rect(CGRect(x: 440, y: 380, width: 240, height: 110)))
+        _ = add(.oval(CGRect(x: 720, y: 380, width: 220, height: 110)), style(1, fill: .translucent))
+        _ = add(.rect(CGRect(x: 980, y: 380, width: 200, height: 110)), style(5, fill: .handDrawn))
+        _ = add(.text(origin: CGPoint(x: 1220, y: 384), string: "On a background"), style(2, step: 3, text: .background))
+        _ = add(.text(origin: CGPoint(x: 1220, y: 448), string: "Plain text"), style(3, step: 3))
+        _ = add(.counter(center: CGPoint(x: 470, y: 560), number: 1))
+        _ = add(.counter(center: CGPoint(x: 530, y: 560), number: 2))
+        _ = add(.conceal(CGRect(x: 600, y: line(10) - 8, width: 220, height: 80), mode: .blur, regions: []))
+        _ = add(.conceal(CGRect(x: 860, y: line(10) - 8, width: 220, height: 80), mode: .pixelate, regions: []))
+        _ = add(.conceal(CGRect(x: 1120, y: line(10) - 8, width: 260, height: 80), mode: .blurText,
+                         regions: [CGRect(x: 1120, y: line(10) - 3, width: 260, height: 23), CGRect(x: 1120, y: line(11) - 3, width: 213, height: 23)]))
+        _ = add(.highlight(CGRect(x: 416, y: line(14) - 8, width: 520, height: 33)),
+                AnnotationStyle(color: RGBAColor.highlighterPalette[0], sizeStep: 2, line: .solid, fill: .none))
+        _ = add(.ruler(from: CGPoint(x: 420, y: 790.5), to: CGPoint(x: 1100, y: 790.5), label: "340 pt"), style(2))
+        _ = add(.magnifier(center: CGPoint(x: 1240, y: 860), radius: 90, zoom: 2.5))
+        editor.selectForSelfTest(rect)
     }
 
     /// A made-up app window (sidebar, title, text lines, a card, buttons) at any size.

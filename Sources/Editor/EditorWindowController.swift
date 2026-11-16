@@ -452,6 +452,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Presses the toolbar's "…" button, for the UX snapshots.
     public func pressToolOverflow() { topBar.tools.press(at: topBar.inlineCount) }
 
+    /// Selects `a` (its handles show), for the UX snapshots.
+    public func selectForSelfTest(_ a: Annotation) { select(a) }
+
     /// Moves the open overflow menu's highlight as the ↓ key does, for the UX snapshots.
     public func highlightNextOverflowRow() { topBar.overflowMenu?.moveHighlight(1) }
 

@@ -44,6 +44,7 @@ final class CanvasView: NSView {
     /// Reshape handles of the selection: one shape layer for all of them.
     private let handlesLayer = CAShapeLayer()
     private var handlePoints: [CGPoint] = []
+    private var selectionRect: CGRect?
     /// The scroll view's magnification, so handles keep a constant on-screen size.
     private(set) var magnification: CGFloat = 1
     private let cropDim = CAShapeLayer()
@@ -165,17 +166,22 @@ final class CanvasView: NSView {
         for l in [spotlightLayer, cropDim, cropBorder, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
     }
 
-    /// Dashed outline around the selected annotation (image pixels), or nil to hide it.
+    /// Dashed outline around the selected annotation (image pixels), or nil to hide it. Like
+    /// the handles, its weight, dashes and 3 pt gap are screen points at any zoom.
     func setSelection(_ rect: CGRect?) {
+        selectionRect = rect
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard let rect else { selectionLayer.isHidden = true; return }
-        let w = 1.5 * scale
-        selectionLayer.path = CGPath(rect: rect.insetBy(dx: -3 * scale, dy: -3 * scale), transform: nil)
-        selectionLayer.lineWidth = w
-        selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * scale)), NSNumber(value: Double(3 * scale))]
+        let pt = pixelsPerScreenPoint
+        selectionLayer.path = CGPath(rect: rect.insetBy(dx: -3 * pt, dy: -3 * pt), transform: nil)
+        selectionLayer.lineWidth = 1.5 * pt
+        selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * pt)), NSNumber(value: Double(3 * pt))]
         selectionLayer.isHidden = false
     }
+
+    /// The selection outline's width, in image pixels (for tests).
+    var selectionLineWidth: CGFloat? { selectionLayer.isHidden ? nil : selectionLayer.lineWidth }
 
     /// Swaps in a new base image of the same size (Rasterize). Annotation layers built on
     /// the old one must already be gone.
@@ -325,6 +331,7 @@ final class CanvasView: NSView {
     func setMagnification(_ m: CGFloat, backingScale: CGFloat) {
         magnification = m
         if !handlePoints.isEmpty { setHandles(handlePoints) }
+        if let selectionRect { setSelection(selectionRect) }
         let s = min(backingScale * m / scale, 4)
         for l in layers.values { l.setTextContentsScale(s) }
     }
