@@ -51,3 +51,27 @@ import Testing
     NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: menu.popover.window)
     #expect(!menu.popover.isShown && menu.popover.installedHooks == 0 && captures == ["area"] && opened == 1)
 }
+
+/// Typed keys at the open dropdown: a row's shortcut chooses it; a letter highlights the next row starting with it.
+@Test @MainActor func statusMenuTakesShortcutsAndTypeSelect() {
+    _ = NSApplication.shared
+    let settings = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
+    var opened = 0, shown = 0
+    let menu = StatusMenu(settings: settings, perform: { _ in },
+                          commands: .init(recognizeText: {}, openFile: { opened += 1 }, openFromClipboard: {}, showSettings: { shown += 1 }))
+    defer { menu.remove() }
+    menu.popover.isAppActive = { false }
+    guard let button = menu.item.button, let action = button.action else { Issue.record("no status item button"); return }
+    func click() { NSApp.sendAction(action, to: button.target, from: button) }
+    func key(_ c: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+        menu.popover.keyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                              characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
+    }
+    click()
+    let rows = menu.popover.window?.contentView?.subviews.first as? SLMenuPanel
+    #expect(key("r", 15) == nil && rows?.highlightedRow == 2)      // Repeat Area Capture
+    #expect(key("r", 15) == nil && rows?.highlightedRow == 9)      // then Recognize Text/QR
+    #expect(key("O", 31, [.command, .shift]) == nil && opened == 1 && !menu.popover.isShown)
+    click()
+    #expect(key(",", 43, .command) == nil && shown == 1 && !menu.popover.isShown)
+}

@@ -502,9 +502,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateInfo()
     }
 
-    /// The final image: crop plus annotations, at native pixels.
+    /// The final image: crop plus annotations, at native pixels. The one export boundary (Copy,
+    /// Save, Save As, Pin, Copy Text, Esc-copy, drag-out): text still being typed is committed
+    /// first, so the image holds what the user sees.
     public func exportImage() -> CGImage? {
-        Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper)
+        finishTextEditing()
+        return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper)
     }
 
     private func toolChanged() {
@@ -776,6 +779,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     func finishTextEditing() {
         textEditor?.finish()
     }
+
+    /// The in-place text entry, while one is open (for tests).
+    var textEditorForTests: TextEditingController? { textEditor }
 
     private func hover(_ p: CGPoint) {
         if let sel = selected, handle(of: sel, at: p) == nil,

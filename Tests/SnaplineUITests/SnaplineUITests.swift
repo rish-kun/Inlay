@@ -411,3 +411,80 @@ private final class KeylessWindow: NSWindow {
     s.setValueFromUser(500, final: true)
     #expect(s.value == 100)
 }
+
+private func typed(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                     characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+}
+
+@Test @MainActor func aRowsShortcutTypedAtAnOpenMenuChoosesItAndOtherLettersTypeSelect() {
+    var fired: [String] = []
+    let menu = SLMenuPanel(rows: [
+        .item(title: "Ruler", icon: .ruler, shortcut: "1 or 2", checked: nil) { fired.append("ruler") },
+        .item(title: "Spotlight", icon: .spotlight, shortcut: "S", checked: nil) { fired.append("spotlight") },
+        .separator,
+        .item(title: "Settings…", shortcut: "⌘,", checked: nil) { fired.append("settings") },
+        .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { fired.append("open") },
+        .item(title: "Oval", shortcut: "O", checked: nil) { fired.append("oval") },
+        .item(title: "Launch at Login", shortcut: nil, checked: false) { fired.append("login") },
+    ])
+    var activations = 0
+    menu.onActivate = { activations += 1 }
+    #expect(menu.popoverKeyDown(typed("s", 1)) && fired == ["spotlight"])           // lower case, as typed
+    #expect(menu.popoverKeyDown(typed("2", 19)) && fired.last == "ruler")           // either of "1 or 2"
+    #expect(menu.popoverKeyDown(typed("o", 31)) && fired.last == "oval")            // "O", not "⇧⌘O"
+    #expect(menu.popoverKeyDown(typed("O", 31, [.command, .shift])) && fired.last == "open")
+    #expect(menu.popoverKeyDown(typed(",", 43, .command)) && fired.last == "settings")
+    #expect(activations == 5 && menu.highlightedRow == nil)
+    // A letter no shortcut uses highlights the next row starting with it, wrapping round; nothing runs.
+    #expect(menu.popoverKeyDown(typed("l", 37)) && menu.highlightedRow == 6 && fired.count == 5)
+    #expect(menu.popoverKeyDown(typed("r", 15)) && menu.highlightedRow == 0)
+    // An unknown ⌘ chord goes on to the menu bar; a key with no character too.
+    #expect(!menu.popoverKeyDown(typed("q", 12, .command)) && !menu.popoverKeyDown(typed("", 0)))
+}
+
+@Test @MainActor func aPalettePopoverTakesArrowsReturnDigitsAndEsc() {
+    _ = NSApplication.shared
+    let window = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let anchor = NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30))
+    window.contentView!.addSubview(anchor)
+    let popover = SLPopover()
+    popover.isAppActive = { true }
+    var picked: [Int] = []
+    let palette = SLPaletteView(colors: [.red, .green, .blue], selected: 1)
+    palette.onPick = { picked.append($0); popover.close() }
+    popover.show(content: palette, relativeTo: anchor, edge: .above)
+    #expect(palette.highlighted == 1)
+    #expect(popover.keyDown(typed("", 124)) == nil && popover.keyDown(typed("", 124)) == nil && palette.highlighted == 2)   // stops at the end
+    #expect(popover.keyDown(typed("", 123)) == nil && palette.highlighted == 1)
+    #expect(popover.keyDown(typed("", 36)) == nil && picked == [1] && !popover.isShown)
+    popover.show(content: SLPaletteView(colors: [.red, .green, .blue], selected: nil), relativeTo: anchor)
+    (popover.window?.contentView?.subviews.first as? SLPaletteView)?.onPick = { picked.append($0); popover.close() }
+    #expect(popover.keyDown(typed("9", 25)) == nil && popover.isShown)      // no ninth colour: nothing, and no further
+    #expect(popover.keyDown(typed("3", 20)) == nil && picked == [1, 2] && !popover.isShown)
+    // Esc closes without picking; the swatch's next press shows it again as before.
+    popover.show(content: palette, relativeTo: anchor)
+    #expect(popover.keyDown(typed("", 53)) == nil && !popover.isShown && picked == [1, 2])
+    popover.show(content: palette, relativeTo: anchor)
+    #expect(popover.isShown && popover.keyDown(typed("", 49)) == nil && picked == [1, 2, 1])
+    window.close()
+}
+
+@Test @MainActor func aPopoversPanelTakesItsParentWindowsAppearance() {
+    _ = NSApplication.shared
+    for name in [NSAppearance.Name.aqua, .darkAqua] {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: name)
+        let anchor = NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30))
+        window.contentView!.addSubview(anchor)
+        let popover = SLPopover()
+        let menu = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}])
+        popover.show(content: menu, relativeTo: anchor)
+        #expect(popover.window?.appearance?.name == name)
+        #expect(menu.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name)
+        popover.close()
+        window.close()
+    }
+}
