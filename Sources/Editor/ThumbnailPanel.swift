@@ -403,19 +403,21 @@ final class ThumbnailView: NSView {
     // Shottr's card: about 202 pt wide, an 8 pt inset, five buttons spread across it on a 32 pt pitch.
     static let width: CGFloat = 202
     static let inset: CGFloat = 8
-    /// The chrome under the well: the buttons, and above them a strip for the key hint, so the
-    /// hint never moves or squeezes the buttons.
-    static let buttonRow: CGFloat = 50
-    static let buttonY: CGFloat = 7
+    /// The chrome under the well. The icons sit in its middle, 18 pt from the well and from the
+    /// card's bottom edge, so the card looks balanced, as Shottr's
+    /// does, for most of its life with no hint showing. The hint's keycaps fit in the top of that
+    /// space, between the well and the buttons, so the hint never moves or squeezes the row.
+    static let buttonRow: CGFloat = 54
+    static let buttonY: CGFloat = (buttonRow - buttonSide) / 2
     static let radius: CGFloat = 12
     static let wellRadius: CGFloat = 6
     static let minWellHeight: CGFloat = 72
     static let maxWellHeight: CGFloat = 160
     static let buttonPitch: CGFloat = 32
-    static let buttonSide: CGFloat = 28
+    static let buttonSide: CGFloat = 26
     static let buttonIconSide: CGFloat = 18
     /// The hint's keycaps sit this far below the well.
-    static let hintGap: CGFloat = 3
+    static let hintGap: CGFloat = 2
     /// A very wide or tall capture is shown whole (letterboxed) unless that leaves its short side
     /// under `minLetterboxSide`; then it's shown `minImageSide` thick and the well crops the rest.
     static let minLetterboxSide: CGFloat = 8
@@ -473,17 +475,14 @@ final class ThumbnailView: NSView {
         return (frame, pixels.integral.intersection(CGRect(origin: .zero, size: s)))
     }
 
-    /// Where a button's tooltip goes, in screen points: centred under the button just below the
-    /// card, so it never covers the capture; beside the card, level with the button, when the
-    /// screen ends below it; above the card as a last resort.
+    /// Where a button's tooltip goes, in screen points: centred on the button just below the card,
+    /// as in Shottr, so it never covers the capture; just above the card when the screen ends below
+    /// it (a card in the bottom corner). Never beside the card, away from the row it labels.
     static func tipOrigin(size: CGSize, button: CGRect, card: CGRect, visibleFrame vf: CGRect) -> CGPoint {
         let gap: CGFloat = 4
-        let centredX = min(max((button.midX - size.width / 2).rounded(), vf.minX + gap), vf.maxX - gap - size.width)
-        if card.minY - gap - size.height >= vf.minY { return CGPoint(x: centredX, y: card.minY - gap - size.height) }
-        let y = (button.midY - size.height / 2).rounded()
-        if card.maxX + gap + size.width <= vf.maxX { return CGPoint(x: card.maxX + gap, y: y) }
-        if card.minX - gap - size.width >= vf.minX { return CGPoint(x: card.minX - gap - size.width, y: y) }
-        return CGPoint(x: centredX, y: card.maxY + gap)
+        let x = min(max((button.midX - size.width / 2).rounded(), vf.minX + gap), vf.maxX - gap - size.width)
+        let below = card.minY - gap - size.height
+        return CGPoint(x: x, y: below >= vf.minY ? below : card.maxY + gap)
     }
 
     /// Return and keypad Enter edit, Esc closes.

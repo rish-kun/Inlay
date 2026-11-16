@@ -4,8 +4,9 @@ import SnaplineUI
 /// The menu-bar item and its kit-drawn dropdown.
 @MainActor
 final class StatusMenu {
-    private let item: NSStatusItem
-    private let popover = SLPopover()
+    /// Internal for tests, which click its button and drive the dropdown's keys.
+    let item: NSStatusItem
+    let popover = SLPopover()
     private let settings: Settings
     private let perform: (CaptureKind) -> Void
     private let commands: Commands

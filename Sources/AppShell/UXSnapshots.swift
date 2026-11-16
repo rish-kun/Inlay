@@ -126,7 +126,7 @@ extension AppDelegate {
                 ("thumbnail-sliver", CGPoint(x: vf.midX, y: vf.midY), 6000, 100),
                 ("thumbnail-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 // Return and Esc claimed: the "↩ Edit" and "Close esc" legends over the row; and a button's
-                // tooltip, in its own window under the card, or beside a card on the screen's bottom edge.
+                // tooltip, in its own window under the card, or above a card on the screen's bottom edge.
                 ("thumbnail-keyhint", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip-corner", nil, 1686, 970),

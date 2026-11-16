@@ -60,8 +60,10 @@ public final class SLDropdown: SLControl {
     }
 }
 
-/// The list shown by `SLDropdown`. Its popover hands it the arrow keys (move the highlight, which
-/// starts on the checked row), Return and Space (pick); Esc closes the popover, as in `SLMenuPanel`.
+/// The list shown by `SLDropdown`. It opens with the checked row highlighted. Its popover hands it
+/// the arrow keys (move the highlight), Return and Space (pick the highlighted row, or keep the
+/// choice when the pointer has cleared the highlight); Esc closes the popover, as in `SLMenuPanel`.
+/// Those keys stop at the list while it's open, so none reaches the window underneath.
 final class SLMenuList: NSView, SLPopoverKeyHandling {
     var onPick: ((Int) -> Void)?
     private let options: [String]
@@ -75,6 +77,7 @@ final class SLMenuList: NSView, SLPopoverKeyHandling {
         self.options = options
         self.selected = selected
         self.width = width
+        highlighted = options.indices.contains(selected) ? selected : (options.isEmpty ? nil : 0)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: CGFloat(options.count) * 22))
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
@@ -95,19 +98,21 @@ final class SLMenuList: NSView, SLPopoverKeyHandling {
     override func mouseUp(with e: NSEvent) { if let i = row(at: convert(e.locationInWindow, from: nil)) { onPick?(i) } }
 
     /// Moves the highlight `step` rows down (up when negative), stopping at the ends; with nothing
-    /// highlighted, the first press lands on the checked row.
+    /// highlighted (the pointer left the list), the first press lands on the checked row.
     func moveHighlight(_ step: Int) {
         guard !options.isEmpty else { return }
-        setHighlight(highlighted.map { min(max($0 + step, 0), options.count - 1) } ?? selected)
+        setHighlight(highlighted.map { min(max($0 + step, 0), options.count - 1) } ?? checkedOrFirst)
     }
+
+    private var checkedOrFirst: Int { options.indices.contains(selected) ? selected : 0 }
 
     func popoverKeyDown(_ event: NSEvent) -> Bool {
         switch event.keyCode {
         case 125: moveHighlight(1)                       // ↓
         case 126: moveHighlight(-1)                      // ↑
+        case 123, 124: break                             // ← →: nothing to move to, but not the window's either
         case 36, 76, 49:                                 // Return, Enter, Space
-            guard let h = highlighted else { return false }
-            onPick?(h)
+            if !options.isEmpty { onPick?(highlighted ?? checkedOrFirst) }
         default: return false
         }
         return true

@@ -54,7 +54,7 @@ private let card = CGSize(width: 202, height: 180)
     let wide = ThumbnailView.cardSize(forImage: CGSize(width: 2800, height: 260))
     let tall = ThumbnailView.cardSize(forImage: CGSize(width: 700, height: 2600))
     #expect(wide.width == 202 && tall.width == 202)
-    #expect(wide.height == 8 + 72 + 50 && tall.height == 8 + 160 + 50)
+    #expect(wide.height == 8 + 72 + 54 && tall.height == 8 + 160 + 54)
     // Tall: full well height, centred, narrower than the well (aspect-fit, not cropped).
     let well = ThumbnailView.wellRect(cardSize: tall)
     let fit = ThumbnailView.fittedRect(forImage: CGSize(width: 700, height: 2600), in: well)
@@ -229,6 +229,11 @@ private let card = CGSize(width: 202, height: 180)
     #expect(zip(buttons, buttons.dropFirst()).allSatisfy { $1.midX - $0.midX == ThumbnailView.buttonPitch })
     #expect(buttons[0].minX == view.bounds.maxX - buttons[4].maxX && buttons[2].midX == view.bounds.midX)
     #expect(buttons.allSatisfy { $0.minY == ThumbnailView.buttonY && $0.height == ThumbnailView.buttonSide })
+    // With no hint showing (most of the card's life), the icons sit midway between the image and
+    // the card's bottom edge, as in Shottr.
+    let well = ThumbnailView.wellRect(cardSize: view.bounds.size)
+    let iconBottom = buttons[0].midY - ThumbnailView.buttonIconSide / 2, iconTop = buttons[0].midY + ThumbnailView.buttonIconSide / 2
+    #expect(well.minY - iconTop == iconBottom - view.bounds.minY && iconBottom == 18)
 }
 
 @MainActor @Test func keycapsSitInAStripUnderTheImageAndNeverMoveTheRow() {
@@ -301,7 +306,7 @@ private let card = CGSize(width: 202, height: 180)
 
 // MARK: - Tooltips
 
-@MainActor @Test func tooltipsGoBelowTheCardOrBesideItNeverOverTheImage() {
+@MainActor @Test func tooltipsGoBelowTheCardOrAboveItNeverBesideItOrOverTheImage() {
     let vf = CGRect(x: 0, y: 0, width: 1920, height: 1050)
     let tip = CGSize(width: 60, height: 18)
     let card = CGRect(x: 800, y: 500, width: 202, height: 226)
@@ -312,17 +317,17 @@ private let card = CGSize(width: 202, height: 180)
     let left = ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 2, y: 509, width: 28, height: 28),
                                        card: card.offsetBy(dx: -798, dy: 0), visibleFrame: vf)
     #expect(left.x == 4)
-    // The card on the screen's bottom edge: beside it, level with the button; on the left near the right edge.
-    let low = card.offsetBy(dx: 0, dy: -495), lowButton = button.offsetBy(dx: 0, dy: -495)
-    #expect(ThumbnailView.tipOrigin(size: tip, button: lowButton, card: low, visibleFrame: vf) == CGPoint(x: 1006, y: 19))
-    let corner = low.offsetBy(dx: 1920 - 1002, dy: 0)
-    #expect(ThumbnailView.tipOrigin(size: tip, button: lowButton.offsetBy(dx: 918, dy: 0), card: corner, visibleFrame: vf)
-            == CGPoint(x: corner.minX - 64, y: 19))
-    // No room below or either side: above the card.
-    let squeezed = CGRect(x: 0, y: 0, width: 210, height: 1050)
-    let o = ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 30, y: 9, width: 28, height: 28),
-                                    card: CGRect(x: 4, y: 0, width: 202, height: 226), visibleFrame: squeezed)
-    #expect(o.y == 230)
+    // The card in the bottom-right corner (where `ThumbnailPlacement.corner` puts it): no room
+    // below, so just above the card, still centred on the button; never beside the card.
+    let corner = CGRect(origin: ThumbnailPlacement.corner(size: card.size, visibleFrame: vf), size: card.size)
+    let pin = CGRect(x: corner.minX + 152, y: corner.minY + 14, width: 26, height: 26)
+    let o = ThumbnailView.tipOrigin(size: tip, button: pin, card: corner, visibleFrame: vf)
+    #expect(o == CGPoint(x: pin.midX - 30, y: corner.maxY + 4))
+    #expect(CGRect(origin: o, size: tip).minX >= corner.minX && CGRect(origin: o, size: tip).maxX <= corner.maxX)
+    // The same on the bottom-left, with the tooltip kept on screen.
+    let lowLeft = CGRect(x: 0, y: 16, width: 202, height: 226)
+    #expect(ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 0, y: 30, width: 26, height: 26), card: lowLeft, visibleFrame: vf)
+            == CGPoint(x: 4, y: 246))
 }
 
 /// Shows a card on a manual clock, for the panel tests below.

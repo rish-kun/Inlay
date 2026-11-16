@@ -174,7 +174,9 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
         return menu.popoverKeyDown(e)
     }
     #expect(menu.highlightedRow == nil)
-    #expect(!key(36))                                  // Return with nothing highlighted goes on to the window
+    // Return and Space with nothing highlighted choose nothing, and stop at the menu all the same;
+    // so do ← and →.
+    #expect(key(36) && key(76) && key(49) && key(123) && key(124) && fired.isEmpty && menu.highlightedRow == nil)
     #expect(key(125) && menu.highlightedRow == 0)      // ↓ starts at the top
     #expect(key(125) && menu.highlightedRow == 2)      // skips the separator
     #expect(key(125) && key(125) && menu.highlightedRow == 3)   // stops at the end
@@ -327,17 +329,43 @@ private final class KeylessWindow: NSWindow {
     }
     d.performPress()
     #expect(d.popover.isShown)
-    #expect(key(36) != nil && d.popover.isShown)       // Return with nothing highlighted goes on
+    // Return before any arrow key picks the checked row it opened on: the list closes, nothing
+    // changes, and the key stops there instead of reaching the window underneath.
+    #expect(key(36) == nil && !d.popover.isShown && got.isEmpty && d.selectedIndex == 1)
+    d.performPress()
     #expect(key(0) != nil)                             // other keys pass through
+    #expect(key(123) == nil && key(124) == nil && d.popover.isShown)   // ← → stop at the list
     #expect(key(126) == nil && key(126) == nil && key(126) == nil)   // starts on the checked row, stops at the top
     #expect(key(125) == nil && key(125) == nil && key(125) == nil)   // and at the bottom
     #expect(key(36) == nil && !d.popover.isShown && got == [2] && d.title == "HEIC")
     // Space picks too; Esc closes without changing anything.
     d.performPress()
-    #expect(key(126) == nil && key(126) == nil && key(49) == nil && !d.popover.isShown && got == [2, 1])
+    #expect(key(126) == nil && key(49) == nil && !d.popover.isShown && got == [2, 1])   // opens on HEIC, one up
     d.performPress()
     #expect(key(125) == nil && key(53) == nil && !d.popover.isShown && got == [2, 1] && d.selectedIndex == 1)
     window.close()
+}
+
+@Test @MainActor func dropdownListOpensOnTheCheckedRowAndKeepsTheChoiceOnceThePointerLeaves() {
+    func key(_ code: UInt16) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    let list = SLMenuList(options: ["Vertical", "Diagonal", "Radial"], selected: 2, width: 120)
+    #expect(list.highlighted == 2)
+    var picked: [Int] = []
+    list.onPick = { picked.append($0) }
+    // The pointer leaving clears the highlight; Space then keeps the checked row, still taking the key.
+    list.mouseExited(with: NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                  context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
+    #expect(list.highlighted == nil)
+    #expect(list.popoverKeyDown(key(49)) && picked == [2])
+    // ↓ from no highlight lands on the checked row too.
+    #expect(list.popoverKeyDown(key(125)) && list.highlighted == 2)
+    // A list with nothing in it still keeps the keys from the window, and picks nothing.
+    let empty = SLMenuList(options: [], selected: 0, width: 120)
+    empty.onPick = { picked.append($0) }
+    #expect(empty.highlighted == nil && empty.popoverKeyDown(key(36)) && empty.popoverKeyDown(key(125)) && picked == [2])
 }
 
 @Test @MainActor func sliderReportsFinalOnMouseUp() {
