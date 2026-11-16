@@ -46,11 +46,15 @@ public enum Recognizer {
     public static func wordBoxes(_ image: CGImage, in rect: CGRect) async -> [CGRect] {
         let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isNull, r.width >= 4, r.height >= 4, let crop = image.cropping(to: r) else { return [] }
-        // Vision can throw when busy (another request loading the model); retry once with the
-        // fast recogniser rather than silently finding no words.
+        // Vision can throw when busy (another request loading the model): retry the accurate
+        // model once. Never fall back to the fast one here (see above); if both attempts fail the
+        // caller gets no boxes and tells the user no text was found, rather than half-redacting.
         let words: [CGRect]
-        if let accurate = try? await wordRects(crop, level: .accurate) { words = accurate }
-        else { words = (try? await wordRects(crop, level: .fast)) ?? [] }
+        if let first = try? await wordRects(crop, level: .accurate) { words = first }
+        else {
+            try? await Task.sleep(for: .milliseconds(150))
+            words = (try? await wordRects(crop, level: .accurate)) ?? []
+        }
         return words.map { $0.offsetBy(dx: r.minX, dy: r.minY).intersection(r) }.filter { !$0.isNull && !$0.isEmpty }
     }
 
