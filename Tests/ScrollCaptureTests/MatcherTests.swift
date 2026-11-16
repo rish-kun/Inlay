@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import Darwin
 import Testing
@@ -62,15 +63,35 @@ private func profiles(_ frames: [CGImage]) -> [LumaProfile] { frames.map { LumaP
     // background daemons can't inflate it the way they inflate wall-clock time.
     // Wall-clock time as well, loosely: CPU time alone can't see a match that waits (a lock, a
     // sleep, a hop to a busy queue) instead of computing.
-    var best = Duration.seconds(1), bestWall = Duration.seconds(60)
-    for _ in 0..<3 {
-        let start = threadCPUTime(), wall = ContinuousClock.now
-        #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 777)
-        best = min(best, threadCPUTime() - start)
-        bestWall = min(bestWall, ContinuousClock.now - wall)
+    // On a thread at user-interactive QoS, which favours performance cores. Even so, a fully loaded
+    // Mac runs it on an efficiency core at times, and the same work then takes over twice the CPU
+    // time (measured on an M-series debug build: about 75 ms on a performance core, 175 ms on an
+    // efficiency core). The ceiling clears the slow core, and still catches a 4× regression.
+    let (best, bestWall, shifts) = onInteractiveThread {
+        var best = Duration.seconds(1), bestWall = Duration.seconds(60), shifts: [Int?] = []
+        for _ in 0..<3 {
+            let start = threadCPUTime(), wall = ContinuousClock.now
+            shifts.append(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift)
+            best = min(best, threadCPUTime() - start)
+            bestWall = min(bestWall, ContinuousClock.now - wall)
+        }
+        return (best, bestWall, shifts)
     }
-    #expect(best < .milliseconds(150))   // debug build ceiling
+    #expect(shifts == [777, 777, 777])
+    #expect(best < .milliseconds(300), "cpu \(best)")   // debug build ceiling
     #expect(bestWall < .seconds(1), "wall \(bestWall)")
+}
+
+private final class ResultBox<T>: @unchecked Sendable { var value: T?; let done = DispatchSemaphore(value: 0) }
+
+/// Runs `work` to completion on a fresh thread at user-interactive QoS and returns its result.
+private func onInteractiveThread<T: Sendable>(_ work: @escaping @Sendable () -> T) -> T {
+    let box = ResultBox<T>()
+    let t = Thread { box.value = work(); box.done.signal() }
+    t.qualityOfService = .userInteractive
+    t.start()
+    box.done.wait()
+    return box.value!
 }
 
 private func threadCPUTime() -> Duration {
