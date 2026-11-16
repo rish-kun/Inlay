@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Testing
 import TestSupport
 @testable import ScrollCapture
@@ -57,12 +58,19 @@ private func profiles(_ frames: [CGImage]) -> [LumaProfile] { frames.map { LumaP
 @Test func matcherIsFastEnough() {
     let big = TestImages.page(width: 1200, height: 6000)
     let p = profiles(TestImages.frames(page: big, viewport: 1600, offsets: [0, 777]))
-    // Best of three, so a busy machine (other builds, sync daemons) doesn't fail a speed check.
+    // This thread's CPU time, best of three: other suites running in parallel (Vision OCR) and
+    // background daemons can't inflate it the way they inflate wall-clock time.
     var best = Duration.seconds(1)
     for _ in 0..<3 {
-        let start = ContinuousClock.now
+        let start = threadCPUTime()
         #expect(ScrollMatcher.match(previous: p[0], current: p[1], direction: .down)?.shift == 777)
-        best = min(best, ContinuousClock.now - start)
+        best = min(best, threadCPUTime() - start)
     }
     #expect(best < .milliseconds(150))   // debug build ceiling
+}
+
+private func threadCPUTime() -> Duration {
+    var t = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+    return .seconds(t.tv_sec) + .nanoseconds(t.tv_nsec)
 }
