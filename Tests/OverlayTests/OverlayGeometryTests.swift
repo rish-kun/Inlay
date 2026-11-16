@@ -43,9 +43,11 @@ import Imaging
 @Test func sizeLabelGoesBelowSelectionOrInsideAtBottomEdge() {
     let b = CGRect(x: 0, y: 0, width: 1000, height: 800)
     let s = CGSize(width: 80, height: 18)
-    let below = OverlayGeometry.sizeLabelFrame(selection: CGRect(x: 100, y: 300, width: 200, height: 100), labelSize: s, bounds: b)
+    let below = OverlayGeometry.sizeLabelFrame(selection: CGRect(x: 100, y: 300, width: 200, height: 100), labelSize: s, bounds: b,
+                                               cursor: CGPoint(x: 300, y: 300))
     #expect(below.maxY <= 300 && below.maxX == 300)
-    let inside = OverlayGeometry.sizeLabelFrame(selection: CGRect(x: 100, y: 2, width: 200, height: 100), labelSize: s, bounds: b)
+    let inside = OverlayGeometry.sizeLabelFrame(selection: CGRect(x: 100, y: 2, width: 200, height: 100), labelSize: s, bounds: b,
+                                                cursor: CGPoint(x: 300, y: 2))
     #expect(inside.minY >= 2 && inside.minY >= b.minY)
 }
 
@@ -85,4 +87,64 @@ import Imaging
 @Test func pixelSnappedRoundsToNearestPixelCorner() {
     #expect(OverlayGeometry.pixelSnapped(CGPoint(x: 10.3, y: 7.76), scale: 2) == CGPoint(x: 10.5, y: 8))
     #expect(OverlayGeometry.pixelSnapped(CGPoint(x: 10.3, y: 7.76), scale: 1) == CGPoint(x: 10, y: 8))
+}
+
+// Round 8: window mode hit-tests a display-local point in global CoreGraphics points (y down from the primary's top).
+@Test func localPointToCoreGraphicsOnASecondDisplay() {
+    let frame = CGRect(x: 1440, y: -200, width: 1920, height: 1080)
+    #expect(OverlayGeometry.cgPoint(local: CGPoint(x: 10, y: 20), displayFrame: frame, primaryHeight: 900) == CGPoint(x: 1450, y: 1080))
+    #expect(OverlayGeometry.cgPoint(local: CGPoint(x: 0, y: 900), displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                    primaryHeight: 900) == .zero)
+    let list = [WindowCandidate(id: 7, cgFrame: CGRect(x: 1400, y: 1000, width: 200, height: 200), layer: 0, ownerPID: 9, alpha: 1)]
+    let p = OverlayGeometry.cgPoint(local: CGPoint(x: 10, y: 20), displayFrame: frame, primaryHeight: 900)
+    #expect(WindowHitTester.window(at: p, in: list, excludingPID: 1)?.id == 7)
+}
+
+// Round 8: the size label sits at the corner being dragged, outside the selection, never off screen.
+@Test func sizeLabelFollowsTheActiveCorner() {
+    let b = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let s = CGSize(width: 80, height: 18)
+    let sel = CGRect(x: 300, y: 300, width: 200, height: 100)
+    let br = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: s, bounds: b, cursor: CGPoint(x: 500, y: 300))
+    #expect(br.maxX == sel.maxX && br.maxY <= sel.minY && br.maxY >= sel.minY - 6)
+    let tl = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: s, bounds: b, cursor: CGPoint(x: 300, y: 400))
+    #expect(tl.minX == sel.minX && tl.minY >= sel.maxY && tl.minY <= sel.maxY + 6)
+    let tr = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: s, bounds: b, cursor: CGPoint(x: 500, y: 400))
+    #expect(tr.maxX == sel.maxX && tr.minY >= sel.maxY)
+}
+
+@Test func sizeLabelIsNeverOffScreenAndClearsTheLoupe() {
+    let b = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let s = CGSize(width: 80, height: 18), safeTop: CGFloat = 30
+    let usable = CGRect(x: 0, y: 0, width: 1000, height: 770)
+    var sels: [CGRect] = [b, CGRect(x: 0, y: 0, width: 40, height: 10), CGRect(x: 960, y: 760, width: 40, height: 40),
+                          CGRect(x: 0, y: 700, width: 1000, height: 100), CGRect(x: 920, y: 0, width: 80, height: 800)]
+    for x in stride(from: 0, through: 900, by: 150) {
+        for y in stride(from: 0, through: 700, by: 140) { sels.append(CGRect(x: x, y: y, width: 100, height: 60)) }
+    }
+    var clear = 0, total = 0
+    for sel in sels {
+        for c in [CGPoint(x: sel.minX, y: sel.minY), CGPoint(x: sel.maxX, y: sel.minY), CGPoint(x: sel.minX, y: sel.maxY), CGPoint(x: sel.maxX, y: sel.maxY)] {
+            let loupe = OverlayGeometry.loupeFrame(cursor: c, size: CGSize(width: 120, height: 140), bounds: b, safeTop: safeTop)
+            let f = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: s, bounds: b, safeTop: safeTop, cursor: c, avoid: loupe)
+            #expect(usable.contains(f), "label \(f) off screen for selection \(sel) cursor \(c)")
+            total += 1
+            if !f.intersects(loupe) { clear += 1 }
+        }
+    }
+    // Away from the screen's edges the label always clears the loupe.
+    #expect(clear >= total * 9 / 10, "\(clear)/\(total) clear of the loupe")
+    let mid = CGRect(x: 300, y: 300, width: 200, height: 100)
+    for c in [CGPoint(x: 300, y: 300), CGPoint(x: 500, y: 300), CGPoint(x: 300, y: 400), CGPoint(x: 500, y: 400)] {
+        let loupe = OverlayGeometry.loupeFrame(cursor: c, size: CGSize(width: 120, height: 140), bounds: b, safeTop: 0)
+        #expect(!OverlayGeometry.sizeLabelFrame(selection: mid, labelSize: s, bounds: b, cursor: c, avoid: loupe).intersects(loupe))
+    }
+}
+
+// Round 8: the loupe's pixel grid: one line between each pair of zoomed pixels, centred on a device pixel.
+@Test func loupeGridLinesSitBetweenZoomedPixels() {
+    let xs = OverlayGeometry.loupeGridLines(side: 120, cells: 15, scale: 2)
+    #expect(xs.count == 14)
+    #expect(xs.first == 8.25 && xs.last == 112.25)
+    #expect(OverlayGeometry.loupeGridLines(side: 120, cells: 15, scale: 1).first == 8.5)
 }

@@ -45,6 +45,9 @@ final class OverlayLayers {
         }
         sizeLabel.backgroundColor = SLTheme.hudBackground.cgColor
         sizeLabel.cornerRadius = 4
+        // A faint rim, as on the loupe, keeps the dark label distinct over dark content.
+        sizeLabel.borderColor = NSColor(white: 1, alpha: 0.25).cgColor
+        sizeLabel.borderWidth = 0.5
         sizeLabel.addSublayer(sizeText.layer)
         root.addSublayer(sizeLabel)
         root.addSublayer(loupe.layer)
@@ -70,7 +73,10 @@ final class OverlayLayers {
     }
 
     /// `selection` in local points. `highlight` styles it as a hovered window instead of an area.
-    func update(bounds: CGRect, selection: CGRect?, pixelSize: CGSize?, highlight: Bool) {
+    /// The size label goes by the selection's corner nearest `cursor` (bottom right without one),
+    /// below the notch band (`safeTop`) and clear of `avoid` (the loupe's frame) where it can.
+    func update(bounds: CGRect, selection: CGRect?, pixelSize: CGSize?, highlight: Bool,
+                cursor: CGPoint? = nil, safeTop: CGFloat = 0, avoid: CGRect? = nil) {
         // Snapped to device pixels: crisp edges, and exactly the pixels an area capture copies.
         let sel = selection.map { OverlayGeometry.pixelAligned($0, scale: scale) }
         for (layer, r) in zip(dims, OverlayGeometry.dimRects(bounds: bounds, hole: sel)) { layer.frame = r }
@@ -103,7 +109,8 @@ final class OverlayLayers {
                 sizeText.layer.frame = CGRect(x: x, y: ((Self.labelHeight - sizeText.lineHeight) / 2).rounded(),
                                               width: sizeText.width, height: sizeText.lineHeight)
             }
-            let frame = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: sizeLabel.bounds.size, bounds: bounds)
+            let frame = OverlayGeometry.sizeLabelFrame(selection: sel, labelSize: sizeLabel.bounds.size, bounds: bounds, safeTop: safeTop,
+                                                       cursor: cursor ?? CGPoint(x: sel.maxX, y: sel.minY), avoid: avoid)
             sizeLabel.frame = CGRect(origin: OverlayGeometry.pixelSnapped(frame.origin, scale: scale), size: frame.size)
             if sizeLabel.isHidden { sizeLabel.isHidden = false }
         } else if !sizeLabel.isHidden {
