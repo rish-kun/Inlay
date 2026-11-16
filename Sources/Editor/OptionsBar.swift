@@ -22,10 +22,13 @@ final class OptionsBar: NSView {
                                            .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
     let spotlightShape = SLSegmentedBar(items: [.init(icon: .shapeRect, toolTip: "Rectangle"), .init(icon: .shapeOval, toolTip: "Oval")],
                                         mode: .selectOne)
-    /// In `ConcealMode.allCases` order.
-    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .blurText, toolTip: "Blur Text"),
-                                             .init(icon: .pixelate, toolTip: "Pixelate"), .init(icon: .pixelateText, toolTip: "Pixelate Text"),
-                                             .init(icon: .erase, toolTip: "Erase"), .init(icon: .eraseText, toolTip: "Erase Text")],
+    /// In `ConcealMode.allCases` order. Labelled, as Shottr's are, when the bar has room (`fitConcealTitles`).
+    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur", title: "Blur"),
+                                             .init(icon: .blurText, toolTip: "Blur Text", title: "Blur Text"),
+                                             .init(icon: .pixelate, toolTip: "Pixelate", title: "Pixelate"),
+                                             .init(icon: .pixelateText, toolTip: "Pixelate Text", title: "Pixelate Text"),
+                                             .init(icon: .erase, toolTip: "Erase", title: "Erase"),
+                                             .init(icon: .eraseText, toolTip: "Erase Text", title: "Erase Text")],
                                      mode: .selectOne)
     let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P)"), .init(icon: .unitsPt, toolTip: "Points (P)")],
                                     mode: .selectOne)
@@ -74,7 +77,8 @@ final class OptionsBar: NSView {
         }
 
         let separator = SLSeparator()
-        for v in [colorSwatch, concealMode, sizeSlider, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] as [NSView] {
+        // Blur's strength slider comes before its modes, as in Shottr.
+        for v in [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] as [NSView] {
             stack.addArrangedSubview(v)
         }
         stack.spacing = 16
@@ -126,11 +130,27 @@ final class OptionsBar: NSView {
         hint.isHidden = hint.text.isEmpty
         colorSwatch.isHidden = !tool.showsColor
         sizeSlider.isHidden = !tool.showsSize
+        fitConcealTitles()
     }
 
     /// The width the current tool's controls need, insets included: the narrowest bar that
-    /// shows them all (the editor's minimum width is at least this for every tool).
-    var contentWidth: CGFloat { ceil(stack.fittingSize.width) + 2 * Self.horizontalInset }
+    /// shows them all, with icon segments (the editor's minimum width is at least this for every tool).
+    var contentWidth: CGFloat {
+        let titles = concealMode.isHidden ? 0 : concealMode.intrinsicContentSize.width - concealMode.width(titled: false)
+        return ceil(stack.fittingSize.width - titles) + 2 * Self.horizontalInset
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitConcealTitles()
+    }
+
+    /// Blur's modes read as words when the bar is wide enough for them, else as icons.
+    private func fitConcealTitles() {
+        guard !concealMode.isHidden else { return }
+        let extra = concealMode.width(titled: true) - concealMode.width(titled: false)
+        concealMode.showsTitles = contentWidth + extra <= bounds.width
+    }
 
     #if SNAPLINE_SELFTEST
     /// Whether the controls reach past the bar's trailing edge, for the UX report.

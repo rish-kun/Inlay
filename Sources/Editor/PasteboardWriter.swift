@@ -8,11 +8,16 @@ public final class PasteboardWriter {
     public static let shared = PasteboardWriter()
     private var providers: [ObjectIdentifier: TIFFProvider] = [:]
 
-    public func write(_ image: CGImage, to pb: NSPasteboard = .general) async {
+    /// `extra`: more types on the same item (a copied annotation's own data). `unlessChangedSince`:
+    /// skipped if anything else was copied after that pasteboard change, while the PNG encoded.
+    /// True when the image went onto the pasteboard.
+    @discardableResult
+    public func write(_ image: CGImage, to pb: NSPasteboard = .general, extra: [NSPasteboard.PasteboardType: Data] = [:],
+                      unlessChangedSince change: Int? = nil) async -> Bool {
         let png = await Task.detached(priority: .userInitiated) {
             try? ImageEncoder.encode(image, as: .png, downscaleTo1x: false, scale: 1)
         }.value
-        guard let png else { return }
+        guard let png, change == nil || pb.changeCount == change else { return false }
         let provider = TIFFProvider(png: png) { [weak self] p in
             Task { @MainActor in self?.providers[ObjectIdentifier(p)] = nil }
         }
@@ -20,8 +25,10 @@ public final class PasteboardWriter {
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         item.setDataProvider(provider, forTypes: [.tiff])
+        for (type, data) in extra { item.setData(data, forType: type) }
         pb.clearContents()
         pb.writeObjects([item])
+        return true
     }
 }
 

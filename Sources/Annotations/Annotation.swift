@@ -60,11 +60,26 @@ public struct Annotation: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var shape: Shape
     public var style: AnnotationStyle
+    /// Clockwise quarter turns (0…3) the image has made since the annotation was placed. Only
+    /// text uses it: upright text sits beside the pixels it was placed by (see `AnnotationEditing.rotated`).
+    public var turns: Int
 
-    public init(id: UUID, shape: Shape, style: AnnotationStyle) {
+    public init(id: UUID, shape: Shape, style: AnnotationStyle, turns: Int = 0) {
         self.id = id
         self.shape = shape
         self.style = style
+        self.turns = turns
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, shape, style, turns }
+
+    /// Documents kept before `turns` existed decode as unturned.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        shape = try c.decode(Shape.self, forKey: .shape)
+        style = try c.decode(AnnotationStyle.self, forKey: .style)
+        turns = try c.decodeIfPresent(Int.self, forKey: .turns) ?? 0
     }
 }
 

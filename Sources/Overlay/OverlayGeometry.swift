@@ -85,12 +85,13 @@ enum OverlayGeometry {
     }
 
     /// The unit move for a nudge key: the arrows, and W/A/S/D by their place on the keyboard.
-    static func nudgeDirection(keyCode: UInt16) -> CGVector? {
-        switch keyCode {
-        case 123, 0: CGVector(dx: -1, dy: 0)   // ←, A
-        case 124, 2: CGVector(dx: 1, dy: 0)    // →, D
-        case 125, 1: CGVector(dx: 0, dy: -1)   // ↓, S
-        case 126, 13: CGVector(dx: 0, dy: 1)   // ↑, W
+    /// The arrow keys by key code; W/A/S/D by the letter typed (`SLKeys.letter`), whatever the layout.
+    static func nudgeDirection(keyCode: UInt16, letter: Character?) -> CGVector? {
+        switch (keyCode, letter) {
+        case (123, _), (_, "a"): CGVector(dx: -1, dy: 0)
+        case (124, _), (_, "d"): CGVector(dx: 1, dy: 0)
+        case (125, _), (_, "s"): CGVector(dx: 0, dy: -1)
+        case (126, _), (_, "w"): CGVector(dx: 0, dy: 1)
         default: nil
         }
     }

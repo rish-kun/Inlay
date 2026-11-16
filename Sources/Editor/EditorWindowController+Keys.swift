@@ -1,6 +1,7 @@
 import AppKit
 import Annotations
 import Imaging
+import SnaplineUI
 
 extension EditorWindowController {
     /// Canvas keys: Tab copies the hex colour under the cursor; Shottr's tool letters;
@@ -23,6 +24,8 @@ extension EditorWindowController {
 
     func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // Letters by what they type on the user's layout; other keys by position.
+        let letter = SLKeys.letter(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode)
         switch event.keyCode {
         case 48 where mods.isEmpty:
             copyColor(hoverColor)
@@ -31,7 +34,7 @@ extension EditorWindowController {
             // Shift-Tab: the darkest colour near the pointer — the text colour.
             copyColor(hoverPoint.flatMap { ColorTools.darkest(baseImage, around: $0, convertToSRGB: preferences.convertToSRGB) })
             return true
-        case 8 where mods.isEmpty && currentTool == .crop && pendingCrop != nil:
+        case _ where letter == "c" && mods.isEmpty && currentTool == .crop && pendingCrop != nil:
             // C in Select & Crop with a selection: its average colour (otherwise C is Counter).
             copyColor(pendingCrop.flatMap { ColorTools.average(baseImage, in: $0, convertToSRGB: preferences.convertToSRGB) })
             return true
@@ -52,7 +55,7 @@ extension EditorWindowController {
         case 123...126 where showsRuler && mods.isEmpty:
             nudgeRuler(keyCode: event.keyCode)
             return true
-        case 35 where mods.isEmpty:
+        case _ where letter == "p" && mods.isEmpty:
             setRulerUnits(points: !rulerInPoints)
             return true
         case 53:
@@ -71,7 +74,7 @@ extension EditorWindowController {
             if n != editorDocument.spotlightDarkness { apply(.spotlightDarkness(old: editorDocument.spotlightDarkness, new: n)) }
             return true
         }
-        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.first, let tool = Tool.forKey(ch) {
+        if mods.isEmpty, let letter, let tool = Tool.forKey(letter) {
             currentTool = tool
             return true
         }

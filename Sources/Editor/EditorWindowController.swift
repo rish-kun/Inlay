@@ -147,8 +147,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var magnifyObserver: NSObjectProtocol?
     /// Where ⌘C puts a selected annotation and ⌘V looks for one (a private one in tests).
     var annotationPasteboard = NSPasteboard.general
-    /// The pasteboard change last pasted from and how many times: each paste of one copy lands further on.
-    var pasteRun = (change: -1, count: 0)
+    /// The copy last pasted and how many times: each paste of one copy lands further on.
+    var pasteRun: (copy: UUID?, count: Int) = (nil, 0)
 
     public convenience init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions) {
         self.init(image: image, scale: scale, preferences: EditorPreferences(escCopies: escCopies), actions: actions)
@@ -444,6 +444,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                          b.valueLabels.filter { !$0.isHidden }.map(\.text).joined(separator: ","), b.clipsControls ? "YES" : "no")
         } else if let b = builtOptionsBar, !b.isHidden {
             bar = String(format: "options h=%.0f needs=%.0f clips=%@", OptionsBar.height, b.contentWidth, b.clipsControls ? "YES" : "no")
+            if !b.concealMode.isHidden { bar += " blur-modes=\(b.concealMode.showsTitles ? "words" : "icons")" }
         }
         return String(format: "zoom=%.3f tools-inline=%d tools-overflow=%d readouts=%@ pitch=%.0f min=%.0fx%.0f visible-image=(%.0f,%.0f %.0fx%.0f) bar=%@",
                       scrollView.magnification, topBar.inlineCount, topBar.overflowCount, topBar.readoutSummary, topBar.metrics.pitch,
@@ -474,12 +475,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Selects `a`, copies it and pastes it `times` times, through a private pasteboard (never
     /// the user's clipboard), for the UX snapshots.
-    public func copyPasteForSelfTest(_ a: Annotation, times: Int) {
+    public func copyPasteForSelfTest(_ a: Annotation, times: Int) async {
         let pb = NSPasteboard(name: NSPasteboard.Name("dev.snapline.uxshots.\(UUID().uuidString)"))
         annotationPasteboard = pb
         select(a)
-        copy(nil)
+        let written = copyAnnotation(a)
         for _ in 0..<times { paste(nil) }
+        await written?.value
         pb.releaseGlobally()
     }
 
@@ -884,7 +886,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     // MARK: - Menu actions
 
-    @objc func copyImage(_ sender: Any?) { exported(actions.copy) }
+    @objc func copyImage(_ sender: Any?) {
+        guard let img = exportImage() else { Toast.show("Couldn't export the image"); return }
+        actions.copy(img)
+        Toast.show("Copied")
+    }
 
     /// Edit ▸ Copy Text (OCR): the selection's pixels if there is one, else the whole result.
     @objc func recognizeTextInImage(_ sender: Any?) {
@@ -910,6 +916,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     @objc func editorUndo(_ sender: Any?) {
         if let tv = textEditor?.textView { tv.undoManager?.undo(); return }
+        cancelGesture()
         if case .rotate(let clockwise)? = editorDocument.nextUndo, !turnPixels(clockwise: !clockwise) { return }
         let op = editorDocument.undo()
         documentChanged()
@@ -918,10 +925,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     @objc func editorRedo(_ sender: Any?) {
         if let tv = textEditor?.textView { tv.undoManager?.redo(); return }
+        cancelGesture()
         if case .rotate(let clockwise)? = editorDocument.nextRedo, !turnPixels(clockwise: clockwise) { return }
         let op = editorDocument.redo()
         documentChanged()
         if case .rotate? = op { fitWindowToTurnedImage() }
+    }
+
+    /// Drops a drag in progress (keyboard undo, redo or rotate mid-drag): it holds annotations and
+    /// points from before the change, so its mouse-up must not commit them. The rest of the drag is ignored.
+    private func cancelGesture() {
+        guard gesture != nil else { return }
+        gesture = nil
+        canvas.setPreview(nil)
+        canvas.setCropOverlay(pendingCrop)
+        canvas.sync(with: editorDocument)
+        refreshSelection()
     }
 
     /// Image ▸ Rotate Clockwise / Counterclockwise: the image, its crop and every annotation
@@ -931,17 +950,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     func rotate(clockwise: Bool) {
         finishTextEditing()
-        setPendingCrop(nil)
+        cancelGesture()
         apply(.rotate(clockwise: clockwise))
     }
 
     /// Turns what lives outside the document, the base image and pasted images, ahead of a
-    /// rotate op (or its undo). False, with nothing changed, if the image couldn't be turned.
+    /// rotate op (or its undo or redo), and drops a pending crop, which was in the old
+    /// orientation. False, with nothing changed, if the image couldn't be turned.
     private func turnPixels(clockwise: Bool) -> Bool {
         guard let turned = ImageCopy.rotated(baseImage, clockwise: clockwise) else {
             Toast.show("Couldn't rotate the image")
             return false
         }
+        setPendingCrop(nil)
         rulerProbe = nil
         concealKeys = [:]
         canvas.removeAnnotationLayers()   // built on the old base; rebuilt by the next sync

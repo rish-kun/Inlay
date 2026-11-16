@@ -488,3 +488,32 @@ private func typed(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFla
         window.close()
     }
 }
+
+// Round 9: letters by what they type, the US position only when there's no Latin character.
+@Test func lettersFollowTheLayout() {
+    #expect(SLKeys.letter(characters: "z", keyCode: 13) == "z")      // AZERTY's Z, at US W
+    #expect(SLKeys.letter(characters: "W", keyCode: 6) == "w")       // Shift held
+    #expect(SLKeys.letter(characters: ",", keyCode: 46) == nil)      // AZERTY's comma, at US M
+    #expect(SLKeys.letter(characters: "1", keyCode: 18) == nil)
+    #expect(SLKeys.letter(characters: "д", keyCode: 37) == "l")      // Russian: by position
+    #expect(SLKeys.letter(characters: nil, keyCode: 6) == "z" && SLKeys.letter(characters: "", keyCode: 0) == "a")
+    #expect(SLKeys.letter(characters: "\u{F702}", keyCode: 123) == nil)   // ←
+}
+
+@Test @MainActor func segmentedBarTitlesSizeEachSegment() {
+    let bar = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur", title: "Blur"), .init(icon: .erase, toolTip: "Erase Text", title: "Erase Text")],
+                             mode: .selectOne)
+    #expect(bar.intrinsicContentSize.width == 60 && bar.width(titled: false) == 60)
+    bar.showsTitles = true
+    let w = bar.width(titled: true)
+    #expect(bar.intrinsicContentSize.width == w && w > 60)
+    bar.frame = CGRect(origin: .zero, size: bar.intrinsicContentSize)
+    let first = bar.rect(forItem: 0), second = bar.rect(forItem: 1)
+    #expect(first.minX == 0 && second.minX == first.maxX && second.maxX == w && second.width > first.width)
+    #expect(bar.index(at: CGPoint(x: first.maxX - 1, y: 10)) == 0 && bar.index(at: CGPoint(x: first.maxX + 1, y: 10)) == 1)
+    #expect(bar.index(at: CGPoint(x: w + 1, y: 10)) == nil)
+    // Without a title on every item, icons stay.
+    let mixed = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur", title: "Blur"), .init(icon: .erase, toolTip: "Erase")], mode: .selectOne)
+    mixed.showsTitles = true
+    #expect(mixed.intrinsicContentSize.width == 60)
+}

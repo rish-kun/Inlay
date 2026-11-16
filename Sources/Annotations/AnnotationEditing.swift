@@ -91,11 +91,12 @@ public enum AnnotationEditing {
     }
 
     /// `a` on an `imageSize` image turned a quarter turn (Image ▸ Rotate): every point goes
-    /// where its pixel goes. Text stays upright, turning about its centre.
+    /// where its pixel goes. Text stays upright; see `textOrigin`.
     public static func rotated(_ a: Annotation, clockwise: Bool, imageSize: CGSize, scale: CGFloat) -> Annotation {
         func p(_ q: CGPoint) -> CGPoint { rotated(q, clockwise: clockwise, imageSize: imageSize) }
         func r(_ box: CGRect) -> CGRect { rotated(box, clockwise: clockwise, imageSize: imageSize) }
         var out = a
+        out.turns = (a.turns + (clockwise ? 1 : 3)) % 4
         switch a.shape {
         case .arrow(let f, let t, let c): out.shape = .arrow(from: p(f), to: p(t), control: c.map(p))
         case .line(let f, let t): out.shape = .line(from: p(f), to: p(t))
@@ -107,10 +108,35 @@ public enum AnnotationEditing {
         case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(r(a.shape.box!))
         case .text(let origin, let string):
             let size = AnnotationGeometry.textSize(string, fontSize: a.style.fontSize * scale)
-            let c = p(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2))
-            out.shape = .text(origin: CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2), string: string)
+            let anchor = p(textAnchor(origin: origin, size: size, turns: a.turns))
+            out.shape = .text(origin: textOrigin(anchor: anchor, size: size, turns: out.turns), string: string)
         }
         return out
+    }
+
+    /// Where upright text of `size` goes after `turns` quarter turns, from its anchor: the start
+    /// of the line as placed, which turns with its pixel. The text keeps to the side of the
+    /// turned line's footprint that faced away from the pixels below it as placed (what it
+    /// labels, often more text): after one clockwise turn it starts at the footprint's left
+    /// edge, after a counter-clockwise one it ends at its right edge, after a half turn it
+    /// covers it; centred along it. The anchor turns exactly, so turning back always restores it.
+    public static func textOrigin(anchor q: CGPoint, size s: CGSize, turns: Int) -> CGPoint {
+        switch turns & 3 {
+        case 1: CGPoint(x: q.x - s.height / 2, y: q.y + s.width / 2 - s.height / 2)
+        case 2: CGPoint(x: q.x - s.width, y: q.y - s.height / 2)
+        case 3: CGPoint(x: q.x + s.height / 2 - s.width, y: q.y - s.width / 2 - s.height / 2)
+        default: CGPoint(x: q.x, y: q.y - s.height / 2)
+        }
+    }
+
+    /// The inverse of `textOrigin`: the anchor of text at `origin`.
+    public static func textAnchor(origin o: CGPoint, size s: CGSize, turns: Int) -> CGPoint {
+        switch turns & 3 {
+        case 1: CGPoint(x: o.x + s.height / 2, y: o.y - s.width / 2 + s.height / 2)
+        case 2: CGPoint(x: o.x + s.width, y: o.y + s.height / 2)
+        case 3: CGPoint(x: o.x + s.width - s.height / 2, y: o.y + s.width / 2 + s.height / 2)
+        default: CGPoint(x: o.x, y: o.y + s.height / 2)
+        }
     }
 
     /// Where pixel position `q` of an `imageSize` image lands after a quarter turn (top-left origin).
