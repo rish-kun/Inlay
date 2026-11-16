@@ -477,7 +477,8 @@ final class ThumbnailView: NSView {
 
     /// Where a button's tooltip goes, in screen points: centred on the button just below the card,
     /// as in Shottr, so it never covers the capture; just above the card when the screen ends below
-    /// it (a card in the bottom corner). Never beside the card, away from the row it labels.
+    /// it (a card at a selection that ended near the bottom edge; the corner card leaves room
+    /// under itself). Never beside the card, away from the row it labels.
     static func tipOrigin(size: CGSize, button: CGRect, card: CGRect, visibleFrame vf: CGRect) -> CGPoint {
         let gap: CGFloat = 4
         let x = min(max((button.midX - size.width / 2).rounded(), vf.minX + gap), vf.maxX - gap - size.width)

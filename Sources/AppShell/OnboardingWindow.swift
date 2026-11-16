@@ -6,6 +6,8 @@ import SnaplineUI
 @MainActor
 enum OnboardingWindow {
     private static var window: NSWindow?
+    /// Clears `window` when it closes, then removes itself.
+    private static var closeObserver: NSObjectProtocol?
 
     static func show() {
         if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
@@ -43,8 +45,12 @@ enum OnboardingWindow {
         ])
         w.center()
         window = w
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-            MainActor.assumeIsolated { window = nil }
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                window = nil
+                if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+                closeObserver = nil
+            }
         }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate()

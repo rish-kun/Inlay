@@ -137,6 +137,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private let openedAt = ContinuousClock.now
     private static let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
     private static var openCount = 0
+    /// The pinch-zoom observer's token, removed when the window closes.
+    private var magnifyObserver: NSObjectProtocol?
 
     public convenience init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions) {
         self.init(image: image, scale: scale, preferences: EditorPreferences(escCopies: escCopies), actions: actions)
@@ -235,6 +237,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasToBackdropBar = installBottomBar(b)
         b.onChange = { [weak self] backdrop, final in self?.backdropEdited(backdrop, final: final) }
         b.onRemove = { [weak self] in self?.removeBackdrop() }
+        b.onHeightChange = { [weak self] in self?.backdropBarHeightChanged() }
         if let backdrop = editorDocument.backdrop { b.configure(backdrop) }
         builtBackdropBar = b
         return b
@@ -278,6 +281,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         (backdropMode ? canvasToBackdropBar : show ? canvasToBar : canvasToEdge)?.isActive = true
         updateMinHeight()
         if bottomBarHeight != oldHeight, !deferBarFit { fitHeightToBottomBar() }
+    }
+
+    /// The showing backdrop bar re-flowed to a different number of rows (a new width, or another
+    /// slider picked): the window's minimum follows at once (even mid-drag) and the window re-fits
+    /// (after the drag, during a live resize). A hidden bar waits: showing it fits the window.
+    private func backdropBarHeightChanged() {
+        guard builtBackdropBar?.isHidden == false else { return }
+        updateMinHeight()
+        if !deferBarFit { fitHeightToBottomBar() }
     }
 
     /// The window's least height keeps the minimum canvas over the bar showing now.
@@ -328,13 +340,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             guard let self, let img = exportImage() else { return }
             DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
         }
-        NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView, queue: .main) { [weak self] _ in
+        magnifyObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView,
+                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.magnificationChanged()
                 self?.zoomSettled()
             }
         }
     }
+
+    /// Notification observers currently installed (for tests).
+    var installedObservers: Int { magnifyObserver == nil ? 0 : 1 }
+
+    /// Removes the pinch observer; the window is closing (or the editor going away unshown).
+    private func removeObservers() {
+        if let magnifyObserver { NotificationCenter.default.removeObserver(magnifyObserver) }
+        magnifyObserver = nil
+    }
+
+    isolated deinit { removeObservers() }
 
     /// Opens the window hugging the image at 100% (scaled to fit when it doesn't), centred on
     /// the screen under the cursor; see `EditorWindowSizing`.
@@ -379,12 +403,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard let window else { return }
         topBar.fit(width: window.frame.width)
         // A showing backdrop bar re-flows its rows for a new width (a hidden one waits until it
-        // shows); a change in its height moves the window's minimum at once (even mid-drag) and
-        // re-fits the window (after the drag, during a live resize).
-        if let b = builtBackdropBar, !b.isHidden, b.fit(width: window.frame.width) {
-            updateMinHeight()
-            fitHeightToBottomBar()
-        }
+        // shows); see `backdropBarHeightChanged`.
+        if let b = builtBackdropBar, !b.isHidden { b.fit(width: window.frame.width) }
     }
 
     /// The user sized the window: it's theirs now, so a bar going away doesn't shrink it, nor
@@ -420,6 +440,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                       window?.minSize.width ?? 0, window?.minSize.height ?? 0, v.minX, v.minY, v.width, v.height, bar)
     }
 
+    /// The backdrop bar's rows (0 before it's built), for the UX report.
+    public var backdropRowsForSelfTest: Int { builtBackdropBar?.rows ?? 0 }
+
     /// Zooms as ⌘+ does, to `m`, for the UX snapshots.
     public func zoomForSelfTest(_ m: CGFloat) { userZoom(m) }
 
@@ -451,6 +474,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             NSApp.setActivationPolicy(.accessory)
         }
         onClose?()
+        removeObservers()
         // Closing an editor frees tens of MB; hand the now-empty malloc pages back to
         // the system so the idle footprint actually returns to idle.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

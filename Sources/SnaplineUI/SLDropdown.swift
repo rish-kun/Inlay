@@ -62,8 +62,9 @@ public final class SLDropdown: SLControl {
 
 /// The list shown by `SLDropdown`. It opens with the checked row highlighted. Its popover hands it
 /// the arrow keys (move the highlight), Return and Space (pick the highlighted row, or keep the
-/// choice when the pointer has cleared the highlight); Esc closes the popover, as in `SLMenuPanel`.
-/// Those keys stop at the list while it's open, so none reaches the window underneath.
+/// choice when the pointer has cleared the highlight) and letters (highlight the next row starting
+/// with it); Esc closes the popover, as in `SLMenuPanel`. No key without ⌘ gets past the popover
+/// while it's open, so none reaches the window underneath.
 final class SLMenuList: NSView, SLPopoverKeyHandling {
     var onPick: ((Int) -> Void)?
     private let options: [String]
@@ -113,9 +114,20 @@ final class SLMenuList: NSView, SLPopoverKeyHandling {
         case 123, 124: break                             // ← →: nothing to move to, but not the window's either
         case 36, 76, 49:                                 // Return, Enter, Space
             if !options.isEmpty { onPick?(highlighted ?? checkedOrFirst) }
-        default: return false
+        default:
+            guard event.modifierFlags.isDisjoint(with: [.command, .control]), let c = event.charactersIgnoringModifiers?.first,
+                  c.isLetter || c.isNumber else { return false }
+            highlightNext(startingWith: c)
         }
         return true
+    }
+
+    /// Type-to-select: the next row after the highlight whose title starts with `c`, wrapping
+    /// round, so pressing a letter again steps through the rows that share it.
+    func highlightNext(startingWith c: Character) {
+        let key = String(c).lowercased(), start = highlighted ?? -1
+        let order = options.indices.map { (start + 1 + $0) % options.count }
+        if let i = order.first(where: { options[$0].lowercased().hasPrefix(key) }) { setHighlight(i) }
     }
 
     private func setHighlight(_ i: Int?) {

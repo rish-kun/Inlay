@@ -45,7 +45,7 @@ private let card = CGSize(width: 202, height: 180)
 }
 
 @Test func nonAreaCapturesGoBottomRight() {
-    #expect(ThumbnailPlacement.corner(size: card, visibleFrame: screen) == CGPoint(x: 1920 - 202 - 16, y: 16))
+    #expect(ThumbnailPlacement.corner(size: card, visibleFrame: screen) == CGPoint(x: 1920 - 202 - 16, y: 26))
 }
 
 // MARK: - Card geometry
@@ -317,13 +317,24 @@ private let card = CGSize(width: 202, height: 180)
     let left = ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 2, y: 509, width: 28, height: 28),
                                        card: card.offsetBy(dx: -798, dy: 0), visibleFrame: vf)
     #expect(left.x == 4)
-    // The card in the bottom-right corner (where `ThumbnailPlacement.corner` puts it): no room
-    // below, so just above the card, still centred on the button; never beside the card.
-    let corner = CGRect(origin: ThumbnailPlacement.corner(size: card.size, visibleFrame: vf), size: card.size)
-    let pin = CGRect(x: corner.minX + 152, y: corner.minY + 14, width: 26, height: 26)
-    let o = ThumbnailView.tipOrigin(size: tip, button: pin, card: corner, visibleFrame: vf)
-    #expect(o == CGPoint(x: pin.midX - 30, y: corner.maxY + 4))
-    #expect(CGRect(origin: o, size: tip).minX >= corner.minX && CGRect(origin: o, size: tip).maxX <= corner.maxX)
+    // The card in the bottom-right corner (where `ThumbnailPlacement.corner` puts it) leaves room
+    // for the real tooltip's height under itself: the tooltip goes below, centred on the button,
+    // on screen, 4 pt from the card as everywhere else.
+    let tall = CGSize(width: 60, height: SLTip.height)
+    for screen in [vf, CGRect(x: -1440, y: 90, width: 1440, height: 875)] {
+        let corner = CGRect(origin: ThumbnailPlacement.corner(size: card.size, visibleFrame: screen), size: card.size)
+        let pin = CGRect(x: corner.minX + 152, y: corner.minY + 14, width: 26, height: 26)
+        let o = ThumbnailView.tipOrigin(size: tall, button: pin, card: corner, visibleFrame: screen)
+        #expect(o == CGPoint(x: pin.midX - 30, y: corner.minY - 4 - SLTip.height), "\(screen)")
+        #expect(screen.contains(CGRect(origin: o, size: tall)), "\(screen)")
+    }
+    // A card on the screen's bottom edge (a selection that ended there): no room below, so just
+    // above the card, still centred on the button; never beside the card.
+    let low = CGRect(x: 1700, y: 8, width: 202, height: 226)
+    let pin = CGRect(x: low.minX + 152, y: low.minY + 14, width: 26, height: 26)
+    let o = ThumbnailView.tipOrigin(size: tip, button: pin, card: low, visibleFrame: vf)
+    #expect(o == CGPoint(x: pin.midX - 30, y: low.maxY + 4))
+    #expect(CGRect(origin: o, size: tip).minX >= low.minX && CGRect(origin: o, size: tip).maxX <= low.maxX)
     // The same on the bottom-left, with the tooltip kept on screen.
     let lowLeft = CGRect(x: 0, y: 16, width: 202, height: 226)
     #expect(ThumbnailView.tipOrigin(size: tip, button: CGRect(x: 0, y: 30, width: 26, height: 26), card: lowLeft, visibleFrame: vf)

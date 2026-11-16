@@ -65,6 +65,7 @@ public final class SLPopover {
         p.isReleasedWhenClosed = false
         p.animationBehavior = .none
         p.contentView = chrome
+        p.appearance = parent.appearance   // a window set to dark or light keeps its popovers so
 
         let anchorRect = rect ?? anchor.bounds
         let anchorOnScreen = parent.convertToScreen(anchor.convert(anchorRect, to: nil))
@@ -110,13 +111,15 @@ public final class SLPopover {
 
     /// A key-down from the local monitor: Esc closes and the content may take the key, but only
     /// while the parent window (or the panel) is key, or, for a parent that can't be key, while
-    /// Snapline is active; keys meant for other windows pass through.
+    /// Snapline is active; keys meant for other windows pass through. Any other key without ⌘
+    /// stops here too, as in a menu: a letter typed at an open list never reaches the window
+    /// underneath (where it would pick a tool). ⌘ shortcuts still go on to the menu bar.
     /// Returns the event to deliver on, or nil when the popover used it.
     func keyDown(_ e: NSEvent) -> NSEvent? {
         guard let panel, panel.isKeyWindow || (parentTakesKey ? parent?.isKeyWindow == true : isAppActive()) else { return e }
         if e.keyCode == 53 { close(); return nil }
         if let keys = content as? SLPopoverKeyHandling, keys.popoverKeyDown(e) { return nil }
-        return e
+        return e.modifierFlags.contains(.command) ? e : nil
     }
 
     public func close() {

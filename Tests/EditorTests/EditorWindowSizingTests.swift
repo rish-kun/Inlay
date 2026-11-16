@@ -639,6 +639,53 @@ private struct HeightModel {
     #expect(window.minSize.height == minimum(for: bar.barHeight) && window.frame.height >= window.minSize.height)
 }
 
+@Test @MainActor func everySliderPickedAtEveryWidthKeepsTheBarsRowsAndTheCanvasMinimum() {
+    let e = shownEditor(width: 1100)
+    defer { e.window?.orderOut(nil) }
+    let window = e.window!
+    e.currentTool = .backdrop
+    let bar = e.backdropBar
+    let content = window.contentView!
+    func minimum(for barHeight: CGFloat) -> CGFloat { EditorWindowSizing.minHeight(titleHeight: SLTheme.titleBarHeight, barHeight: barHeight) }
+    // Every value takes the same slot, the widest any slider shows ("100%").
+    #expect(bar.valueLabels.allSatisfy { $0.alignment == .right })
+    for v in ["200", "100%", "60", "40"] { #expect(SLLabel(v, style: .info).intrinsicContentSize.width <= bar.valueWidth) }
+    for width in stride(from: window.minSize.width, through: 1100, by: 1) {
+        // Each width as short as the window may go (not by hand: the window re-fits).
+        window.setFrame(CGRect(x: window.frame.minX, y: window.frame.maxY - window.minSize.height, width: width, height: window.minSize.height),
+                        display: false)
+        let rows = bar.rows
+        for pick in BackdropBar.sliderTitles.indices {
+            bar.sliderPicker.select(pick, fromUser: true)
+            content.layoutSubtreeIfNeeded()
+            // Picking a slider never re-flows the bar (Shadow's "100%" fits the slot every value has).
+            #expect(bar.rows == rows && bar.rows <= BackdropBar.maxRows, "\(width) \(pick)")
+            #expect(window.minSize.height == minimum(for: bar.barHeight), "\(width) \(pick)")
+            #expect(window.frame.height >= window.minSize.height, "\(width) \(pick)")
+            #expect(e.scrollView.frame.height >= EditorWindowSizing.minCanvasHeight, "\(width) \(pick)")
+            #expect(bar.frame.height == bar.barHeight, "\(width) \(pick)")
+        }
+    }
+    // A bar whose height changes on its own (here a two-row layout forced on the narrowest window)
+    // tells the controller, which re-fits the window; the bar re-flows for the window's real width
+    // and the minimum follows it back, with the canvas never under its own.
+    window.setFrame(CGRect(x: window.frame.minX, y: window.frame.minY, width: window.minSize.width, height: window.minSize.height), display: false)
+    #expect(bar.rows == 3)
+    bar.fit(width: 1435, force: true)
+    content.layoutSubtreeIfNeeded()
+    #expect(bar.rows == 3 && window.minSize.height == minimum(for: BackdropBar.height(rows: 3)))
+    #expect(window.frame.height >= window.minSize.height && e.scrollView.frame.height >= EditorWindowSizing.minCanvasHeight)
+}
+
+@Test @MainActor func closingEditorsRemovesTheirObservers() {
+    for _ in 0..<3 {
+        let e = shownEditor(width: 600)
+        #expect(e.installedObservers == 1)
+        e.window!.close()
+        #expect(e.installedObservers == 0)
+    }
+}
+
 @Test @MainActor func zoomingBackAfterResizingWithABarShowingDoesNotCountTheBarTwice() {
     let e = shownEditor(width: 600)
     defer { e.window?.orderOut(nil) }

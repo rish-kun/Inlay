@@ -20,6 +20,10 @@ final class BackdropBar: NSView {
     /// Space between groups on a row.
     static let groupSpacing: CGFloat = 16
     static let sliderWidth: CGFloat = 84
+    /// The least a collapsed bar's one slider gives up its width to: see `fit`.
+    static let minSliderWidth: CGFloat = 64
+    /// Between a slider and its value's slot: the slider's track already stops 8 pt inside it.
+    static let valueGap: CGFloat = 2
     /// The most rows the bar takes with every slider showing; past that they collapse. Three: a
     /// window too narrow for the fill controls on one row collapses rather than growing a fourth.
     nonisolated static let maxRows = 3
@@ -30,6 +34,8 @@ final class BackdropBar: NSView {
 
     /// `final` is false while a slider is being dragged (preview only).
     var onChange: ((Backdrop, _ final: Bool) -> Void)?
+    /// The bar took a different number of rows: for a new width or a different slider picked.
+    var onHeightChange: (() -> Void)?
     var onRemove: (() -> Void)?
 
     private(set) var backdrop = Backdrop.default
@@ -48,10 +54,12 @@ final class BackdropBar: NSView {
     static let sliderTitles = ["Padding", "Shadow", "Inset", "Corners", "Image corners"]
     private var sliders: [SLSlider] { [padding, shadowSlider, inset, outer, inner] }
     private let sliderLabels = BackdropBar.sliderTitles.map { SLLabel($0, style: .small) }
-    /// Each slider's value beside it, live while it's dragged.
+    /// Each slider's value beside it, live while it's dragged, right-aligned in its slot.
     let valueLabels = BackdropBar.sliderTitles.map { _ in SLLabel("", style: .info) }
-    /// Each value's room: its slider's widest value, so a drag never re-flows the bar.
-    private let valueWidths: [CGFloat]
+    /// Every value's room: the widest any slider can show ("100%"; the digits are monospaced, so
+    /// each slider's widest is its top value). One width for all, so neither a drag nor picking a
+    /// different slider in the collapsed bar re-flows it, and the values line up as a column.
+    let valueWidth: CGFloat
     private let aspectLabel = SLLabel("Aspect", style: .small)
     /// In a narrow bar: which slider shows.
     let sliderPicker = SLDropdown(options: BackdropBar.sliderTitles)
@@ -62,15 +70,20 @@ final class BackdropBar: NSView {
     /// Each view's frame within the bar, from the last `fit`.
     private var frames: [(NSView, CGRect)] = []
     private var fittedWidth: CGFloat = 0
+    /// The sliders' width in the layout being built: `sliderWidth`, or less for a collapsed bar's one slider.
+    private var sliderSlot = BackdropBar.sliderWidth
     private var heightConstraint: NSLayoutConstraint?
     private let separator = SLSeparator()
 
     override init(frame: NSRect) {
-        valueWidths = [padding, shadowSlider, inset, outer, inner].enumerated().map { i, s in
+        valueWidth = [padding, shadowSlider, inset, outer, inner].enumerated().map { i, s in
             SLLabel(Self.valueText(s.range.upperBound, slider: i), style: .info).intrinsicContentSize.width
-        }
+        }.max() ?? 0
         super.init(frame: frame)
-        for v in valueLabels { v.color = SLTheme.label }
+        for v in valueLabels {
+            v.color = SLTheme.label
+            v.alignment = .right
+        }
         for (i, s) in swatches.enumerated() {
             s.onPress = { [weak self] in
                 guard let self else { return }
@@ -140,8 +153,8 @@ final class BackdropBar: NSView {
 
     /// A view's room in the bar: sliders and values have fixed widths, the rest their own.
     private func width(of v: NSView) -> CGFloat {
-        if v is SLSlider { return Self.sliderWidth }
-        if let i = valueLabels.firstIndex(where: { $0 === v }) { return valueWidths[i] }
+        if v is SLSlider { return sliderSlot }
+        if valueLabels.contains(where: { $0 === v }) { return valueWidth }
         return ceil(v.intrinsicContentSize.width)
     }
 
@@ -158,8 +171,8 @@ final class BackdropBar: NSView {
         let fill = [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0)]
         let picked = sliderPicker.selectedIndex
         let sliderGroups = collapsed
-            ? [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, 6])]
-            : sliders.indices.map { Group([sliderLabels[$0], sliders[$0], valueLabels[$0]], gap: 6) }
+            ? [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap])]
+            : sliders.indices.map { Group([sliderLabels[$0], sliders[$0], valueLabels[$0]], gaps: [6, Self.valueGap]) }
         return [fill, sliderGroups + [labelsAspect ? Group([aspectLabel, aspect], gap: 6) : Group([aspect], gap: 0)]]
     }
 
@@ -191,7 +204,7 @@ final class BackdropBar: NSView {
     }
 
     /// Lays the controls out for a bar `width` wide (again only for a new width, unless
-    /// `force`); true when that changed the bar's height.
+    /// `force`); true when that changed the bar's height, which `onHeightChange` also hears.
     @discardableResult
     func fit(width: CGFloat, force: Bool = false) -> Bool {
         guard width > 0, force || width != fittedWidth else { return false }   // 0: a window not yet sized
@@ -203,11 +216,19 @@ final class BackdropBar: NSView {
         }
         // Every slider shows, the aspect labelled unless the label alone would cost a row; in a
         // bar that would need too many rows, the sliders collapse.
+        sliderSlot = Self.sliderWidth
         let labelled = laid(sections(collapsed: false, labelsAspect: true))
         let unlabelled = laid(sections(collapsed: false, labelsAspect: false))
         var chosen = unlabelled.count < labelled.count ? unlabelled : labelled
         collapsed = chosen.count > Self.maxRows
-        if collapsed { chosen = laid(sections(collapsed: true, labelsAspect: false)) }
+        if collapsed {
+            // The one slider shares a row with the aspect; where a few points of its width are all
+            // that keep the aspect off a row of its own (past `maxRows`), it gives them up.
+            let row = sections(collapsed: true, labelsAspect: false)[1]
+            let room = available - (row.map(groupWidth).reduce(0, +) - Self.sliderWidth + Self.groupSpacing * CGFloat(row.count - 1))
+            if room >= Self.minSliderWidth { sliderSlot = min(Self.sliderWidth, room.rounded(.down)) }
+            chosen = laid(sections(collapsed: true, labelsAspect: false))
+        }
         let visible = Set(chosen.sections.joined().flatMap(\.views).map(ObjectIdentifier.init))
         for v in subviews where v !== separator { v.isHidden = !visible.contains(ObjectIdentifier(v)) }
         let oldRows = rows
@@ -231,7 +252,9 @@ final class BackdropBar: NSView {
         }
         heightConstraint?.constant = height
         needsLayout = true
-        return rows != oldRows
+        guard rows != oldRows else { return false }
+        onHeightChange?()
+        return true
     }
 
     private func refit() { fit(width: fittedWidth, force: true) }

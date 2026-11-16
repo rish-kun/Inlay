@@ -333,7 +333,10 @@ private final class KeylessWindow: NSWindow {
     // changes, and the key stops there instead of reaching the window underneath.
     #expect(key(36) == nil && !d.popover.isShown && got.isEmpty && d.selectedIndex == 1)
     d.performPress()
-    #expect(key(0) != nil)                             // other keys pass through
+    #expect(key(0) == nil && d.popover.isShown)        // other keys without ⌘ stop at the list too
+    let cmdQ = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12)!
+    #expect(d.popover.keyDown(cmdQ) === cmdQ)          // ⌘ shortcuts go on to the menu bar
     #expect(key(123) == nil && key(124) == nil && d.popover.isShown)   // ← → stop at the list
     #expect(key(126) == nil && key(126) == nil && key(126) == nil)   // starts on the checked row, stops at the top
     #expect(key(125) == nil && key(125) == nil && key(125) == nil)   // and at the bottom
@@ -366,6 +369,32 @@ private final class KeylessWindow: NSWindow {
     let empty = SLMenuList(options: [], selected: 0, width: 120)
     empty.onPick = { picked.append($0) }
     #expect(empty.highlighted == nil && empty.popoverKeyDown(key(36)) && empty.popoverKeyDown(key(125)) && picked == [2])
+}
+
+@Test @MainActor func typingALetterAtAnOpenListHighlightsTheNextMatchAndGoesNoFurther() {
+    _ = NSApplication.shared
+    let window = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let d = SLDropdown(options: ["Vertical", "Diagonal", "Radial", "Mesh", "Dots"], selected: 1)
+    d.frame = CGRect(x: 10, y: 10, width: 120, height: 26)
+    window.contentView!.addSubview(d)
+    d.popover.isAppActive = { true }
+    var got: [Int] = []
+    d.onChange = { got.append($0) }
+    func type(_ c: String, code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+        d.popover.keyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                           characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
+    }
+    d.performPress()
+    let list = d.popover.window!.contentView!.subviews.first as! SLMenuList
+    #expect(list.highlighted == 1)
+    #expect(type("d", code: 2) == nil && list.highlighted == 4)    // the next "D" after Diagonal: Dots
+    #expect(type("D", code: 2) == nil && list.highlighted == 1)    // and round again, either case
+    #expect(type("r", code: 15) == nil && list.highlighted == 2)
+    #expect(type("x", code: 7) == nil && list.highlighted == 2)    // no match: nothing moves, the key still stops here
+    #expect(type("-", code: 27) == nil && type("\t", code: 48) == nil && d.popover.isShown)   // nor does any other plain key reach the window
+    #expect(type(" ", code: 49) == nil && got == [2] && !d.popover.isShown)
+    window.close()
 }
 
 @Test @MainActor func sliderReportsFinalOnMouseUp() {

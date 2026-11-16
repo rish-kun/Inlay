@@ -24,7 +24,7 @@ extension AppDelegate {
             await capture.warmUp()
             let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
             let scale = screen.backingScaleFactor
-            note("screen visible=\(screen.visibleFrame) scale=\(scale)")
+            note("screen visible=\(screen.visibleFrame) scale=\(scale) appearance=\(NSApp.effectiveAppearance.name.rawValue) (editor-dark-* force darkAqua)")
             // Image sizes in pixels: small, Shottr's reference (1686x970), large, tall, wide.
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
@@ -38,24 +38,29 @@ extension AppDelegate {
             // Then the transitions: the small image through Backdrop → Arrow → Select (hiding the
             // bar keeps the framed image's room), the reference at 250% with Arrow and then ⌘0
             // (the window takes the bar's room back), and the minimum width at 1600% (the compact
-            // size and zoom readout, its slot fixed). Last, the Backdrop bar narrowed from the
-            // reference's 859 pt to 600 pt while it shows (it re-flows; the minimum height follows).
+            // size and zoom readout, its slot fixed). Then the Backdrop bar widened to two rows and
+            // narrowed to 600 pt while it shows (it re-flows to three; the minimum height follows).
+            // Last, in the dark appearance: the reference with the toolbar, the narrow window with its
+            // "…" menu open, and the Backdrop bar.
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
                          ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970),
-                         ("backdrop-600", 1686, 970)]
+                         ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
-                                         "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow]
+                                         "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
+                                         "dark-backdrop": .backdrop]
             for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
+                if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
+                let narrow = name.hasSuffix("narrow")
                 var extraNote = ""
-                if name == "narrow" || name.hasSuffix("minimum"), let win = editor.window {
-                    if name == "narrow" { editor.currentTool = .rectangle }
+                if narrow || name.hasSuffix("minimum"), let win = editor.window {
+                    if narrow { editor.currentTool = .rectangle }
                     try? await Task.sleep(for: .milliseconds(100))
                     var f = win.frame
-                    let width = name == "narrow" ? 640 : win.minSize.width
+                    let width = narrow ? 640 : win.minSize.width
                     f.origin.x += (f.width - width) / 2
                     f.size.width = width
                     win.setFrame(f, display: true)
@@ -72,16 +77,16 @@ extension AppDelegate {
                 case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
                                                ("select", { editor.currentTool = .crop })]
                 case "zoomed-actual": [("arrow-250%", { editor.currentTool = .arrow }), ("cmd-0", { editor.actualSizeForSelfTest() })]
-                case "backdrop-600": [("backdrop", { editor.currentTool = .backdrop }), ("600pt", {
-                    guard let win = editor.window else { return }
-                    win.setFrame(CGRect(x: win.frame.midX - 300, y: win.frame.minY, width: 600, height: win.frame.height), display: true)
-                })]
+                case "backdrop-600":
+                    [("backdrop", { editor.currentTool = .backdrop }), ("wide", { Self.setWidth(editor.window, min(1435, screen.visibleFrame.width - 40)) }),
+                     ("600pt", { Self.setWidth(editor.window, 600) })]
                 default: []
                 }
                 for (label, step) in steps {
                     step()
                     try? await Task.sleep(for: .milliseconds(300))
                     extraNote += String(format: " %@=%.0f", label, editor.window?.frame.height ?? 0)
+                    if name == "backdrop-600" { extraNote += " (\(editor.backdropRowsForSelfTest) rows)" }
                 }
                 try? await Task.sleep(for: .milliseconds(700))
                 if let win = editor.window {
@@ -90,7 +95,7 @@ extension AppDelegate {
                     if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false) {
                         write(shot, "editor-\(name).png")
                     }
-                    if name == "narrow" {
+                    if narrow {
                         // The "…" menu, on its own (only our windows, never what's behind them),
                         // with its second row highlighted from the keyboard.
                         editor.pressToolOverflow()
@@ -100,7 +105,7 @@ extension AppDelegate {
                         if let menu = win.childWindows?.first {
                             note("overflow-menu frame=\(menu.frame)")
                             if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false, showsCursor: false) {
-                                write(shot, "editor-overflow.png")
+                                write(shot, name == "narrow" ? "editor-overflow.png" : "editor-dark-overflow.png")
                             }
                         }
                     }
@@ -173,6 +178,12 @@ extension AppDelegate {
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
+    }
+
+    /// Resizes `window` to `width` about its centre, keeping its height and bottom edge.
+    private static func setWidth(_ window: NSWindow?, _ width: CGFloat) {
+        guard let window else { return }
+        window.setFrame(CGRect(x: window.frame.midX - width / 2, y: window.frame.minY, width: width, height: window.frame.height), display: true)
     }
 
     /// A made-up app window (sidebar, title, text lines, a card, buttons) at any size.

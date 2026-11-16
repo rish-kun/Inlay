@@ -7,6 +7,8 @@ import SnaplineUI
 @MainActor
 enum AccessibilityPrompt {
     private static var window: NSWindow?
+    /// Clears `window` when it closes, then removes itself.
+    private static var closeObserver: NSObjectProtocol?
     private static let askedKey = "didPromptAccessibility"
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -57,8 +59,12 @@ enum AccessibilityPrompt {
         ])
         w.center()
         window = w
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-            MainActor.assumeIsolated { window = nil }
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                window = nil
+                if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+                closeObserver = nil
+            }
         }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate()
