@@ -50,6 +50,12 @@ public enum SLTheme {
     public static let thumbnailWell = NSColor(white: 0, alpha: 0.3)
     public static let hudBackground = NSColor(white: 0.08, alpha: 0.88)
     public static let hudText = NSColor(white: 0.95, alpha: 1)
+    /// The toast pill and its hairline. Solid, so a message reads the same over any screen content.
+    public static let toastBackground = dynamic(light: rgb(0xFDFDFD), dark: rgb(0x2E2E31))
+    public static let toastBorder = dynamic(light: NSColor(white: 0, alpha: 0.1), dark: NSColor(white: 1, alpha: 0.17))
+    /// Status marks: done, a caution, and (with `accent`) a failure; `info` is the neutral one.
+    public static let statusSuccess = dynamic(light: rgb(0x23A550), dark: rgb(0x34D164))
+    public static let statusWarning = dynamic(light: rgb(0xE38B00), dark: rgb(0xFFB224))
 
     // MARK: Metrics
 
@@ -73,6 +79,8 @@ public enum SLTheme {
     public static var smallFont: NSFont { .systemFont(ofSize: 11) }
     /// The top line of the toolbar's two-line readouts.
     public static var valueFont: NSFont { .monospacedDigitSystemFont(ofSize: 12, weight: .medium) }
+    /// Toast messages.
+    public static var hudFont: NSFont { .systemFont(ofSize: 13, weight: .medium) }
 
     // MARK: Helpers
 

@@ -172,7 +172,7 @@ public final class CaptureCoordinator {
         switch outcome {
         case .image(let img, let scale): await deliver(img, scale: scale, kind: kind)
         case .cancelled: break
-        case .failed(let message): Toast.show(message)
+        case .failed(let message): Toast.show(message, kind: .error)
         }
     }
 
@@ -219,7 +219,7 @@ public final class CaptureCoordinator {
 
     /// Copies the text or QR payload in `image` and says what happened.
     func recognize(_ image: CGImage) async {
-        Toast.show("Recognizing text…")
+        Toast.show("Recognizing text…", kind: .progress)
         let result = await OCRProcess.recognize(image, language: settings.ocrLanguage)
         let m = OCRMessage.for(result, removeLineBreaks: settings.ocrRemoveLineBreaks)
         if let text = m.copy {

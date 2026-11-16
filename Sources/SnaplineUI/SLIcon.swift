@@ -11,6 +11,8 @@ public enum SLIcon: CaseIterable, Sendable {
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
     case pixelate, erase, blurText, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
     case more, returnKey
+    /// Status marks for toasts: solid badges with the glyph cut out, and a spinner's arc.
+    case statusSuccess, statusInfo, statusWarning, statusError, spinner
 
     private static let grid: CGFloat = 20
     private static let stroke: CGFloat = 1.5
@@ -275,8 +277,46 @@ public enum SLIcon: CaseIterable, Sendable {
         case .returnKey:
             // "↩": down from the top right, then left to an arrowhead.
             line([(16, 3.5), (16, 12), (4.5, 12)]); line([(8.5, 8), (4.5, 12), (8.5, 16)])
+        case .statusSuccess:
+            let check = CGMutablePath()
+            check.move(to: CGPoint(x: 6.3, y: 10.4)); check.addLine(to: CGPoint(x: 8.8, y: 12.9)); check.addLine(to: CGPoint(x: 13.8, y: 7.2))
+            f.addPath(Self.badge(cut: check.copy(strokingWithWidth: 1.8, lineCap: .round, lineJoin: .round, miterLimit: 4)))
+        case .statusInfo:
+            f.addPath(Self.badge(cut: Self.mark(dotY: 6.4, stemFrom: 9.4, to: 13.8)))
+        case .statusError:
+            f.addPath(Self.badge(cut: Self.mark(dotY: 13.7, stemFrom: 6.1, to: 10.7)))
+        case .statusWarning:
+            // A triangle with rounded corners, "!" cut out.
+            let a = CGPoint(x: 10, y: 2.2), b = CGPoint(x: 18.4, y: 16.8), c = CGPoint(x: 1.6, y: 16.8)
+            let tri = CGMutablePath()
+            tri.move(to: CGPoint(x: (a.x + c.x) / 2, y: (a.y + c.y) / 2))
+            tri.addArc(tangent1End: a, tangent2End: b, radius: 2)
+            tri.addArc(tangent1End: b, tangent2End: c, radius: 2)
+            tri.addArc(tangent1End: c, tangent2End: a, radius: 2)
+            tri.closeSubpath()
+            f.addPath(tri.subtracting(Self.mark(dotY: 14.1, stemFrom: 7.4, to: 11.4)))
+        case .spinner:
+            // Three quarters of a ring; the layer showing it turns.
+            let arc = CGMutablePath()
+            arc.addArc(center: CGPoint(x: 10, y: 10), radius: 6.6, startAngle: 0, endAngle: .pi * 1.5, clockwise: false)
+            f.addPath(arc.copy(strokingWithWidth: 1.8, lineCap: .round, lineJoin: .round, miterLimit: 4))
         }
         return (s, f)
+    }
+
+    /// A disc filling most of the grid with `cut` removed from it, so the surface behind shows through.
+    private static func badge(cut: CGPath) -> CGPath {
+        CGPath(ellipseIn: CGRect(x: 2, y: 2, width: 16, height: 16), transform: nil).subtracting(cut)
+    }
+
+    /// "i" or "!": a dot at `dotY` and a stem between `stemFrom` and `to`, on the grid's centre line.
+    private static func mark(dotY: CGFloat, stemFrom: CGFloat, to: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 10, y: stemFrom)); p.addLine(to: CGPoint(x: 10, y: to))
+        let m = CGMutablePath()
+        m.addPath(p.copy(strokingWithWidth: 1.9, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        m.addEllipse(in: CGRect(x: 10 - 1.15, y: dotY - 1.15, width: 2.3, height: 2.3))
+        return m
     }
 
     /// System-font glyph outlines (not SF Symbols) centred at `center` on the y-down grid.

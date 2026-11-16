@@ -18,7 +18,7 @@ extension EditorWindowController {
         let text = preferences.colorFormat.string(c)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        Toast.show("Copied \(text)")
+        Toast.show("Copied \(text)", swatch: NSColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: 1))
     }
 
     func handleKey(_ event: NSEvent) -> Bool {

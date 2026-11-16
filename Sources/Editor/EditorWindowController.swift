@@ -1123,3 +1123,8 @@ final class CenteringClipView: NSClipView {
         return min(max(proposed, -margin), document - length + margin)
     }
 }
+
+extension EditorWindowController: ToastAnchoring {
+    /// Messages show over the canvas, clear of the toolbar and the options bar.
+    var toastAnchorView: NSView? { scrollView }
+}

@@ -63,8 +63,9 @@ flowtest: selftest-app
 	rm -f "$(B)/flow.txt"; open -n -W --stdout "$(B)/flow.txt" "$(SAPP)" --args --flow-selftest; cat "$(B)/flow.txt"; echo "wrote $(B)/flow.txt"; rm -rf "$(SAPP)"
 
 # UI screenshots from drawn mock images only (never real screen content), for design review.
+# `make uxshots ONLY=toast` takes just the toast's.
 uxshots: selftest-app
-	open -n -W "$(SAPP)" --args --ux-snapshots; cat "$(B)/ux/ux.txt"; rm -rf "$(SAPP)"
+	open -n -W "$(SAPP)" --args --ux-snapshots $(if $(ONLY),--only $(ONLY)); cat "$(B)/ux/ux.txt"; rm -rf "$(SAPP)"
 
 ocrtest: selftest-app
 	rm -f "$(B)/ocr.txt"; open -n -W --stdout "$(B)/ocr.txt" "$(SAPP)" --args --ocr-selftest; cat "$(B)/ocr.txt"; rm -rf "$(SAPP)"

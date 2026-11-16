@@ -61,7 +61,10 @@ extension AppDelegate {
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
                                          "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop]
-            for (name, w, h) in cases + extra {
+            // `--only toast` (`make uxshots ONLY=toast`): just the toast's shots.
+            let args = CommandLine.arguments
+            let onlyToasts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "toast" } ?? false
+            for (name, w, h) in onlyToasts ? [] : cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
@@ -143,6 +146,11 @@ extension AppDelegate {
                     win.close()
                 }
                 try? await Task.sleep(for: .milliseconds(200))
+            }
+            await snapToasts(on: screen, note: note, write: write)
+            if onlyToasts {
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
             }
             // The post-capture card: bottom right (no selection end), then at simulated selection
             // ends near each corner and the centre of the visible frame, then tall and wide captures.
