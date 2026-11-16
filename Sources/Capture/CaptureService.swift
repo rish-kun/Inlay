@@ -13,6 +13,17 @@ public struct CapturedImage: @unchecked Sendable {
     }
 }
 
+/// A window capture plus the pixels-per-point ScreenCaptureKit rendered it at: the scale of the
+/// display the window is on, which need not be the one under the pointer.
+public struct CapturedWindow: @unchecked Sendable {
+    public let image: CGImage
+    public let scale: CGFloat
+    public init(image: CGImage, scale: CGFloat) {
+        self.image = image
+        self.scale = scale
+    }
+}
+
 /// Screenshots via the macOS 26 `SCScreenshotManager.captureScreenshot` API only.
 public actor CaptureService {
     private var content: SCShareableContent?
@@ -37,6 +48,21 @@ public actor CaptureService {
         return CapturedImage(image: image, display: d)
     }
 
+    /// Captures every display in `displays` at once and yields each as it lands. One after another,
+    /// a second display waited for the first's whole capture (about 30 ms) before its own began.
+    nonisolated public func captureEach(_ displays: [DisplayInfo], showsCursor: Bool) -> AsyncStream<CapturedImage> {
+        AsyncStream { out in
+            let work = Task {
+                await withTaskGroup(of: CapturedImage?.self) { group in
+                    for d in displays { group.addTask { try? await self.captureDisplay(d, showsCursor: showsCursor) } }
+                    for await cap in group { if let cap { out.yield(cap) } }
+                }
+                out.finish()
+            }
+            out.onTermination = { _ in work.cancel() }
+        }
+    }
+
     /// `cgRect` is in global CoreGraphics points.
     public func captureRect(cgRect: CGRect, display: DisplayInfo, showsCursor: Bool) async throws(CaptureError) -> CGImage {
         let config = SCScreenshotConfiguration()
@@ -49,6 +75,11 @@ public actor CaptureService {
     }
 
     public func captureWindow(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CGImage {
+        try await captureWindowScaled(id: id, ignoreShadow: ignoreShadow, showsCursor: showsCursor).image
+    }
+
+    /// `captureWindow` with the scale the image was rendered at, for anything that sizes or saves it.
+    public func captureWindowScaled(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CapturedWindow {
         let window: SCWindow
         do {
             // Always fresh: a cached list would carry stale frames for a window that was just resized.
@@ -72,7 +103,7 @@ public actor CaptureService {
         do {
             let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
             guard let image = output.sdrImage else { throw CaptureError.failed("no image") }
-            return image
+            return CapturedWindow(image: image, scale: scale)
         } catch let e as CaptureError {
             throw e
         } catch {

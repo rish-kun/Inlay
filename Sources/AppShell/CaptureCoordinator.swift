@@ -31,6 +31,11 @@ public final class CaptureCoordinator {
     // Seams: every capture passes through these, so tests can stand in for the screen.
     var screenCaptureGranted: @MainActor () -> Bool = { Permissions.screenCaptureGranted }
     var releaseHUDs: @MainActor () async -> Void = { await CaptureCoordinator.dismissHUDs() }
+    /// Window pixels and the scale ScreenCaptureKit rendered them at.
+    lazy var captureWindow: @MainActor (_ id: CGWindowID, _ ignoreShadow: Bool, _ cursor: Bool) async throws(CaptureError) -> CapturedWindow
+        = { [capture] id, shadow, cursor throws(CaptureError) in
+            try await capture.captureWindowScaled(id: id, ignoreShadow: shadow, showsCursor: cursor)
+        }
     /// The one way into the overlay.
     lazy var selectOnScreen: @MainActor (_ mode: OverlayMode, _ cursor: Bool, _ triggeredAt: ContinuousClock.Instant,
                               _ presentsBeneath: Bool) async -> OverlayResult = { [capture, overlay] mode, cursor, t, beneath in
@@ -82,8 +87,8 @@ public final class CaptureCoordinator {
                     Toast.show("No active window to capture")
                     return
                 }
-                let img = try await windowImage(w.id, kind: kind)
-                await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: kind)
+                let shot = try await windowImage(w.id, kind: kind)
+                await deliver(shot.image, scale: shot.scale, kind: kind)
             case .repeatArea:
                 guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
                     await runOverlay(.area, kind: .area, cursor: cursor, triggeredAt: triggeredAt)
@@ -115,8 +120,8 @@ public final class CaptureCoordinator {
             settings.lastArea = StoredArea(cgRect: ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight), displayID: d.id)
         case .window(let id):
             do {
-                let img = try await windowImage(id, kind: .anyWindow)
-                await deliver(img, scale: DisplayInfo.containingMouse().scale, kind: .anyWindow)
+                let shot = try await windowImage(id, kind: .anyWindow)
+                await deliver(shot.image, scale: shot.scale, kind: .anyWindow)
             } catch {
                 handle(error)
             }
@@ -162,15 +167,16 @@ public final class CaptureCoordinator {
     }
 
     /// A window capture on the chosen background: transparent or trimmed as captured, or
-    /// composed over the desktop picture or a solid colour (Shottr's window backgrounds).
-    private func windowImage(_ id: CGWindowID, kind: CaptureKind) async throws(CaptureError) -> CGImage {
+    /// composed over the desktop picture or a solid colour (Shottr's window backgrounds). Composing
+    /// keeps the window image's pixel size, so the capture's own scale carries through unchanged.
+    func windowImage(_ id: CGWindowID, kind: CaptureKind) async throws(CaptureError) -> CapturedWindow {
         let bg = settings.windowBackground
-        let img = try await capture.captureWindow(id: id, ignoreShadow: bg == .trimShadow,
-                                                  showsCursor: Self.showsCursor(settings.captureCursor, kind: kind))
+        let shot = try await captureWindow(id, bg == .trimShadow, Self.showsCursor(settings.captureCursor, kind: kind))
+        let img = shot.image
         let solid = RGBA8(hex: settings.windowSolidColor) ?? RGBA8(r: 0xE9, g: 0xE9, b: 0xEB, a: 255)
         switch bg {
         case .solid:
-            return WindowComposer.compose(window: img, fill: .solid(solid)) ?? img
+            return CapturedWindow(image: WindowComposer.compose(window: img, fill: .solid(solid)) ?? img, scale: shot.scale)
         case .wallpaper:
             let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
             let url = screen.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
@@ -181,9 +187,10 @@ public final class CaptureCoordinator {
                 return url.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, opts as CFDictionary) }
             }.value
             // Dynamic or aerial wallpapers aren't plain images: fall back to the solid colour.
-            return WindowComposer.compose(window: img, fill: wallpaper.map { .image($0) } ?? .solid(solid)) ?? img
+            return CapturedWindow(image: WindowComposer.compose(window: img, fill: wallpaper.map { .image($0) } ?? .solid(solid)) ?? img,
+                                  scale: shot.scale)
         case .transparent, .trimShadow:
-            return img
+            return shot
         }
     }
 
