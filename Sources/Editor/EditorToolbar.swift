@@ -48,10 +48,11 @@ final class EditorToolbar {
         var pitch: CGFloat
         var afterActions: CGFloat
         var afterHandle: CGFloat
-        /// The least room left between the tools and the readouts.
+        /// The least room left between the tools and the readouts: with the selected chip's
+        /// inset in its slot, at least 8 pt between a lit "…" and the readout's text.
         var minGap: CGFloat
         static let regular = Metrics(pitch: SLTheme.toolbarItemWidth, afterActions: 10, afterHandle: 12, minGap: 10)
-        static let compact = Metrics(pitch: 29, afterActions: 4, afterHandle: 4, minGap: 4)
+        static let compact = Metrics(pitch: 29, afterActions: 4, afterHandle: 4, minGap: 7)
 
         /// Everything in the bar but the tool strip and the readouts.
         var fixedWidth: CGFloat {

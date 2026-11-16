@@ -38,11 +38,13 @@ extension AppDelegate {
             // Then the transitions: the small image through Backdrop → Arrow → Select (hiding the
             // bar keeps the framed image's room), the reference at 250% with Arrow and then ⌘0
             // (the window takes the bar's room back), and the minimum width at 1600% (the compact
-            // size and zoom readout, its slot fixed).
+            // size and zoom readout, its slot fixed). Last, the Backdrop bar narrowed from the
+            // reference's 859 pt to 600 pt while it shows (it re-flows; the minimum height follows).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
-                         ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970)]
+                         ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970),
+                         ("backdrop-600", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow]
             for (name, w, h) in cases + extra {
@@ -70,6 +72,10 @@ extension AppDelegate {
                 case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
                                                ("select", { editor.currentTool = .crop })]
                 case "zoomed-actual": [("arrow-250%", { editor.currentTool = .arrow }), ("cmd-0", { editor.actualSizeForSelfTest() })]
+                case "backdrop-600": [("backdrop", { editor.currentTool = .backdrop }), ("600pt", {
+                    guard let win = editor.window else { return }
+                    win.setFrame(CGRect(x: win.frame.midX - 300, y: win.frame.minY, width: 600, height: win.frame.height), display: true)
+                })]
                 default: []
                 }
                 for (label, step) in steps {
