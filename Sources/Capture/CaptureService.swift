@@ -13,6 +13,17 @@ public struct CapturedImage: @unchecked Sendable {
     }
 }
 
+/// A window capture plus the pixels-per-point ScreenCaptureKit rendered it at: the scale of the
+/// display the window is on, which need not be the one under the pointer.
+public struct CapturedWindow: @unchecked Sendable {
+    public let image: CGImage
+    public let scale: CGFloat
+    public init(image: CGImage, scale: CGFloat) {
+        self.image = image
+        self.scale = scale
+    }
+}
+
 /// Screenshots via the macOS 26 `SCScreenshotManager.captureScreenshot` API only.
 public actor CaptureService {
     private var content: SCShareableContent?
@@ -49,6 +60,11 @@ public actor CaptureService {
     }
 
     public func captureWindow(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CGImage {
+        try await captureWindowScaled(id: id, ignoreShadow: ignoreShadow, showsCursor: showsCursor).image
+    }
+
+    /// `captureWindow` with the scale the image was rendered at, for anything that sizes or saves it.
+    public func captureWindowScaled(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CapturedWindow {
         let window: SCWindow
         do {
             // Always fresh: a cached list would carry stale frames for a window that was just resized.
@@ -72,7 +88,7 @@ public actor CaptureService {
         do {
             let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
             guard let image = output.sdrImage else { throw CaptureError.failed("no image") }
-            return image
+            return CapturedWindow(image: image, scale: scale)
         } catch let e as CaptureError {
             throw e
         } catch {

@@ -9,9 +9,8 @@ import TestSupport
 /// A coordinator whose screen is stood in for: the overlay is cancelled at once and every step
 /// is logged, so a test can see that the HUDs were released before the overlay came up.
 @MainActor
-private func makeCoordinator(log: Log) -> CaptureCoordinator {
+private func makeCoordinator(log: Log, settings s: Settings = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)) -> CaptureCoordinator {
     _ = NSApplication.shared
-    let s = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
     let capture = CaptureService()
     let c = CaptureCoordinator(settings: s, capture: capture, overlay: OverlayController(capture: capture))
     c.screenCaptureGranted = { true }
@@ -69,4 +68,41 @@ private func makeCoordinator(log: Log) -> CaptureCoordinator {
     await CaptureCoordinator.dismissHUDs()
     #expect(!ThumbnailPanel.isShowing)
     #expect(held.isEmpty)
+}
+
+/// A window on a 1× display captured while the pointer sits on a 2× one (or the reverse): the
+/// image keeps the scale ScreenCaptureKit rendered it at, through every background.
+@Test @MainActor func windowCapturesKeepTheScaleTheyWereRenderedAt() async throws {
+    for bg in WindowBackground.allCases where bg != .wallpaper {
+        for scale in [CGFloat(1), 2, 3] {
+            let s = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
+            s.windowBackground = bg
+            let c = makeCoordinator(log: Log(), settings: s)
+            c.captureWindow = { _, _, _ in
+                CapturedWindow(image: TestImages.solid(width: 300, height: 200, rgba: (9, 9, 9, 255)), scale: scale)
+            }
+            let shot = try await c.windowImage(42, kind: .anyWindow)
+            #expect(shot.scale == scale, "\(bg) at \(scale)x")
+            #expect(shot.image.width == 300 && shot.image.height == 200, "\(bg)")
+        }
+    }
+}
+
+/// End to end: a window picked in the overlay is delivered at the window's scale, not the pointer display's.
+@Test @MainActor func aPickedWindowIsDeliveredAtItsOwnScale() async {
+    let s = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
+    s.afterCaptureShow = false
+    s.afterCaptureCopy = true
+    let c = makeCoordinator(log: Log(), settings: s)
+    c.selectOnScreen = { _, _, _, _ in .window(42) }
+    let odd: CGFloat = 1.5   // no real display has it, so it can only come from the capture
+    c.captureWindow = { id, _, _ in
+        #expect(id == 42)
+        return CapturedWindow(image: TestImages.solid(width: 30, height: 20, rgba: (9, 9, 9, 255)), scale: odd)
+    }
+    let delivered: CGFloat = await withCheckedContinuation { done in
+        c.runOutputs = { _, scale, _ in done.resume(returning: scale) }
+        Task { await c.perform(.anyWindow) }
+    }
+    #expect(delivered == odd)
 }
