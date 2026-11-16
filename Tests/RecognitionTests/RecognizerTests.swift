@@ -3,6 +3,7 @@ import CoreText
 import Foundation
 import Testing
 import TestSupport
+import Vision
 @testable import Recognition
 
 @Test func accurateTimeoutFallsBackToFast() async {
@@ -60,4 +61,45 @@ private func rendered(_ text: String, width: Int = 900, height: Int = 160) -> CG
 @Test func findsNoTextInSolidImage() async {
     let result = await Recognizer.recognize(TestImages.solid(width: 300, height: 200, rgba: (128, 128, 128, 255)), language: nil)
     #expect(result.isEmpty)
+}
+
+// MARK: - Word boxes: one retry, accurate model only (a faked Vision call, no real timing)
+
+private struct VisionBusy: Error {}
+
+@Test func wordBoxesRetryOnceWhenTheFirstAttemptThrows() async {
+    let image = TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255))
+    var levels: [RecognizeTextRequest.RecognitionLevel] = []
+    var cropSizes: [CGSize] = []
+    let boxes = await Recognizer.wordBoxes(image, in: CGRect(x: 100, y: 50, width: 200, height: 100), retryAfter: .zero) { crop, level in
+        levels.append(level)
+        cropSizes.append(CGSize(width: crop.width, height: crop.height))
+        if levels.count == 1 { throw VisionBusy() }
+        return [CGRect(x: 10, y: 20, width: 30, height: 12), CGRect(x: 190, y: 90, width: 40, height: 40)]
+    }
+    // Retried once, on the same crop, with the accurate model both times; boxes back in image
+    // pixels, clipped to the rect.
+    #expect(levels == [.accurate, .accurate] && cropSizes == [CGSize(width: 200, height: 100), CGSize(width: 200, height: 100)])
+    #expect(boxes == [CGRect(x: 110, y: 70, width: 30, height: 12), CGRect(x: 290, y: 140, width: 10, height: 10)])
+}
+
+@Test func wordBoxesGiveNothingWhenBothAttemptsThrowAndNeverTryTheFastModel() async {
+    let image = TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255))
+    var levels: [RecognizeTextRequest.RecognitionLevel] = []
+    let boxes = await Recognizer.wordBoxes(image, in: CGRect(x: 0, y: 0, width: 400, height: 300), retryAfter: .zero) { _, level in
+        levels.append(level)
+        throw VisionBusy()
+    }
+    #expect(boxes.isEmpty && levels == [.accurate, .accurate])
+}
+
+@Test func wordBoxesAskOnceWhenTheFirstAttemptWorks() async {
+    let image = TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255))
+    var calls = 0
+    let boxes = await Recognizer.wordBoxes(image, in: CGRect(x: 0, y: 0, width: 400, height: 300), retryAfter: .zero) { _, level in
+        calls += 1
+        #expect(level == .accurate)
+        return [CGRect(x: 1, y: 2, width: 3, height: 4)]
+    }
+    #expect(calls == 1 && boxes == [CGRect(x: 1, y: 2, width: 3, height: 4)])
 }

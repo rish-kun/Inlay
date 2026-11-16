@@ -44,16 +44,22 @@ public enum Recognizer {
     /// Accurate model only, however long its first compile takes: the fast one misses small
     /// text, which would leave it readable in a "redacted" image.
     public static func wordBoxes(_ image: CGImage, in rect: CGRect) async -> [CGRect] {
+        await wordBoxes(image, in: rect, retryAfter: .milliseconds(150), recognize: wordRects)
+    }
+
+    /// `wordBoxes` with the Vision call and the pause before its retry handed in (tests fake both).
+    static func wordBoxes(_ image: CGImage, in rect: CGRect, retryAfter pause: Duration,
+                          recognize: (CGImage, RecognizeTextRequest.RecognitionLevel) async throws -> [CGRect]) async -> [CGRect] {
         let r = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isNull, r.width >= 4, r.height >= 4, let crop = image.cropping(to: r) else { return [] }
         // Vision can throw when busy (another request loading the model): retry the accurate
         // model once. Never fall back to the fast one here (see above); if both attempts fail the
         // caller gets no boxes and tells the user no text was found, rather than half-redacting.
         let words: [CGRect]
-        if let first = try? await wordRects(crop, level: .accurate) { words = first }
+        if let first = try? await recognize(crop, .accurate) { words = first }
         else {
-            try? await Task.sleep(for: .milliseconds(150))
-            words = (try? await wordRects(crop, level: .accurate)) ?? []
+            try? await Task.sleep(for: pause)
+            words = (try? await recognize(crop, .accurate)) ?? []
         }
         return words.map { $0.offsetBy(dx: r.minX, dy: r.minY).intersection(r) }.filter { !$0.isNull && !$0.isEmpty }
     }

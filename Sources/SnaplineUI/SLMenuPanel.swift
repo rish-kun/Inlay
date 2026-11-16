@@ -2,7 +2,8 @@ import AppKit
 
 /// A kit-drawn menu (menu-bar dropdown, the editor's overflow): rows with an optional
 /// checkmark, icon and right-aligned shortcut, plus separators. Shown inside an `SLPopover`,
-/// which hands it the arrow keys (move the highlight), Return and Space (choose).
+/// which hands it the arrow keys (move the highlight), Return and Space (choose). Those keys stop
+/// at the menu while it's open, even with nothing highlighted, so none reaches the window underneath.
 public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
     public enum Row {
         case item(title: String, icon: SLIcon? = nil, shortcut: String?, checked: Bool?, action: @MainActor () -> Void)
@@ -86,9 +87,9 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
         switch event.keyCode {
         case 125: moveHighlight(1)                       // ↓
         case 126: moveHighlight(-1)                      // ↑
-        case 36, 76, 49:                                 // Return, Enter, Space
-            guard let h = highlightedRow else { return false }
-            activate(row: h)
+        case 123, 124: break                             // ← →: no submenus, but not the window's either
+        case 36, 76, 49:                                 // Return, Enter, Space: nothing to choose until a row is highlighted
+            if let h = highlightedRow { activate(row: h) }
         default: return false
         }
         return true
