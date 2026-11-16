@@ -2,22 +2,45 @@ import Annotations
 import CoreGraphics
 import Foundation
 import ImageIO
-import Imaging
+import UniformTypeIdentifiers
+import os
 
 /// Restore Previous Capture: the last few captures, each with the document it was last edited
-/// into, on disk in the app's Caches folder (never held in memory). At most `limit` entries and
-/// about `byteCap` bytes in all; the oldest go first. Every file operation runs on one serial
-/// background queue, in the order asked, so a capture is written before it can be edited or read.
+/// into and the editor window's frame, on disk in the app's Caches folder (never held in memory).
+///
+/// Limits: at most `limit` entries, `byteCap` bytes in all and `maxAge` old; an entry over
+/// `entryCap` bytes isn't kept, and nothing is written while the volume has less than
+/// `minFreeSpace` free. Every write builds the whole entry in a hidden folder beside the others,
+/// checks it (the PNGs and JSON decode, the sizes agree), makes room, and only then renames it into
+/// place, so a failure at any step leaves the previous entry as it was. Every file operation runs
+/// on one serial background queue, in the order asked, so a capture is written before it can be
+/// edited or read. Unreadable entries are skipped and removed when read.
 final class CaptureHistory: Sendable {
     let directory: URL
     let limit: Int
     let byteCap: Int
-    private let queue = DispatchQueue(label: "dev.snapline.history", qos: .utility)
+    let entryCap: Int
+    let minFreeSpace: Int64
+    let maxAge: TimeInterval
+    /// Free bytes on the volume holding a folder; tests stand in for it.
+    let freeSpace: @Sendable (URL) -> Int64?
+    /// The time entries are named and aged by; tests stand in for it.
+    let now: @Sendable () -> Date
+    // Each write's autoreleased objects go when it finishes, not when the worker thread idles.
+    private let queue = DispatchQueue(label: "dev.snapline.history", qos: .utility, autoreleaseFrequency: .workItem)
+    private static let log = Logger(subsystem: "dev.snapline.Snapline", category: "history")
 
-    init(directory: URL, limit: Int = 5, byteCap: Int = 50_000_000) {
+    init(directory: URL, limit: Int = 5, byteCap: Int = 50_000_000, entryCap: Int = 25_000_000,
+         minFreeSpace: Int64 = 1_000_000_000, maxAge: TimeInterval = 7 * 86_400,
+         freeSpace: @escaping @Sendable (URL) -> Int64? = CaptureHistory.availableBytes, now: @escaping @Sendable () -> Date = Date.init) {
         self.directory = directory
         self.limit = limit
         self.byteCap = byteCap
+        self.entryCap = entryCap
+        self.minFreeSpace = minFreeSpace
+        self.maxAge = maxAge
+        self.freeSpace = freeSpace
+        self.now = now
     }
 
     /// `~/Library/Caches/<bundle id>/History`.
@@ -32,6 +55,8 @@ final class CaptureHistory: Sendable {
         var scale: CGFloat
         var document: EditorDocument.Snapshot?
         var images: [UUID: CGImage]
+        /// The frame the entry's editor window last had, if one was open.
+        var frame: CGRect?
     }
 
     enum Target: Sendable {
@@ -40,109 +65,267 @@ final class CaptureHistory: Sendable {
         case neighbour(of: String?, older: Bool)
     }
 
-    private struct Meta: Codable { var scale: CGFloat }
+    /// The capture's pixel size (absent from entries written before it was kept) and the window frame.
+    private struct Meta: Codable { var scale: CGFloat; var width: Int?; var height: Int?; var frame: CGRect? }
     private static let captureFile = "capture.png", metaFile = "meta.json", documentFile = "document.json"
 
-    /// Keeps `image` as the newest capture and returns its id at once; the file is written later.
+    // MARK: - Writing
+
+    /// Keeps `image` as the newest capture and returns its id at once; the file is written later,
+    /// off the main thread.
     func add(_ image: CGImage, scale: CGFloat) -> String {
         // Nanoseconds first, so names sort by age.
-        let id = String(format: "%019llu-", clock_gettime_nsec_np(CLOCK_REALTIME)) + UUID().uuidString.prefix(8)
+        let ns = UInt64(max(0, now().timeIntervalSince1970) * 1e9)
+        let id = String(format: "%019llu-", ns) + UUID().uuidString.prefix(8)
         queue.async { [self] in
-            let dir = directory.appending(path: id)
-            guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
-                  Self.writePNG(image, to: dir.appending(path: Self.captureFile)),
-                  let meta = try? JSONEncoder().encode(Meta(scale: scale)),
-                  (try? meta.write(to: dir.appending(path: Self.metaFile), options: .atomic)) != nil
-            else { try? FileManager.default.removeItem(at: dir); return }
-            prune()
+            pruneNow()
+            commit(id) { staging in
+                try Self.writePNG(image, to: staging.appending(path: Self.captureFile))
+                try Self.writeJSON(Meta(scale: scale, width: image.width, height: image.height), to: staging.appending(path: Self.metaFile))
+            }
         }
         return id
     }
 
     /// Keeps what an editor of capture `id` left: its document, the images its annotations show,
-    /// and `base` when Rotate or Rasterize replaced the capture's pixels. Nothing if `id` is gone.
-    func save(id: String, document: EditorDocument.Snapshot, images: [UUID: CGImage], base: CGImage?) {
+    /// `base` when Rotate or Rasterize replaced the capture's pixels, and the window's frame.
+    /// Nothing if `id` is gone.
+    func save(id: String, document: EditorDocument.Snapshot, images: [UUID: CGImage], base: CGImage?, frame: CGRect? = nil) {
         queue.async { [self] in
-            let dir = directory.appending(path: id), fm = FileManager.default
-            guard fm.fileExists(atPath: dir.appending(path: Self.captureFile).path) else { return }
-            if let base { _ = Self.writePNG(base, to: dir.appending(path: Self.captureFile)) }
-            if let data = try? JSONEncoder().encode(document) { try? data.write(to: dir.appending(path: Self.documentFile), options: .atomic) }
-            // Pasted images by id: stale ones go; a turned base turned them too, so they're rewritten.
-            let wanted = Set(images.keys.map { "\($0.uuidString).png" })
-            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".png") && name != Self.captureFile {
-                if !wanted.contains(name) || base != nil { try? fm.removeItem(at: dir.appending(path: name)) }
+            let dir = directory.appending(path: id)
+            guard !expired(id), let old = Self.readMeta(dir) else { return }
+            commit(id) { staging in
+                let capture = staging.appending(path: Self.captureFile)
+                if let base { try Self.writePNG(base, to: capture) } else { try Self.link(dir.appending(path: Self.captureFile), to: capture) }
+                let meta = Meta(scale: old.scale, width: base?.width ?? old.width, height: base?.height ?? old.height, frame: frame ?? old.frame)
+                try Self.writeJSON(meta, to: staging.appending(path: Self.metaFile))
+                try Self.writeJSON(document, to: staging.appending(path: Self.documentFile))
+                // Pasted images by id; a turned base turned them too, so they're written afresh.
+                for (asset, image) in images {
+                    let name = "\(asset.uuidString).png", previous = dir.appending(path: name)
+                    if base == nil, FileManager.default.fileExists(atPath: previous.path) {
+                        try Self.link(previous, to: staging.appending(path: name))
+                    } else {
+                        try Self.writePNG(image, to: staging.appending(path: name))
+                    }
+                }
             }
-            for (id, image) in images {
-                let url = dir.appending(path: "\(id.uuidString).png")
-                if !fm.fileExists(atPath: url.path) { _ = Self.writePNG(image, to: url) }
-            }
-            prune()
         }
     }
 
-    /// Reads the entry `target` names, then hands it (or nil if there's none) to `done` on the main actor.
+    /// Forgets capture `id` (one dismissed from its card with Esc).
+    func remove(_ id: String) {
+        queue.async { [self] in try? FileManager.default.removeItem(at: directory.appending(path: id)) }
+    }
+
+    /// Forgets every capture.
+    func removeAll() {
+        queue.async { [self] in try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// Waits up to `timeout` for the writes asked for so far (at quit); false if they're still running.
+    @discardableResult
+    func drain(timeout: TimeInterval) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        return done.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// Builds the entry `id` in a hidden folder beside the others with `write`, checks it, makes
+    /// room for it and then puts it in place of whatever `id` held. On any failure the folder goes
+    /// and the previous entry stays.
+    private func commit(_ id: String, write: (URL) throws -> Void) {
+        let fm = FileManager.default
+        let staging = directory.appending(path: ".staging-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: staging) }
+        do {
+            if let free = freeSpace(directory), free < minFreeSpace {
+                throw Failure("\(free / 1_000_000) MB free, under the \(minFreeSpace / 1_000_000) MB floor")
+            }
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            try write(staging)
+            let size = Self.size(of: staging)
+            guard size <= entryCap else { throw Failure("\(size / 1_000_000) MB is over the \(entryCap / 1_000_000) MB ceiling") }
+            try Self.validate(staging)
+            makeRoom(for: size, keeping: id)
+            try Self.replace(directory.appending(path: id), with: staging)
+        } catch {
+            Self.log.notice("capture \(id, privacy: .public) not kept: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    struct Failure: Error, CustomStringConvertible {
+        var description: String
+        init(_ d: String) { description = d }
+    }
+
+    /// Puts the folder `staging` at `target`: swapped in one step where the volume can, else moved
+    /// aside, replaced, and moved back if the replace fails.
+    private static func replace(_ target: URL, with staging: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: target.path) else { try fm.moveItem(at: staging, to: target); return }
+        // The old folder lands at `staging`, which the caller removes.
+        if renamex_np(staging.path, target.path, UInt32(RENAME_SWAP)) == 0 { return }
+        let aside = target.deletingLastPathComponent().appending(path: ".old-\(UUID().uuidString)")
+        try fm.moveItem(at: target, to: aside)
+        do { try fm.moveItem(at: staging, to: target) } catch { try? fm.moveItem(at: aside, to: target); throw error }
+        try? fm.removeItem(at: aside)
+    }
+
+    /// Checks a built entry: its meta, capture and document decode, and their sizes agree; each
+    /// pasted image decodes.
+    private static func validate(_ dir: URL) throws {
+        guard let meta = readMeta(dir) else { throw Failure("meta.json doesn't decode") }
+        guard let size = pngSize(dir.appending(path: captureFile)) else { throw Failure("capture.png doesn't decode") }
+        guard meta.width == nil || (meta.width == size.width && meta.height == size.height) else { throw Failure("capture.png isn't the size meta.json says") }
+        let docURL = dir.appending(path: documentFile)
+        if FileManager.default.fileExists(atPath: docURL.path) {
+            guard let doc = readDocument(dir) else { throw Failure("document.json doesn't decode") }
+            guard doc.imageSize == CGSize(width: size.width, height: size.height), doc.scale == meta.scale else {
+                throw Failure("document.json is for another image")
+            }
+        }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".png") && name != captureFile {
+            guard pngSize(dir.appending(path: name)) != nil else { throw Failure("\(name) doesn't decode") }
+        }
+    }
+
+    // MARK: - Room
+
+    /// Before an entry of `bytes` goes in as `id`: drops expired entries, keeps at most `limit`
+    /// with it, and drops the oldest others until all fit `byteCap`.
+    private func makeRoom(for bytes: Int, keeping id: String) {
+        let fm = FileManager.default
+        var others: [String] = []
+        for other in ids() where other != id {
+            if expired(other) || others.count == limit - 1 { try? fm.removeItem(at: directory.appending(path: other)) } else { others.append(other) }
+        }
+        var sizes = others.map { Self.size(of: directory.appending(path: $0)) }
+        while !others.isEmpty, sizes.reduce(bytes, +) > byteCap {
+            try? fm.removeItem(at: directory.appending(path: others.removeLast()))
+            sizes.removeLast()
+        }
+    }
+
+    /// Drops expired entries, leftovers of interrupted writes, and entries past `limit`. Runs at
+    /// launch and before every add.
+    func prune() {
+        queue.async { [self] in pruneNow() }
+    }
+
+    private func pruneNow() {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(".staging-") || name.hasPrefix(".old-") {
+            try? fm.removeItem(at: directory.appending(path: name))
+        }
+        let ids = ids()
+        for (i, id) in ids.enumerated() where i >= limit || expired(id) { try? fm.removeItem(at: directory.appending(path: id)) }
+    }
+
+    private func expired(_ id: String) -> Bool {
+        guard let ns = UInt64(id.prefix(19)) else { return true }
+        return now().timeIntervalSince1970 - Double(ns) / 1e9 > maxAge
+    }
+
+    // MARK: - Reading
+
+    /// Reads the entry `target` names, skipping (and removing) any that can't be read, then hands
+    /// it (or nil if there's none) to `done` on the main actor.
     func load(_ target: Target, done: @escaping @MainActor @Sendable (Entry?) -> Void) {
         queue.async { [self] in
             let ids = ids()
-            let id: String?
-            switch target {
-            case .newest: id = ids.first
-            case .neighbour(nil, let older): id = older ? ids.first : nil
-            case .neighbour(let current?, let older):
-                // Newest first: older entries sort after `current`.
-                id = older ? ids.first { $0 < current } : ids.last { $0 > current }
+            let candidates: [String] = switch target {
+            case .newest, .neighbour(nil, true): ids
+            case .neighbour(nil, false): []
+            // Newest first: older entries sort after `current`; the nearest newer one is the last before it.
+            case .neighbour(let current?, true): ids.filter { $0 < current }
+            case .neighbour(let current?, false): ids.filter { $0 > current }.reversed()
             }
-            let entry = id.flatMap(read)
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(entry) } }
+            var entry: Entry?
+            for id in candidates {
+                if let e = read(id) { entry = e; break }
+                Self.log.notice("capture \(id, privacy: .public) is unreadable or expired; removed")
+                try? FileManager.default.removeItem(at: directory.appending(path: id))
+            }
+            DispatchQueue.main.async { [entry] in MainActor.assumeIsolated { done(entry) } }
         }
     }
 
-    /// Entry ids, newest first.
+    /// Entry ids, newest first (hidden folders are writes in progress).
     private func ids() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
     }
 
+    /// The entry, or nil when its capture can't be read or it has expired. A document that no
+    /// longer decodes (say, from an older version) leaves the bare capture.
     private func read(_ id: String) -> Entry? {
         let dir = directory.appending(path: id)
-        guard let meta = (try? Data(contentsOf: dir.appending(path: Self.metaFile))).flatMap({ try? JSONDecoder().decode(Meta.self, from: $0) }),
-              let image = Self.readPNG(dir.appending(path: Self.captureFile)) else { return nil }
-        let document = (try? Data(contentsOf: dir.appending(path: Self.documentFile)))
-            .flatMap { try? JSONDecoder().decode(EditorDocument.Snapshot.self, from: $0) }
+        guard !expired(id), let meta = Self.readMeta(dir), let image = Self.readPNG(dir.appending(path: Self.captureFile)) else { return nil }
+        var document = Self.readDocument(dir)
+        if document != nil, document?.imageSize != CGSize(width: image.width, height: image.height) { document = nil }
         var images: [UUID: CGImage] = [:]
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name != Self.captureFile {
-            if name.hasSuffix(".png"), let uuid = UUID(uuidString: String(name.dropLast(4))), let img = Self.readPNG(dir.appending(path: name)) {
-                images[uuid] = img
-            }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name != Self.captureFile && name.hasSuffix(".png") {
+            if let uuid = UUID(uuidString: String(name.dropLast(4))), let img = Self.readPNG(dir.appending(path: name)) { images[uuid] = img }
         }
-        return Entry(id: id, image: image, scale: meta.scale, document: document, images: images)
+        return Entry(id: id, image: image, scale: meta.scale, document: document, images: images, frame: meta.frame)
     }
 
-    /// Keeps the newest `limit` entries, then drops the oldest until they fit `byteCap` (the
-    /// newest always stays).
-    private func prune() {
-        let fm = FileManager.default
-        var ids = ids()
-        for id in ids.dropFirst(limit) { try? fm.removeItem(at: directory.appending(path: id)) }
-        ids = Array(ids.prefix(limit))
-        var sizes = ids.map { id in
-            ((try? fm.contentsOfDirectory(at: directory.appending(path: id), includingPropertiesForKeys: [.fileSizeKey])) ?? [])
-                .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        }
-        while ids.count > 1, sizes.reduce(0, +) > byteCap {
-            try? fm.removeItem(at: directory.appending(path: ids.removeLast()))
-            sizes.removeLast()
-        }
+    // MARK: - Files
+
+    private static func readMeta(_ dir: URL) -> Meta? {
+        (try? Data(contentsOf: dir.appending(path: metaFile))).flatMap { try? JSONDecoder().decode(Meta.self, from: $0) }
     }
 
-    private static func writePNG(_ image: CGImage, to url: URL) -> Bool {
-        guard let data = try? ImageEncoder.encode(image, as: .png, downscaleTo1x: false, scale: 1) else { return false }
-        return (try? data.write(to: url, options: .atomic)) != nil
+    private static func readDocument(_ dir: URL) -> EditorDocument.Snapshot? {
+        (try? Data(contentsOf: dir.appending(path: documentFile))).flatMap { try? JSONDecoder().decode(EditorDocument.Snapshot.self, from: $0) }
+    }
+
+    private static func writeJSON(_ value: some Encodable, to url: URL) throws {
+        try JSONEncoder().encode(value).write(to: url)
+    }
+
+    /// Encodes straight into the file: the PNG is never held in memory (encoding into a data
+    /// buffer instead leaves its size behind in the footprint on every write).
+    private static func writePNG(_ image: CGImage, to url: URL) throws {
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw Failure("no PNG encoder") }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { throw Failure("PNG encoding failed") }
+    }
+
+    /// A second name for an unchanged file (no copy); a copy where links aren't supported.
+    private static func link(_ source: URL, to url: URL) throws {
+        do { try FileManager.default.linkItem(at: source, to: url) } catch { try FileManager.default.copyItem(at: source, to: url) }
+    }
+
+    /// The pixel size of the PNG at `url` once it has been decoded in full (into a small
+    /// thumbnail, so the check costs little memory), or nil if it doesn't decode.
+    private static func pngSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetStatus(src) == .statusComplete,
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                           kCGImageSourceThumbnailMaxPixelSize: 64] as CFDictionary) != nil
+        else { return nil }
+        return (w, h)
     }
 
     private static func readPNG(_ url: URL) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         // Decoded here, on the queue, not later on the main thread.
         return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+
+    /// Bytes in the files of folder `dir`.
+    private static func size(of dir: URL) -> Int {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+            .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    /// Free bytes on the volume holding `url` (or its nearest existing parent).
+    static func availableBytes(_ url: URL) -> Int64? {
+        var u = url
+        while !FileManager.default.fileExists(atPath: u.path), u.pathComponents.count > 1 { u.deleteLastPathComponent() }
+        return (try? u.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity).map(Int64.init)
     }
 }

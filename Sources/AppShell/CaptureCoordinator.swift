@@ -21,6 +21,8 @@ public final class CaptureCoordinator {
     /// so they never keep captures), and which entry each editor shows.
     var history: CaptureHistory?
     private var historyIDs: [ObjectIdentifier: String] = [:]
+    /// The store, while the setting to keep captures is on.
+    private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : nil }
     private var busy = false
     /// For Esc/Return while a scrolling capture runs.
     public var hotkeys: HotkeyCenter?
@@ -41,6 +43,13 @@ public final class CaptureCoordinator {
     // Seams: every capture passes through these, so tests can stand in for the screen.
     var screenCaptureGranted: @MainActor () -> Bool = { Permissions.screenCaptureGranted }
     var releaseHUDs: @MainActor () async -> Void = { await CaptureCoordinator.dismissHUDs() }
+    /// Puts an editor on screen (at `frame` when restoring), or brings one already open forward;
+    /// tests keep them off screen so they never take the keyboard from other tests.
+    var presentEditor: @MainActor (_ editor: EditorWindowController, _ frame: CGRect?, _ alreadyOpen: Bool) -> Void = { editor, frame, open in
+        guard open else { editor.show(restoringFrame: frame); return }
+        editor.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
     /// Window pixels and the scale ScreenCaptureKit rendered them at.
     lazy var captureWindow: @MainActor (_ id: CGWindowID, _ ignoreShadow: Bool, _ cursor: Bool) async throws(CaptureError) -> CapturedWindow
         = { [capture] id, shadow, cursor throws(CaptureError) in
@@ -277,7 +286,8 @@ public final class CaptureCoordinator {
         #endif
         let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
-        let historyID = history?.add(image, scale: scale)
+        // Only queues the write: encoding runs on the history's own background queue.
+        let historyID = keptHistory?.add(image, scale: scale)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
             if plan.copy || plan.save {
@@ -290,20 +300,30 @@ public final class CaptureCoordinator {
             openEditor(image, scale: scale, historyID: historyID)
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
-                                actions: ThumbnailActions(
-                                    edit: { [weak self] in self?.openEditor(image, scale: scale, historyID: historyID) },
-                                    copy: { [pasteboard] in Task { await Output.copy(image, pasteboard: pasteboard); Toast.show("Copied") } },
-                                    save: { [weak self] in
-                                        guard let self else { return }
-                                        let config = outputConfig, pasteboard = pasteboard
-                                        Task { await Output.save(image, scale: scale, config: config, pasteboard: pasteboard) }
-                                    },
-                                    ocr: { [weak self] in Task { await self?.recognize(image) } },
-                                    pin: { [weak self] in self?.pin(image, scale: scale) },
-                                    close: {}))
+                                actions: cardActions(image, scale: scale, historyID: historyID))
         case .none:
             break
         }
+    }
+
+    /// The card's buttons. A card closed (Esc or its close badge) before Copy, Save or Recognize
+    /// Text ran discards the capture from Restore Previous.
+    func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?) -> ThumbnailActions {
+        let used = Flag()
+        return ThumbnailActions(
+            edit: { [weak self] in self?.openEditor(image, scale: scale, historyID: historyID) },
+            copy: { [pasteboard] in used.on = true; Task { await Output.copy(image, pasteboard: pasteboard); Toast.show("Copied") } },
+            save: { [weak self] in
+                guard let self else { return }
+                used.on = true
+                let config = outputConfig, pasteboard = pasteboard
+                Task { await Output.save(image, scale: scale, config: config, pasteboard: pasteboard) }
+            },
+            ocr: { [weak self] in used.on = true; Task { await self?.recognize(image) } },
+            pin: { [weak self] in self?.pin(image, scale: scale) },
+            close: { [weak self] in
+                if !used.on, let historyID { self?.history?.remove(historyID) }
+            })
     }
 
     @discardableResult
@@ -312,10 +332,10 @@ public final class CaptureCoordinator {
     }
 
     /// `historyID`: the Restore Previous Capture entry the editor shows, kept with its document on
-    /// close; `restoring`: that document, brought back.
+    /// close; `restoring`: that document, brought back; `frame`: where its window last was.
     @discardableResult
     func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
-                    restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil) -> EditorWindowController {
+                    restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil) -> EditorWindowController {
         let actions = EditorActions(
             copy: { [pasteboard] img in Task { await Output.copy(img, pasteboard: pasteboard) } },
             save: { [weak self] img in
@@ -346,43 +366,69 @@ public final class CaptureCoordinator {
         editor.onClose = { [weak self, weak editor] in
             guard let self else { return }
             editors[key] = nil
-            if let id = historyIDs.removeValue(forKey: key), let editor, let history {
-                let state = editor.historyState()
-                history.save(id: id, document: state.document, images: state.images, base: editor.baseImageChanged ? editor.baseImage : nil)
-            }
+            if let id = historyIDs.removeValue(forKey: key), let editor { keep(editor, as: id) }
         }
         editors[key] = editor
-        editor.show()
+        presentEditor(editor, frame, false)
         return editor
+    }
+
+    /// Writes what `editor` shows back into entry `id`.
+    private func keep(_ editor: EditorWindowController, as id: String) {
+        guard let history = keptHistory else { return }
+        let state = editor.historyState()
+        history.save(id: id, document: state.document, images: state.images, base: editor.baseImageChanged ? editor.baseImage : nil,
+                     frame: editor.window?.frame)
     }
 
     // MARK: - Restore Previous Capture
 
     /// The status menu's Restore Previous Capture: the newest capture in an editor, as last edited.
     public func restorePreviousCapture() {
-        guard let history else { return }
+        guard let history = keptHistory else { Toast.show(history == nil ? "No previous capture" : "Capture history is off in Settings"); return }
         history.load(.newest) { [weak self] entry in self?.open(entry, empty: "No previous capture") }
     }
 
-    /// ⌘[ / ⌘] in an editor: the capture before or after the one it shows, in its place.
-    private func stepHistory(from editor: EditorWindowController, older: Bool) {
-        guard let history else { return }
-        history.load(.neighbour(of: historyIDs[ObjectIdentifier(editor)], older: older)) { [weak self, weak editor] entry in
+    /// ⌘[ / ⌘] in an editor: the capture before or after the one it shows, in its place. An editor
+    /// showing no capture (a file, the clipboard) stays open, edits and all: ⌘[ opens the newest
+    /// capture beside it, and there's nothing after it.
+    func stepHistory(from editor: EditorWindowController, older: Bool) {
+        let current = historyIDs[ObjectIdentifier(editor)]
+        let empty = older ? "No earlier capture" : "No later capture"
+        guard let history = keptHistory, current != nil || older else { Toast.show(empty); return }
+        history.load(.neighbour(of: current, older: older)) { [weak self, weak editor] entry in
             guard let self else { return }
-            if entry != nil { editor?.close() }   // keeps its document first
-            open(entry, empty: older ? "No earlier capture" : "No later capture")
+            // An entry already open elsewhere comes forward; this editor stays.
+            if let entry, current != nil, !historyIDs.values.contains(entry.id) { editor?.close() }   // keeps its document first
+            open(entry, empty: empty)
         }
     }
+
+    /// The open editors, each with the entry it shows (for tests).
+    var openEditors: [(editor: EditorWindowController, historyID: String?)] { editors.map { ($0.value, historyIDs[$0.key]) } }
 
     /// Opens `entry` in an editor, or brings forward the editor already showing it.
     private func open(_ entry: CaptureHistory.Entry?, empty: String) {
         guard let entry else { Toast.show(empty); return }
         if let key = historyIDs.first(where: { $0.value == entry.id })?.key, let open = editors[key] {
-            open.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+            presentEditor(open, nil, true)
             return
         }
-        openEditor(entry.image, scale: entry.scale, historyID: entry.id, restoring: entry.document.map { ($0, entry.images) })
+        openEditor(entry.image, scale: entry.scale, historyID: entry.id, restoring: entry.document.map { ($0, entry.images) }, frame: entry.frame)
+    }
+
+    /// Settings' and the status menu's Clear Capture History (and turning the setting off): every
+    /// kept capture goes; editors open on them keep nothing back when they close.
+    public func clearCaptureHistory() {
+        history?.removeAll()
+        historyIDs = [:]
+    }
+
+    /// At quit: keeps what each open editor shows, then waits briefly for the writes.
+    public func keepOpenEditorsForQuit(timeout: TimeInterval = 1) {
+        guard let history = keptHistory else { return }
+        for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
+        history.drain(timeout: timeout)
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.
@@ -431,3 +477,6 @@ public final class CaptureCoordinator {
         openEditor(img, scale: 1)
     }
 }
+
+/// A flag shared by a card's actions.
+@MainActor private final class Flag { var on = false }

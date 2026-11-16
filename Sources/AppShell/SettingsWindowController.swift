@@ -6,6 +6,8 @@ import SnaplineUI
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static var current: SettingsWindowController?
+    /// Clears Restore Previous Capture's store (set by the app).
+    static var clearCaptureHistory: () -> Void = {}
 
     private let window: NSWindow
     private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .keyboard, title: "Hotkeys"), (icon: .advanced, title: "Advanced")])
@@ -61,7 +63,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let p: NSView = switch i {
         case 0: GeneralSettingsPane(settings: settings)
         case 1: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
-        default: AdvancedSettingsPane(settings: settings)
+        default: AdvancedSettingsPane(settings: settings, clearHistory: Self.clearCaptureHistory)
         }
         p.translatesAutoresizingMaskIntoConstraints = false
         let content = window.contentView!

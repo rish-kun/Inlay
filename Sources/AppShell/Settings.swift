@@ -39,6 +39,8 @@ public final class Settings {
     public var escCopies: Bool { get { bool("escCopies", true) } set { set(newValue, "escCopies") } }
     public var launchAtLogin: Bool { get { bool("launchAtLogin", false) } set { set(newValue, "launchAtLogin") } }
     public var hideMenuBarIcon: Bool { get { bool("hideMenuBarIcon", false) } set { set(newValue, "hideMenuBarIcon") } }
+    /// Restore Previous Capture keeps recent captures on disk (as Shottr does).
+    public var keepCaptureHistory: Bool { get { bool("keepCaptureHistory", true) } set { set(newValue, "keepCaptureHistory") } }
 
     public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }

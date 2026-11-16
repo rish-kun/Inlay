@@ -1,8 +1,10 @@
 import AppKit
+import Editor
 import Imaging
 import SnaplineUI
 
-/// Settings → Advanced: colour picking, text recognition and the scrolling permission.
+/// Settings → Advanced: colour picking, text recognition, the scrolling permission and
+/// Restore Previous Capture's history.
 @MainActor
 final class AdvancedSettingsPane: NSView {
     private let settings: Settings
@@ -13,6 +15,10 @@ final class AdvancedSettingsPane: NSView {
     let removeLineBreaks = SLCheckbox(title: "Remove line breaks")
     let accessibilityStatus = SLLabel("", style: .body)
     let openAccessibility = SLButton(title: "Allow in Settings…")
+    let keepHistory = SLCheckbox(title: "Keep recent captures")
+    let historyNote = SLLabel("The last 5 captures, kept unredacted in Caches for up to 7 days.", style: .small)
+    let clearHistory = SLButton(title: "Clear Capture History")
+    private let clearCaptureHistory: () -> Void
 
     /// Vision's accurate-model languages (macOS 15+). Listed here rather than asked from
     /// Vision, which would load it into the app just to show this menu.
@@ -20,8 +26,9 @@ final class AdvancedSettingsPane: NSView {
                             "ko-KR", "ja-JP", "ru-RU", "uk-UA", "th-TH", "vi-VT", "ar-SA", "ars-SA", "tr-TR", "id-ID",
                             "cs-CZ", "da-DK", "nl-NL", "no-NO", "nn-NO", "nb-NO", "ms-MY", "pl-PL", "ro-RO", "sv-SE"]
 
-    init(settings: Settings) {
+    init(settings: Settings, clearHistory: @escaping () -> Void = {}) {
         self.settings = settings
+        clearCaptureHistory = clearHistory
         let names = ["Automatic"] + Self.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
         ocrLanguage = SLDropdown(options: names)
         super.init(frame: .zero)
@@ -38,6 +45,7 @@ final class AdvancedSettingsPane: NSView {
         convertToSRGB.isOn = settings.convertToSRGB
         ocrLanguage.select(settings.ocrLanguage.flatMap { Self.languages.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, fromUser: false)
         removeLineBreaks.isOn = settings.ocrRemoveLineBreaks
+        keepHistory.isOn = settings.keepCaptureHistory
         refreshAccessibility()
     }
 
@@ -48,6 +56,15 @@ final class AdvancedSettingsPane: NSView {
         convertToSRGB.onChange = { s.convertToSRGB = $0 }
         ocrLanguage.onChange = { s.ocrLanguage = $0 == 0 ? nil : Self.languages[$0 - 1] }
         removeLineBreaks.onChange = { s.ocrRemoveLineBreaks = $0 }
+        // Turning it off forgets what's kept.
+        keepHistory.onChange = { [clearCaptureHistory] on in
+            s.keepCaptureHistory = on
+            if !on { clearCaptureHistory() }
+        }
+        clearHistory.onPress = { [clearCaptureHistory] in
+            clearCaptureHistory()
+            Toast.show("Capture history cleared")
+        }
         openAccessibility.onPress = {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         }
@@ -81,6 +98,8 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
+        historyNote.color = SLTheme.info
+        historyNote.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
         let access = NSStackView(views: [accessibilityStatus, openAccessibility])
         access.spacing = 10
         let rows: [[NSView]] = [
@@ -92,6 +111,10 @@ final class AdvancedSettingsPane: NSView {
             [NSGridCell.emptyContentView, removeLineBreaks],
             [SLSeparator(), NSGridCell.emptyContentView],
             [label("Scrolling capture"), access],
+            [SLSeparator(), NSGridCell.emptyContentView],
+            [label("Restore Previous"), keepHistory],
+            [NSGridCell.emptyContentView, historyNote],
+            [NSGridCell.emptyContentView, clearHistory],
         ]
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 12

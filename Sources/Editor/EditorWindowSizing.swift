@@ -116,6 +116,14 @@ enum EditorWindowSizing {
         max(0.01, min(1, (width - 2 * margin) / max(canvas.width, 1), (maxHeight - chromeHeight - 2 * margin) / max(canvas.height, 1)))
     }
 
+    /// A restored capture's saved window frame, when it still lies whole on one of the screens'
+    /// `visibleFrames` and is at least `minSize`; else nil, and the window opens at its usual size.
+    static func restored(_ saved: CGRect, minSize: CGSize, visibleFrames: [CGRect]) -> CGRect? {
+        guard saved.width >= minSize.width - 0.5, saved.height >= minSize.height - 0.5,
+              visibleFrames.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(saved) }) else { return nil }
+        return saved
+    }
+
     /// `frame` made `height` tall with its top edge kept, moved up only as far as the bottom of
     /// `visibleFrame` requires.
     static func resized(_ frame: CGRect, toHeight height: CGFloat, in visibleFrame: CGRect) -> CGRect {
