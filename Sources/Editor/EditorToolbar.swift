@@ -6,9 +6,10 @@ import SnaplineUI
 /// The editor's compact top bar, laid out like Shottr's: Copy | Save | Pin · drag-out handle ·
 /// the main tools and a "…" button holding the rest … colour under the cursor, image size and
 /// zoom as two-line readouts. As the window narrows the colour readout gives way first, then
-/// tools move into the overflow down to five, the bar tightens, Ruler goes, and only then the
-/// size readout; zoom always stays (see `fit`). Built from SnaplineUI controls in an
-/// `SLTitleBar`, 52 pt tall with a 32 pt tool pitch like Shottr's (30 pt when tightened).
+/// tools move into the overflow down to five, the bar tightens, Ruler goes, and only then does
+/// the size readout fold into the zoom's (the size, "320×180", in place of its caption); zoom
+/// always stays (see `fit`). Built from SnaplineUI controls in an `SLTitleBar`, 52 pt tall with
+/// a 32 pt tool pitch like Shottr's (29 pt when tightened).
 @MainActor
 final class EditorToolbar {
     enum Action: Int { case copy, save, pin }
@@ -50,7 +51,7 @@ final class EditorToolbar {
         /// The least room left between the tools and the readouts.
         var minGap: CGFloat
         static let regular = Metrics(pitch: SLTheme.toolbarItemWidth, afterActions: 10, afterHandle: 12, minGap: 10)
-        static let compact = Metrics(pitch: 30, afterActions: 6, afterHandle: 6, minGap: 4)
+        static let compact = Metrics(pitch: 29, afterActions: 4, afterHandle: 4, minGap: 4)
 
         /// Everything in the bar but the tool strip and the readouts.
         var fixedWidth: CGFloat {
@@ -62,7 +63,8 @@ final class EditorToolbar {
     /// How the bar is laid out at some width.
     struct Fit: Equatable {
         var inline: Int
-        /// 0: all readouts; 1: colour and contrast hidden; 2: the size hidden too (zoom always shows).
+        /// 0: all readouts; 1: colour and contrast hidden; 2: the size under the zoom, as its caption;
+        /// 3: the zoom alone.
         var readoutLevel: Int
         var metrics: Metrics
     }
@@ -90,12 +92,21 @@ final class EditorToolbar {
     /// Entries shown in the bar; the "…" item follows them.
     private(set) var inlineEntries: [ToolbarEntry] = []
     var inlineCount: Int { inlineEntries.count }
-    /// 0: all readouts; 1: colour and contrast hidden; 2: the size hidden too (zoom always shows).
+    /// 0: all readouts; 1: colour and contrast hidden; 2: the size under the zoom, as its caption;
+    /// 3: the zoom alone.
     private(set) var readoutLevel = 0
     private(set) var metrics = Metrics.regular
     /// The room the zoom readout is given whatever it shows: as wide as its widest text, so
     /// neither the layout nor the window's minimum width changes with the zoom.
     private let zoomSlot: CGFloat
+    /// The zoom readout's width: `zoomSlot`, or the compact readout's while it shows the size.
+    private var zoomWidth: NSLayoutConstraint?
+    /// The image size as the compact readout shows it ("320×180"), and the room that takes.
+    private var compactSize = ""
+    private var compactSlot: CGFloat = 0
+    /// The compact readout's room for any size up to "9999×999": the window's minimum keeps it,
+    /// so a capture small enough to open at the minimum shows its size there.
+    private let reservedCompactSlot: CGFloat
     /// The open overflow menu, if any.
     private(set) weak var overflowMenu: SLMenuPanel?
 
@@ -107,7 +118,11 @@ final class EditorToolbar {
 
     init() {
         // The scroll view zooms from 10% to 1600%, and the readout's digits all have one width.
-        zoomSlot = SLInfoItem(value: "1600%", caption: "Zoom").intrinsicContentSize.width
+        zoomSlot = Self.slot(caption: "Zoom")
+        reservedCompactSlot = Self.slot(caption: "9999×999")
+        compactSlot = zoomSlot
+        // Held to its slot (below), so "100%" and "1600%" take the same room.
+        zoomInfo.setContentHuggingPriority(.defaultLow, for: .horizontal)
         actions.showsDividers = true
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
         tools.onChange = { [weak self] i in
@@ -127,6 +142,8 @@ final class EditorToolbar {
         info.setCustomSpacing(Self.swatchSpacing, after: swatch)
         info.detachesHiddenViews = true
         for d in dividers { d.heightAnchor.constraint(equalToConstant: 26).isActive = true }
+        zoomWidth = zoomInfo.widthAnchor.constraint(equalToConstant: zoomSlot)
+        zoomWidth?.isActive = true
         applyReadoutLevel()
         let bar = SLTitleBar.install(in: window, leading: [actions, dragHandle, tools], center: [], trailing: [info])
         titleBar = bar
@@ -161,10 +178,22 @@ final class EditorToolbar {
         refit()
     }
 
-    /// The narrowest bar that still shows the core tools, the "…" button and the zoom
-    /// readout: the editor window's minimum width. It never changes: the zoom has a fixed slot.
+    /// The narrowest bar that still shows the core tools, the "…" button and the compact size
+    /// and zoom readout for a size up to "9999×999": the editor window's minimum width. It never
+    /// changes: the readout has a fixed slot.
     var minimumWidth: CGFloat {
-        Self.requiredWidth(inline: Self.minInline, metrics: .compact, readout: zoomSlot).rounded(.up)
+        Self.requiredWidth(inline: Self.minInline, metrics: .compact, readout: reservedCompactSlot).rounded(.up)
+    }
+
+    /// The narrowest bar that shows this image's size (compactly) beside the zoom: where the
+    /// editor opens, at least, when the minimum is too narrow for a long size like "700×2600".
+    var compactWidth: CGFloat {
+        Self.requiredWidth(inline: Self.minInline, metrics: .compact, readout: compactSlot).rounded(.up)
+    }
+
+    /// A readout's width when it shows the widest zoom over `caption`.
+    private static func slot(caption: String) -> CGFloat {
+        SLInfoItem(value: "1600%", caption: caption).intrinsicContentSize.width
     }
 
     private func refit() {
@@ -193,13 +222,13 @@ final class EditorToolbar {
         titleBar?.leadingStack.setCustomSpacing(metrics.afterHandle, after: dragHandle)
     }
 
-    /// The readouts' widths at each level (all; size and zoom; zoom), widest first.
+    /// The readouts' widths at each level (all; size and zoom; zoom over a compact size; zoom), widest first.
     private func readoutWidths() -> [CGFloat] {
         let divider = 2 * Self.infoSpacing + 1   // a divider and the space on each side
         var color = swatch.intrinsicContentSize.width + Self.swatchSpacing + colorInfo.intrinsicContentSize.width
         if contrastShown { color += divider + contrastInfo.intrinsicContentSize.width }
         let size = sizeInfo.intrinsicContentSize.width
-        return [color + divider + size + divider + zoomSlot, size + divider + zoomSlot, zoomSlot]
+        return [color + divider + size + divider + zoomSlot, size + divider + zoomSlot, compactSlot, zoomSlot]
     }
 
     private func applyReadoutLevel() {
@@ -207,6 +236,9 @@ final class EditorToolbar {
         colorInfo.isHidden = readoutLevel >= 1
         contrastInfo.isHidden = readoutLevel >= 1 || !contrastShown
         sizeInfo.isHidden = readoutLevel >= 2
+        // Compact: the size takes the zoom's caption line.
+        zoomInfo.caption = readoutLevel == 2 ? compactSize : "Zoom"
+        zoomWidth?.constant = readoutLevel == 2 ? compactSlot : zoomSlot
         // A divider only separates two visible readouts.
         var anyBefore = !colorInfo.isHidden
         for (d, item) in zip(dividers, [contrastInfo, sizeInfo, zoomInfo]) {
@@ -223,14 +255,15 @@ final class EditorToolbar {
     /// How a bar `width` wide degrades: everything shows when it fits; otherwise the colour
     /// readout goes, then tools move into the overflow one by one down to `minInline + 1`, then
     /// the bar tightens its pitch and spacing, then Ruler goes (down to `minInline`), and only
-    /// then does the size readout go. The zoom readout, the "…" item and the `minInline` core
-    /// tools always show (the window's minimum width keeps room for them). `readoutWidths` are
-    /// per level, as from `readoutWidths()`.
+    /// then does the size readout fold under the zoom, and last go. The zoom readout, the "…"
+    /// item and the `minInline` core tools always show (the window's minimum width keeps room
+    /// for them). `readoutWidths` are per level, as from `readoutWidths()`.
     nonisolated static func fit(width: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int) -> Fit {
         let regular = [Fit(inline: maxInline, readoutLevel: 0, metrics: .regular)]
             + stride(from: maxInline, through: minInline + 1, by: -1).map { Fit(inline: $0, readoutLevel: 1, metrics: .regular) }
-        let compact = [Fit(inline: minInline + 1, readoutLevel: 1, metrics: .compact), Fit(inline: minInline, readoutLevel: 1, metrics: .compact)]
-        let narrowest = Fit(inline: minInline, readoutLevel: 2, metrics: .compact)
+        let compact = [Fit(inline: minInline + 1, readoutLevel: 1, metrics: .compact), Fit(inline: minInline, readoutLevel: 1, metrics: .compact),
+                       Fit(inline: minInline, readoutLevel: 2, metrics: .compact)]
+        let narrowest = Fit(inline: minInline, readoutLevel: 3, metrics: .compact)
         return (regular + compact).first {
             requiredWidth(inline: $0.inline, metrics: $0.metrics, readout: readoutWidths[$0.readoutLevel]) <= width
         } ?? narrowest
@@ -275,13 +308,22 @@ final class EditorToolbar {
             swatch.color = NSColor(cgColor: color.cgColor) ?? .black
             colorInfo.value = hex
         }
-        let sizeText = "\(Int(size.width))×\(Int(size.height))px"
+        compactSize = "\(Int(size.width))×\(Int(size.height))"
+        let sizeText = compactSize + "px"
         // Only the size changes the layout (the zoom has a fixed slot); re-fit when it does, not on every hover.
         let refits = sizeText != sizeInfo.value
         sizeInfo.value = sizeText
+        if refits { compactSlot = Self.slot(caption: compactSize) }
         zoomInfo.value = "\(Int((zoom * 100).rounded()))%"
         if refits { refit() }
     }
+
+    #if SNAPLINE_SELFTEST
+    /// The readouts showing, for the UX report.
+    var readoutSummary: String {
+        ["colour+size+zoom", "size+zoom", "zoom/\(compactSize)", "zoom"][readoutLevel]
+    }
+    #endif
 }
 
 extension ToolbarEntry {

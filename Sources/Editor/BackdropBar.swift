@@ -7,8 +7,10 @@ import SnaplineUI
 /// the aspect. Slider drags preview live; a release commits.
 ///
 /// The groups flow left to right and wrap onto further rows in a narrow window (the bar grows
-/// a row at a time), and when the five labelled sliders don't fit on one row they collapse into
-/// a dropdown that picks which one the single visible slider sets. Nothing is ever clipped.
+/// a row at a time): the fill controls first, then, from a row of their own, the five labelled
+/// sliders and the aspect, the rows evened out. Only in a bar narrower than `collapseBelow` do the
+/// sliders collapse into a dropdown that picks which one the single visible slider sets. Nothing
+/// is ever clipped.
 @MainActor
 final class BackdropBar: NSView {
     nonisolated static let rowHeight: CGFloat = 28
@@ -18,6 +20,10 @@ final class BackdropBar: NSView {
     /// Space between groups on a row.
     static let groupSpacing: CGFloat = 16
     static let sliderWidth: CGFloat = 96
+    /// Below this width the sliders collapse into `sliderPicker` and one slider.
+    nonisolated static let collapseBelow: CGFloat = 560
+    /// The most rows the bar takes with every slider showing; past that they collapse too.
+    static let maxRows = 4
     /// The bar's height for `rows` rows (92 pt for the two of a wide window).
     nonisolated static func height(rows: Int) -> CGFloat {
         CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * rowSpacing + 2 * verticalInset
@@ -128,13 +134,14 @@ final class BackdropBar: NSView {
 
     private static func width(of v: NSView) -> CGFloat { v is SLSlider ? sliderWidth : ceil(v.intrinsicContentSize.width) }
 
-    /// The groups in the order they flow, for the sliders `collapsed` or not.
-    private func groups(collapsed: Bool) -> [Group] {
-        let sliderGroup = collapsed
-            ? Group([sliderPicker, sliders[sliderPicker.selectedIndex]], gap: 8)
-            : Group(zip(sliderLabels, sliders).flatMap { [$0, $1] as [NSView] }, gaps: (0..<9).map { $0.isMultiple(of: 2) ? 6 : 18 })
-        let aspectGroup = collapsed ? Group([aspect], gap: 0) : Group([aspectLabel, aspect], gap: 6)
-        return [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0), sliderGroup, aspectGroup]
+    /// The sections that flow, each from a row of its own: the fill controls, then the sliders
+    /// (`collapsed` or not) and the aspect (`labelsAspect`: with its label).
+    private func sections(collapsed: Bool, labelsAspect: Bool) -> [[Group]] {
+        let fill = [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0)]
+        let sliderGroups = collapsed
+            ? [Group([sliderPicker, sliders[sliderPicker.selectedIndex]], gap: 8)]
+            : zip(sliderLabels, sliders).map { Group([$0, $1], gap: 6) }
+        return [fill, sliderGroups + [labelsAspect ? Group([aspectLabel, aspect], gap: 6) : Group([aspect], gap: 0)]]
     }
 
     /// Greedy left-to-right flow: the row each of `widths` lands on, `spacing` apart, in
@@ -149,40 +156,66 @@ final class BackdropBar: NSView {
         return rows
     }
 
-    /// Lays the controls out for a bar `width` wide; true when that changed the bar's height.
+    /// `flow` with its rows evened out: as few rows as filling each greedily, but filled to the
+    /// narrowest width that still allows that, so no row is left holding one stray group.
+    nonisolated static func balancedFlow(_ widths: [CGFloat], spacing: CGFloat, available: CGFloat) -> [Int] {
+        let greedy = flow(widths, spacing: spacing, available: available)
+        let lastRow = greedy.last ?? 0
+        // `hi` always fits in `lastRow + 1` rows; search whole points down to the widest item.
+        var lo = (widths.max() ?? 0).rounded(.up) - 1, hi = available
+        guard lastRow > 0, lo < hi else { return greedy }
+        while hi - lo > 1 {
+            let mid = ((lo + hi) / 2).rounded(.down)
+            if (flow(widths, spacing: spacing, available: mid).last ?? 0) <= lastRow { hi = mid } else { lo = mid }
+        }
+        return flow(widths, spacing: spacing, available: hi)
+    }
+
+    /// Lays the controls out for a bar `width` wide (again only for a new width, unless
+    /// `force`); true when that changed the bar's height.
     @discardableResult
-    func fit(width: CGFloat) -> Bool {
-        guard width > 0 else { return false }   // a window not yet sized
+    func fit(width: CGFloat, force: Bool = false) -> Bool {
+        guard width > 0, force || width != fittedWidth else { return false }   // 0: a window not yet sized
         fittedWidth = width
         let available = width - 2 * Self.horizontalInset
-        // The labelled sliders and the aspect share the second row when they fit there.
-        let wide = groups(collapsed: false)
-        collapsed = wide[3].width + Self.groupSpacing + wide[4].width > available
-        let shown = groups(collapsed: collapsed)
-        let visible = Set(shown.flatMap(\.views).map(ObjectIdentifier.init))
+        func laid(_ s: [[Group]]) -> (sections: [[Group]], rows: [[Int]], count: Int) {
+            let rows = s.map { Self.balancedFlow($0.map(\.width), spacing: Self.groupSpacing, available: available) }
+            return (s, rows, rows.reduce(0) { $0 + ($1.last ?? 0) + 1 })
+        }
+        // Every slider shows, the aspect labelled unless the label alone would cost a row; in a
+        // narrow bar, or one that would need too many rows, the sliders collapse.
+        let labelled = laid(sections(collapsed: false, labelsAspect: true))
+        let unlabelled = laid(sections(collapsed: false, labelsAspect: false))
+        var chosen = unlabelled.count < labelled.count ? unlabelled : labelled
+        collapsed = width < Self.collapseBelow || chosen.count > Self.maxRows
+        if collapsed { chosen = laid(sections(collapsed: true, labelsAspect: false)) }
+        let visible = Set(chosen.sections.joined().flatMap(\.views).map(ObjectIdentifier.init))
         for v in subviews where v !== separator { v.isHidden = !visible.contains(ObjectIdentifier(v)) }
-        let rowOf = Self.flow(shown.map(\.width), spacing: Self.groupSpacing, available: available)
         let oldRows = rows
-        rows = (rowOf.last ?? 0) + 1
+        rows = chosen.count
         let height = Self.height(rows: rows)
         frames = []
-        var x = Self.horizontalInset, row = 0
-        for (group, r) in zip(shown, rowOf) {
-            if r != row { row = r; x = Self.horizontalInset }
-            // Rows run top to bottom; the bar isn't flipped.
-            let midY = height - Self.verticalInset - CGFloat(r) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
-            for (i, v) in group.views.enumerated() {
-                let w = Self.width(of: v), h = v.intrinsicContentSize.height
-                frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: w, height: h)))
-                x += w + (i < group.gaps.count ? group.gaps[i] : Self.groupSpacing)
+        var firstRow = 0
+        for (section, rowOf) in zip(chosen.sections, chosen.rows) {
+            var x = Self.horizontalInset, row = 0
+            for (group, r) in zip(section, rowOf) {
+                if r != row { row = r; x = Self.horizontalInset }
+                // Rows run top to bottom; the bar isn't flipped.
+                let midY = height - Self.verticalInset - CGFloat(firstRow + r) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
+                for (i, v) in group.views.enumerated() {
+                    let w = Self.width(of: v), h = v.intrinsicContentSize.height
+                    frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: w, height: h)))
+                    x += w + (i < group.gaps.count ? group.gaps[i] : Self.groupSpacing)
+                }
             }
+            firstRow += (rowOf.last ?? 0) + 1
         }
         heightConstraint?.constant = height
         needsLayout = true
         return rows != oldRows
     }
 
-    private func refit() { fit(width: fittedWidth) }
+    private func refit() { fit(width: fittedWidth, force: true) }
 
     var barHeight: CGFloat { Self.height(rows: rows) }
 
