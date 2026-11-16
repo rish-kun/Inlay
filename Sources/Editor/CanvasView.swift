@@ -8,7 +8,8 @@ import SnaplineUI
 /// 100% zoom. `contentLayer` holds everything in image-pixel space with a top-left origin.
 /// Mouse input on the canvas, in image pixels.
 enum CanvasMouse {
-    case down(CGPoint, shift: Bool, clicks: Int)
+    /// `option` (⌥) duplicates the annotation it drags.
+    case down(CGPoint, shift: Bool, clicks: Int, option: Bool = false)
     /// `time` is the event timestamp (seconds), for hold detection.
     case dragged(CGPoint, shift: Bool, time: TimeInterval = 0)
     /// `command` skips snapping.
@@ -183,15 +184,33 @@ final class CanvasView: NSView {
     /// The selection outline's width, in image pixels (for tests).
     var selectionLineWidth: CGFloat? { selectionLayer.isHidden ? nil : selectionLayer.lineWidth }
 
-    /// Swaps in a new base image of the same size (Rasterize). Annotation layers built on
-    /// the old one must already be gone.
+    /// Swaps in a new base image (Rasterize; Rotate, which swaps its width and height).
+    /// Annotation layers built on the old one must already be gone.
     func replaceImage(_ newImage: CGImage) {
         image = newImage
         edgeColorCache = nil
         renderContext = RenderContext(base: newImage, assets: renderContext.assets)
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         imageLayer.contents = newImage
+        let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
+        guard contentLayer.bounds != full else { return }
+        contentLayer.bounds = full
+        imageLayer.frame = full
+        for l in [spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
+        rulerLayer?.container.frame = full
+        previewLayer?.container.frame = full
+        updateChecker()
+        layoutContent()
+    }
+
+    /// Drops every annotation layer; the next `sync` builds them again (on a new base image).
+    func removeAnnotationLayers() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for l in layers.values { l.container.removeFromSuperlayer() }
         CATransaction.commit()
+        layers = [:]
+        order = []
     }
 
     /// Image pixels per screen point at the current zoom.
@@ -444,7 +463,8 @@ final class CanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        onMouse?(.down(imagePoint(from: event), shift: event.modifierFlags.contains(.shift), clicks: event.clickCount))
+        onMouse?(.down(imagePoint(from: event), shift: event.modifierFlags.contains(.shift), clicks: event.clickCount,
+                       option: event.modifierFlags.contains(.option)))
     }
 
     override func mouseDragged(with event: NSEvent) {

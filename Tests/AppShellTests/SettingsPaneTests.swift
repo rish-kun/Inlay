@@ -59,6 +59,8 @@ import Testing
     let pane = AdvancedSettingsPane(settings: s)
     pane.colorFormat.select(2, fromUser: true)
     #expect(s.colorFormat == .cssRGBA)
+    pane.colorFormat.select(4, fromUser: true)
+    #expect(s.colorFormat == .oklch)
     pane.contrast.select(1, fromUser: true)
     #expect(s.contrastMode == .apca)
     pane.convertToSRGB.performPress()

@@ -47,6 +47,9 @@ public enum MainMenu {
         let resizeItem = NSMenuItem(title: "Resize", action: nil, keyEquivalent: "")
         resizeItem.submenu = resize
         main.addItem(submenu("Image", [
+            item("Rotate Clockwise", #selector(EditorWindowController.rotateClockwise(_:)), "r"),
+            item("Rotate Counterclockwise", #selector(EditorWindowController.rotateCounterclockwise(_:)), "r", [.command, .shift]),
+            .separator(),
             resizeItem,
             item("Rasterize", #selector(EditorWindowController.rasterize(_:)), "r", [.command, .option]),
         ]))

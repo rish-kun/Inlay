@@ -28,8 +28,9 @@ enum EditorWindowSizing {
     ///   - imageSize: the image in points (pixels ÷ backing scale).
     ///   - chromeHeight: the bars above and below the canvas.
     ///   - visibleFrame: the visible frame of the screen the window opens on.
+    ///   - center: where to centre the window (an editor re-fitting a turned image), else the visible frame's centre.
     static func layout(imageSize: CGSize, chromeHeight: CGFloat, visibleFrame: CGRect,
-                       minSize: CGSize = minSize, margin: CGFloat = margin) -> Layout {
+                       minSize: CGSize = minSize, margin: CGFloat = margin, center: CGPoint? = nil) -> Layout {
         // The image shows at 100% when the whole window fits inside the inset visible frame;
         // otherwise it scales down just enough to fit there (so the zoom never jumps below
         // what the screen allows).
@@ -42,7 +43,8 @@ enum EditorWindowSizing {
         func whole(_ v: CGFloat) -> CGFloat { (v - 0.001).rounded(.up) }
         let width = min(visibleFrame.width, max(minSize.width, whole(w * magnification + 2 * margin)))
         let height = min(visibleFrame.height, max(minSize.height, whole(h * magnification + 2 * margin + chromeHeight)))
-        let origin = CGPoint(x: (visibleFrame.midX - width / 2).rounded(), y: (visibleFrame.midY - height / 2).rounded())
+        let c = center ?? CGPoint(x: visibleFrame.midX, y: visibleFrame.midY)
+        let origin = CGPoint(x: (c.x - width / 2).rounded(), y: (c.y - height / 2).rounded())
         var frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - width)
         frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - height)

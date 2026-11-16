@@ -6,7 +6,7 @@ import SnaplineUI
 @MainActor
 final class AdvancedSettingsPane: NSView {
     private let settings: Settings
-    let colorFormat = SLDropdown(options: ["HEX  #FFC200", "HEX  FFC200", "CSS  rgba(255, 194, 0, 1)", "RGB  255, 194, 0"])
+    let colorFormat = SLDropdown(options: ["HEX  #FFC200", "HEX  FFC200", "CSS  rgba(255, 194, 0, 1)", "RGB  255, 194, 0", "OKLCH  oklch(84.6% 0.173 85.6)"])
     let contrast = SLRadioGroup(options: ["WCAG 2", "APCA"])
     let convertToSRGB = SLCheckbox(title: "Convert colors to sRGB")
     let ocrLanguage: SLDropdown

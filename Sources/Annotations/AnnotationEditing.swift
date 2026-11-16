@@ -90,6 +90,40 @@ public enum AnnotationEditing {
         return out
     }
 
+    /// `a` on an `imageSize` image turned a quarter turn (Image ▸ Rotate): every point goes
+    /// where its pixel goes. Text stays upright, turning about its centre.
+    public static func rotated(_ a: Annotation, clockwise: Bool, imageSize: CGSize, scale: CGFloat) -> Annotation {
+        func p(_ q: CGPoint) -> CGPoint { rotated(q, clockwise: clockwise, imageSize: imageSize) }
+        func r(_ box: CGRect) -> CGRect { rotated(box, clockwise: clockwise, imageSize: imageSize) }
+        var out = a
+        switch a.shape {
+        case .arrow(let f, let t, let c): out.shape = .arrow(from: p(f), to: p(t), control: c.map(p))
+        case .line(let f, let t): out.shape = .line(from: p(f), to: p(t))
+        case .freehand(let pts): out.shape = .freehand(pts.map(p))
+        case .counter(let c, let n): out.shape = .counter(center: p(c), number: n)
+        case .ruler(let f, let t, let label): out.shape = .ruler(from: p(f), to: p(t), label: label)
+        case .magnifier(let c, let radius, let zoom): out.shape = .magnifier(center: p(c), radius: radius, zoom: zoom)
+        case .conceal(let box, let mode, let regions): out.shape = .conceal(r(box), mode: mode, regions: regions.map(r))
+        case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(r(a.shape.box!))
+        case .text(let origin, let string):
+            let size = AnnotationGeometry.textSize(string, fontSize: a.style.fontSize * scale)
+            let c = p(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2))
+            out.shape = .text(origin: CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2), string: string)
+        }
+        return out
+    }
+
+    /// Where pixel position `q` of an `imageSize` image lands after a quarter turn (top-left origin).
+    public static func rotated(_ q: CGPoint, clockwise: Bool, imageSize: CGSize) -> CGPoint {
+        clockwise ? CGPoint(x: imageSize.height - q.y, y: q.x) : CGPoint(x: q.y, y: imageSize.width - q.x)
+    }
+
+    public static func rotated(_ box: CGRect, clockwise: Bool, imageSize: CGSize) -> CGRect {
+        let a = rotated(CGPoint(x: box.minX, y: box.minY), clockwise: clockwise, imageSize: imageSize)
+        let b = rotated(CGPoint(x: box.maxX, y: box.maxY), clockwise: clockwise, imageSize: imageSize)
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+
     /// `b` snapped to the nearest 45° direction from `a`, keeping its distance.
     public static func snapped45(from a: CGPoint, to b: CGPoint) -> CGPoint {
         let len = hypot(b.x - a.x, b.y - a.y)

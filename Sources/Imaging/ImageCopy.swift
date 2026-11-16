@@ -36,4 +36,23 @@ public enum ImageCopy {
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage() ?? image
     }
+
+    /// `image` turned a quarter turn, its width and height swapped. Every pixel lands on a
+    /// whole pixel, so four turns give back the original exactly.
+    public static func rotated(_ image: CGImage, clockwise: Bool) -> CGImage? {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let alpha = opaque ? CGImageAlphaInfo.noneSkipFirst : .premultipliedFirst
+        guard let ctx = CGContext(data: nil, width: image.height, height: image.width, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: rgbColorSpace(for: image), bitmapInfo: alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.setBlendMode(.copy)
+        ctx.interpolationQuality = .none
+        // Bottom-left origin: clockwise maps (x, y) to (y, w - x), counter-clockwise to (h - y, x).
+        // Exact matrices: `rotate(by:)` would carry cos(π/2) noise.
+        ctx.concatenate(clockwise ? CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
+                                  : CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
+    }
 }

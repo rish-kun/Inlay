@@ -79,4 +79,7 @@ public enum EditOp: Equatable, Sendable {
     case backdrop(old: Backdrop?, new: Backdrop?)
     /// Export scale (Shottr's resize presets: 25%…400%).
     case resize(old: CGFloat, new: CGFloat)
+    /// A quarter turn of the image, its crop and every annotation (Image ▸ Rotate). The base
+    /// image and pasted images turn with it, outside the document.
+    case rotate(clockwise: Bool)
 }

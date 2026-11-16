@@ -3,7 +3,8 @@ import CoreGraphics
 /// The editable state of a capture: an immutable base image (not stored here),
 /// value-type annotations and a crop rect. Undo stores ops, never images.
 public struct EditorDocument: Sendable {
-    public let imageSize: CGSize
+    /// Swaps width and height with each quarter turn (`EditOp.rotate`).
+    public private(set) var imageSize: CGSize
     /// Capture pixels per point; annotation sizes scale by it.
     public let scale: CGFloat
     public private(set) var annotations: [Annotation] = []
@@ -38,6 +39,9 @@ public struct EditorDocument: Sendable {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    /// What `undo()` / `redo()` would act on next.
+    public var nextUndo: EditOp? { undoStack.last?.op }
+    public var nextRedo: EditOp? { redoStack.last?.op }
 
     public mutating func apply(_ op: EditOp) {
         undoStack.append(perform(op))
@@ -55,6 +59,7 @@ public struct EditorDocument: Sendable {
         case .spotlightDarkness(let old, _): spotlightDarkness = old
         case .resize(let old, _): outputScale = old
         case .backdrop(let old, _): backdrop = old
+        case .rotate(let clockwise): rotate(clockwise: !clockwise)
         }
         redoStack.append(entry)
         return entry.op
@@ -134,7 +139,19 @@ public struct EditorDocument: Sendable {
         case .backdrop(_, let new):
             backdrop = new
             return Entry(op: op, index: nil)
+        case .rotate(let clockwise):
+            rotate(clockwise: clockwise)
+            return Entry(op: op, index: nil)
         }
+    }
+
+    /// Turns the crop and every annotation with the image. Undo history needs no change: the
+    /// edits before a turn are only undone (or redone) while the turn itself is undone.
+    private mutating func rotate(clockwise: Bool) {
+        let size = imageSize
+        annotations = annotations.map { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size, scale: scale) }
+        cropRect = AnnotationEditing.rotated(cropRect, clockwise: clockwise, imageSize: size)
+        imageSize = CGSize(width: size.height, height: size.width)
     }
 
     private mutating func replace(_ a: Annotation) {

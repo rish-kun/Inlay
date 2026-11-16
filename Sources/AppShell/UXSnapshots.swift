@@ -45,6 +45,9 @@ extension AppDelegate {
             // "…" menu open, and the Backdrop bar; and the same in the light one, plus the Arrow and
             // Blur options bars. Last, the reference with annotations made through the document:
             // every tool's rendering, one selected with its handles; then spotlights and an erase.
+            // Then object removal (an area selected in Select & Crop, then Delete: the yellow button
+            // is erased into the page), a rectangle copied and pasted twice (the last paste selected),
+            // and the annotated reference turned clockwise (the window re-fits the tall image).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
@@ -52,7 +55,8 @@ extension AppDelegate {
                          ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970),
                          ("blur", 1686, 970), ("blur-minimum", 1686, 970),
                          ("light-toolbar", 1686, 970), ("light-narrow", 1686, 970), ("light-optionsbar", 1686, 970),
-                         ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970)]
+                         ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970),
+                         ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -81,6 +85,20 @@ extension AppDelegate {
                 if name == "zoomed-minimum" { editor.zoomForSelfTest(16) }
                 if let tool = tools[name] { editor.currentTool = tool }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
+                // The mock's yellow button: x 1152…1637, y 824…922 px.
+                if name == "removed" { editor.removeAreaForSelfTest(CGRect(x: 1140, y: 812, width: 510, height: 122)) }
+                if name == "pasted" {
+                    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 440, y: 380, width: 240, height: 110)), style: .default)
+                    editor.apply(.add(a))
+                    editor.copyPasteForSelfTest(a, times: 2)
+                }
+                if name == "rotated" {
+                    Self.annotate(editor, effects: false)
+                    try? await Task.sleep(for: .milliseconds(200))
+                    let before = editor.window?.frame ?? .zero
+                    editor.rotateForSelfTest(clockwise: true)
+                    extraNote = " frame-before-turn=\(before)"
+                }
                 // Window heights step by step through a transition.
                 let steps: [(String, @MainActor () -> Void)] = switch name {
                 case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
@@ -105,7 +123,9 @@ extension AppDelegate {
                         write(shot, "editor-\(name).png")
                     }
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
-                    if name.hasPrefix("annotated"), let out = editor.exportImage() { write(out, "export-\(name).png") }
+                    if name.hasPrefix("annotated") || ["removed", "pasted", "rotated"].contains(name), let out = editor.exportImage() {
+                        write(out, "export-\(name).png")
+                    }
                     if narrow {
                         // The "…" menu, on its own (only our windows, never what's behind them),
                         // with its second row highlighted from the keyboard.

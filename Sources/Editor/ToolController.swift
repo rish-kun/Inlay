@@ -40,6 +40,8 @@ final class ToolController {
     let holdTolerance: CGFloat
     /// Whether Shift was down at the end of the gesture (constrained shapes aren't snapped).
     private(set) var usedShift = false
+    /// A ⌥-drag on an annotation: it drags out a copy (new id, a Counter renumbered) and leaves the original.
+    private(set) var duplicating = false
     private var holdAnchor: CGPoint?
     private var lastMoveTime: TimeInterval = 0
     /// How long the pointer must rest before release to turn a freehand stroke into a shape.
@@ -52,14 +54,19 @@ final class ToolController {
         holdTolerance = 3 * scale
     }
 
-    func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil) -> ToolFeedback {
+    func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil, duplicate: Bool = false) -> ToolFeedback {
         if let (a, h) = handle, let origin = AnnotationEditing.handles(for: a).first(where: { $0.0 == h })?.1 {
             gesture = .reshaping(original: a, handle: h, origin: origin, start: p)
             return .moving(a)
         }
-        if let hit {
+        if var hit {
+            if duplicate {
+                duplicating = true
+                hit.id = gestureID
+                if case .counter(let c, _) = hit.shape { hit.shape = .counter(center: c, number: counterNumber) }
+            }
             gesture = .moving(original: hit, start: p, current: p)
-            return .moving(hit)
+            return duplicating ? .none : .moving(hit)
         }
         gesture = .creating(start: p, current: p, points: [p], shift: shift)
         return .none
@@ -85,7 +92,8 @@ final class ToolController {
             return annotation().map(ToolFeedback.preview) ?? .none
         case .moving(let original, let start, _):
             gesture = .moving(original: original, start: start, current: p)
-            return .moving(AnnotationEditing.moved(original, dx: p.x - start.x, dy: p.y - start.y))
+            let moved = AnnotationEditing.moved(original, dx: p.x - start.x, dy: p.y - start.y)
+            return duplicating ? .preview(moved) : .moving(moved)
         case .reshaping(let original, let handle, let origin, let start):
             return .moving(reshaped(original, handle, origin, start, p, shift: shift))
         case nil:
@@ -119,7 +127,8 @@ final class ToolController {
         case .moving(let original, let start, _):
             let dx = p.x - start.x, dy = p.y - start.y
             guard dx != 0 || dy != 0 else { return nil }
-            return .update(old: original, new: AnnotationEditing.moved(original, dx: dx, dy: dy))
+            let moved = AnnotationEditing.moved(original, dx: dx, dy: dy)
+            return duplicating ? .add(moved) : .update(old: original, new: moved)
         case .reshaping(let original, let handle, let origin, let start):
             let new = reshaped(original, handle, origin, start, p, shift: lastShift)
             return new == original ? nil : .update(old: original, new: new)

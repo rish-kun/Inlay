@@ -51,9 +51,6 @@ extension EditorWindowController {
         }
     }
 
-    /// ⌘V: text fields paste text; otherwise an image goes onto the canvas.
-    @objc func paste(_ sender: Any?) { pasteImage(sender) }
-
     /// Hides the editor, runs an area capture and places the result on the canvas.
     func addCaptureFromScreen() {
         guard let window else { return }

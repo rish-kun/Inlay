@@ -739,3 +739,13 @@ private struct HeightModel {
     pinch(to: 1)                                // back at the editor's zoom, as ⌘0 does: room for the bar
     #expect(window.frame.height == 368 + OptionsBar.height)
 }
+
+@Test func aTurnedImageRefitsAboutTheWindowsCentreAndStaysOnScreen() {
+    // The reference capture turned a quarter: 970×1686 px, 485×843 pt, still at 100%.
+    let size = CGSize(width: 485, height: 843)
+    let centred = EditorWindowSizing.layout(imageSize: size, chromeHeight: chrome, visibleFrame: main, center: CGPoint(x: 960, y: 570.5))
+    #expect(centred.magnification == 1 && centred.frame == CGRect(x: 710, y: 115, width: 501, height: 911))
+    // A window near the right edge keeps its centre's height but is pulled back on screen.
+    let edge = EditorWindowSizing.layout(imageSize: size, chromeHeight: chrome, visibleFrame: main, center: CGPoint(x: 1800, y: 570))
+    #expect(edge.frame == CGRect(x: 1419, y: 115, width: 501, height: 911))
+}

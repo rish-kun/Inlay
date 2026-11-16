@@ -139,6 +139,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private static var openCount = 0
     /// The pinch-zoom observer's token, removed when the window closes.
     private var magnifyObserver: NSObjectProtocol?
+    /// Where ⌘C puts a selected annotation and ⌘V looks for one (a private one in tests).
+    var annotationPasteboard = NSPasteboard.general
+    /// The pasteboard change last pasted from and how many times: each paste of one copy lands further on.
+    var pasteRun = (change: -1, count: 0)
 
     public convenience init(image: CGImage, scale: CGFloat, escCopies: Bool, actions: EditorActions) {
         self.init(image: image, scale: scale, preferences: EditorPreferences(escCopies: escCopies), actions: actions)
@@ -455,6 +459,27 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Selects `a` (its handles show), for the UX snapshots.
     public func selectForSelfTest(_ a: Annotation) { select(a) }
 
+    /// Selects `r` in Select & Crop and presses Delete (object removal), for the UX snapshots.
+    public func removeAreaForSelfTest(_ r: CGRect) {
+        currentTool = .crop
+        setPendingCrop(r)
+        delete(nil)
+    }
+
+    /// Selects `a`, copies it and pastes it `times` times, through a private pasteboard (never
+    /// the user's clipboard), for the UX snapshots.
+    public func copyPasteForSelfTest(_ a: Annotation, times: Int) {
+        let pb = NSPasteboard(name: NSPasteboard.Name("dev.snapline.uxshots.\(UUID().uuidString)"))
+        annotationPasteboard = pb
+        select(a)
+        copy(nil)
+        for _ in 0..<times { paste(nil) }
+        pb.releaseGlobally()
+    }
+
+    /// Image ▸ Rotate, for the UX snapshots.
+    public func rotateForSelfTest(clockwise: Bool) { rotate(clockwise: clockwise) }
+
     /// Moves the open overflow menu's highlight as the ↓ key does, for the UX snapshots.
     public func highlightNextOverflowRow() { topBar.overflowMenu?.moveHighlight(1) }
 
@@ -488,8 +513,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     // MARK: - Document
 
     public func apply(_ op: EditOp) {
+        if case .rotate(let clockwise) = op, !turnPixels(clockwise: clockwise) { return }
         editorDocument.apply(op)
         documentChanged()
+        if case .rotate = op { fitWindowToTurnedImage() }
     }
 
     private func documentChanged() {
@@ -553,13 +580,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     // MARK: - Gestures
 
-    private var selected: Annotation? {
+    var selected: Annotation? {
         selectedID.flatMap { id in editorDocument.annotations.first { $0.id == id } }
     }
 
     private func handleMouse(_ m: CanvasMouse) {
         switch m {
-        case .down(let p, let shift, let clicks):
+        case .down(let p, let shift, let clicks, let option):
             if textEditor != nil { finishTextEditing(); return }
             if currentTool == .ruler {
                 rulerProbe = p
@@ -587,7 +614,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             hadPendingCrop = pendingCrop != nil
             if currentTool == .crop { setPendingCrop(nil) }
             let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber, scale: scale)
-            _ = g.mouseDown(p, shift: shift, hit: hit)
+            // ⌥-dragging an annotation drags out a copy of it.
+            _ = g.mouseDown(p, shift: shift, hit: hit, duplicate: option)
             gesture = g
         case .dragged(let p, let shift, let time):
             guard let g = gesture else { return }
@@ -619,6 +647,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     setPendingCrop(EdgeSnapper.floodBounds(at: p, in: baseImage))
                 }
             }
+            if g.duplicating, case .add(let a)? = op { addAndSelect(a); return }
             if snaps, case .add(var a)? = op, let box = a.shape.box, Self.snappingShapes(a.shape) {
                 a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
                 op = .add(a)
@@ -686,7 +715,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let base = baseImage
         Task { [weak self] in
             let boxes = await OCRProcess.wordBoxes(base, in: r)
-            guard let self else { return }
+            // The image turned meanwhile: the rect no longer covers those words.
+            guard let self, baseImage === base else { return }
             var b = a
             b.shape = .conceal(r, mode: mode, regions: boxes)
             switch op {
@@ -812,8 +842,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateInfo()
     }
 
+    /// Delete removes the selected annotation; in Select & Crop with an area selected, it erases
+    /// that area into its surroundings (Shottr's object removal), as an undoable Erase.
     @objc func delete(_ sender: Any?) {
-        if let a = selected { apply(.remove(a)) }
+        if let a = selected { apply(.remove(a)); return }
+        guard currentTool == .crop, let r = pendingCrop else { return }
+        var s = style(for: .blur)
+        s.conceal = .erase
+        setPendingCrop(nil)
+        apply(.add(Annotation(id: UUID(), shape: .conceal(r, mode: .erase, regions: []), style: s)))
     }
 
     // MARK: - Menu actions
@@ -837,19 +874,69 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         action(img)
     }
 
-    /// ⌘C copies the image (text views handle their own ⌘C first).
-    @objc func copy(_ sender: Any?) { copyImage(sender) }
+    /// ⌘C copies the selected annotation, else the image (text views handle their own ⌘C first).
+    @objc func copy(_ sender: Any?) {
+        if let a = selected { copyAnnotation(a) } else { copyImage(sender) }
+    }
 
     @objc func editorUndo(_ sender: Any?) {
         if let tv = textEditor?.textView { tv.undoManager?.undo(); return }
-        editorDocument.undo()
+        if case .rotate(let clockwise)? = editorDocument.nextUndo, !turnPixels(clockwise: !clockwise) { return }
+        let op = editorDocument.undo()
         documentChanged()
+        if case .rotate? = op { fitWindowToTurnedImage() }
     }
 
     @objc func editorRedo(_ sender: Any?) {
         if let tv = textEditor?.textView { tv.undoManager?.redo(); return }
-        editorDocument.redo()
+        if case .rotate(let clockwise)? = editorDocument.nextRedo, !turnPixels(clockwise: clockwise) { return }
+        let op = editorDocument.redo()
         documentChanged()
+        if case .rotate? = op { fitWindowToTurnedImage() }
+    }
+
+    /// Image ▸ Rotate Clockwise / Counterclockwise: the image, its crop and every annotation
+    /// turn a quarter turn (undoable: the turn is lossless, so undo just turns back).
+    @objc func rotateClockwise(_ sender: Any?) { rotate(clockwise: true) }
+    @objc func rotateCounterclockwise(_ sender: Any?) { rotate(clockwise: false) }
+
+    func rotate(clockwise: Bool) {
+        finishTextEditing()
+        setPendingCrop(nil)
+        apply(.rotate(clockwise: clockwise))
+    }
+
+    /// Turns what lives outside the document, the base image and pasted images, ahead of a
+    /// rotate op (or its undo). False, with nothing changed, if the image couldn't be turned.
+    private func turnPixels(clockwise: Bool) -> Bool {
+        guard let turned = ImageCopy.rotated(baseImage, clockwise: clockwise) else {
+            Toast.show("Couldn't rotate the image")
+            return false
+        }
+        rulerProbe = nil
+        concealKeys = [:]
+        canvas.removeAnnotationLayers()   // built on the old base; rebuilt by the next sync
+        baseImage = turned
+        canvas.replaceImage(turned)
+        assets.rotateAll(clockwise: clockwise)
+        return true
+    }
+
+    /// After a turn the window hugs the turned image, as when the editor opened, staying
+    /// centred where it was; see `EditorWindowSizing.layout`.
+    private func fitWindowToTurnedImage() {
+        updateRuler()
+        guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+        let visible = window.screen?.visibleFrame ?? window.frame
+        let minSize = CGSize(width: max(window.minSize.width, topBar.compactWidth), height: window.minSize.height)
+        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: SLTheme.titleBarHeight + bottomBarHeight,
+                                               visibleFrame: visible, minSize: minSize,
+                                               center: CGPoint(x: window.frame.midX, y: window.frame.midY))
+        userResized = false
+        heightAddedForBar = 0
+        window.setFrame(layout.frame, display: true)
+        setZoom(layout.magnification)
+        autoMagnification = layout.magnification
     }
 
     /// Image ▸ Resize ▸ n%: the export's scale (undoable). The menu item's tag is the percent.
@@ -957,7 +1044,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         switch item.action {
         case #selector(editorUndo(_:)): textEditor != nil || editorDocument.canUndo
         case #selector(editorRedo(_:)): textEditor != nil || editorDocument.canRedo
-        case #selector(delete(_:)): selectedID != nil
+        case #selector(delete(_:)): selectedID != nil || (currentTool == .crop && pendingCrop != nil)
         case #selector(rasterize(_:)): !editorDocument.annotations.isEmpty
         case #selector(resizeImage(_:)):
             {

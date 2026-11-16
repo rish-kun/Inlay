@@ -40,3 +40,15 @@ import TestSupport
         #expect(ColorFormat.hexNoHash.string(c) == String(format: "%02X%02X%02X", c.r, c.g, c.b))
     }
 }
+
+/// Reference values from Björn Ottosson's OKLab definition (as CSS Color 4 and oklch.com print them).
+@Test func oklchMatchesKnownValues() {
+    #expect(ColorFormat.oklch.string(RGBA8(r: 255, g: 0, b: 0, a: 255)) == "oklch(62.8% 0.258 29.2)")
+    #expect(ColorFormat.oklch.string(RGBA8(r: 0, g: 255, b: 0, a: 255)) == "oklch(86.6% 0.295 142.5)")
+    #expect(ColorFormat.oklch.string(RGBA8(r: 0, g: 0, b: 255, a: 255)) == "oklch(45.2% 0.313 264.1)")
+    #expect(ColorFormat.oklch.string(RGBA8(r: 255, g: 194, b: 0, a: 255)) == "oklch(84.6% 0.173 85.6)")
+    // Greys have no hue: chroma and hue print as 0.
+    #expect(ColorFormat.oklch.string(RGBA8(r: 255, g: 255, b: 255, a: 255)) == "oklch(100% 0 0)")
+    #expect(ColorFormat.oklch.string(RGBA8(r: 0, g: 0, b: 0, a: 255)) == "oklch(0% 0 0)")
+    #expect(ColorFormat.oklch.string(RGBA8(r: 128, g: 128, b: 128, a: 255)) == "oklch(60% 0 0)")
+}

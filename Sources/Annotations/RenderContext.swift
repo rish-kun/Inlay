@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Imaging
 
 /// What drawing needs beyond the annotation itself: the base image (for effects that read
 /// it) and the document's image assets (pasted images, added captures).
@@ -29,6 +30,13 @@ public final class ImageAssets: @unchecked Sendable {
     public subscript(id: UUID) -> CGImage? { lock.withLock { images[id] } }
 
     public var count: Int { lock.withLock { images.count } }
+
+    /// Turns every image a quarter turn with the document (`EditOp.rotate`), keeping their ids.
+    public func rotateAll(clockwise: Bool) {
+        lock.withLock {
+            for (id, image) in images { images[id] = ImageCopy.rotated(image, clockwise: clockwise) ?? image }
+        }
+    }
 
     public func purge(keeping ids: Set<UUID>) {
         lock.withLock { images = images.filter { ids.contains($0.key) } }
