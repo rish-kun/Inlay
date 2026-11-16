@@ -91,7 +91,7 @@ public enum AnnotationEditing {
     }
 
     /// `a` on an `imageSize` image turned a quarter turn (Image ▸ Rotate): every point goes
-    /// where its pixel goes. Text stays upright; see `textOrigin`.
+    /// where its pixel goes. Text stays upright and inside the image; see `textOrigin`.
     public static func rotated(_ a: Annotation, clockwise: Bool, imageSize: CGSize, scale: CGFloat) -> Annotation {
         func p(_ q: CGPoint) -> CGPoint { rotated(q, clockwise: clockwise, imageSize: imageSize) }
         func r(_ box: CGRect) -> CGRect { rotated(box, clockwise: clockwise, imageSize: imageSize) }
@@ -107,9 +107,14 @@ public enum AnnotationEditing {
         case .conceal(let box, let mode, let regions): out.shape = .conceal(r(box), mode: mode, regions: regions.map(r))
         case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(r(a.shape.box!))
         case .text(let origin, let string):
-            let size = AnnotationGeometry.textSize(string, fontSize: a.style.fontSize * scale)
-            let anchor = p(textAnchor(origin: origin, size: size, turns: a.turns))
-            out.shape = .text(origin: textOrigin(anchor: anchor, size: size, turns: out.turns), string: string)
+            let fontSize = a.style.fontSize * scale
+            let size = AnnotationGeometry.textSize(string, fontSize: fontSize)
+            let held = a.textAnchor.flatMap { $0.origin == origin ? $0.point : nil }
+            let anchor = p(held ?? textAnchor(origin: origin, size: size, turns: a.turns))
+            let placed = textOrigin(anchor: anchor, size: size, turns: out.turns, imageSize: CGSize(width: imageSize.height, height: imageSize.width),
+                                    pad: AnnotationGeometry.textPadding(a.style.text, fontSize: fontSize))
+            out.shape = .text(origin: placed, string: string)
+            out.textAnchor = placed == textOrigin(anchor: anchor, size: size, turns: out.turns) ? nil : .init(point: anchor, origin: placed)
         }
         return out
     }
@@ -127,6 +132,25 @@ public enum AnnotationEditing {
         case 3: CGPoint(x: q.x + s.height / 2 - s.width, y: q.y - s.width / 2 - s.height / 2)
         default: CGPoint(x: q.x, y: q.y - s.height / 2)
         }
+    }
+
+    /// `textOrigin`, kept inside an `imageSize` image with `pad` around the text: where the side
+    /// of its footprint it takes would cross the image's edge, it takes the other side (after a
+    /// clockwise turn it then ends at the footprint's right edge, after a counter-clockwise one
+    /// it starts at its left edge), and whatever still crosses is pulled in. Unturned text goes
+    /// back exactly where it was placed.
+    public static func textOrigin(anchor q: CGPoint, size s: CGSize, turns: Int, imageSize: CGSize, pad: CGFloat) -> CGPoint {
+        var o = textOrigin(anchor: q, size: s, turns: turns)
+        guard turns & 3 != 0 else { return o }
+        let minX = pad, maxX = imageSize.width - pad - s.width
+        switch turns & 3 {
+        case 1 where o.x > maxX: o.x = textOrigin(anchor: q, size: s, turns: 3).x
+        case 3 where o.x < minX: o.x = textOrigin(anchor: q, size: s, turns: 1).x
+        default: break
+        }
+        o.x = min(max(o.x, minX), max(minX, maxX))
+        o.y = min(max(o.y, pad), max(pad, imageSize.height - pad - s.height))
+        return o
     }
 
     /// The inverse of `textOrigin`: the anchor of text at `origin`.

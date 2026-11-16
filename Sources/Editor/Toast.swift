@@ -11,7 +11,8 @@ protocol ToastAnchoring {
 /// centre of the editor's canvas while an editor is the key window (that is where the user is
 /// looking, and on a large display the screen's edge can be far from it), and otherwise low on
 /// the centre of the screen with the pointer. A new message replaces the one showing, in place.
-/// It never takes focus; hovering holds it, a click dismisses it. Nothing runs once it has gone.
+/// It never takes focus. Over an editor's canvas the pointer passes through it, so a stroke can
+/// start under it; elsewhere hovering holds it and a click dismisses it. Nothing runs once it has gone.
 @MainActor
 public enum Toast {
     public typealias Kind = ToastKind
@@ -44,6 +45,8 @@ public enum Toast {
     static var window: NSWindow? { panel }
     static var content: ToastView.Content? { isVisible ? view?.content : nil }
     static var pillFrame: CGRect? { panel.flatMap { p in view.map { $0.pillFrame.offsetBy(dx: p.frame.minX, dy: p.frame.minY) } } }
+    /// The pointer passes through the toast (it is over an editor's canvas).
+    static var passesPointer: Bool { panel?.ignoresMouseEvents ?? false }
 
     #if SNAPLINE_SELFTEST
     /// Self-test: the toast's window, its pill's frame on screen, an appearance to show it in, and
@@ -100,9 +103,12 @@ public enum Toast {
         if let forced = appearanceForSelfTest { p.appearance = forced }
         #endif
         p.setFrame(frame, display: false)
+        // Over the canvas, clicks and drags belong to the image under it: no hover hold there.
+        let overCanvas = anchorRect != nil
+        p.ignoresMouseEvents = overCanvas
         view.show(ToastView.Content(text: text, kind: kind, swatch: swatch), metrics: metrics,
                   pillFrame: pill.offsetBy(dx: -frame.minX, dy: -frame.minY), from: from,
-                  pointerInside: pill.contains(NSEvent.mouseLocation), motion: !reduceMotion())
+                  pointerInside: !overCanvas && pill.contains(NSEvent.mouseLocation), motion: !reduceMotion())
         leaving = false
         p.orderFrontRegardless()
         announce(text, kind)
@@ -230,6 +236,10 @@ final class ToastView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if old != nil, !same {
+            // Set before the animations are added: it waits for those added after it.
+            CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.removeFaded() } }
+        }
         stage.removeAllAnimations()
         stage.transform = CATransform3DIdentity
         stage.opacity = 1
@@ -279,7 +289,6 @@ final class ToastView: NSView {
                 }
                 if motion { Self.animate(icon, "transform.scale", from: 0.5, 0.3, Self.pop) }
                 if fadeFrom < 1 { Self.animate(stage, "opacity", from: fadeFrom, 0.12) }   // it was on its way out
-                CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.removeFaded() } }
             } else {
                 for l in pill.sublayers ?? [] where l !== icon && l !== label { l.removeFromSuperlayer() }
                 Self.animate(stage, "opacity", from: 0, 0.16)
@@ -292,6 +301,9 @@ final class ToastView: NSView {
         applyColors()
         CATransaction.commit()
     }
+
+    /// The marks and texts on the pill: the showing ones, and any still fading out.
+    var pillContentCount: Int { pill.sublayers?.count ?? 0 }
 
     /// Takes the marks and texts that have finished fading out off the pill.
     private func removeFaded() {

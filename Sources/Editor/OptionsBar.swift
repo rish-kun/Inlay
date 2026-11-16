@@ -2,10 +2,10 @@ import AppKit
 import Annotations
 import SnaplineUI
 
-/// Shottr's 48 pt bottom bar: colour, size, and per-tool line/fill options (SnaplineUI controls).
+/// The current tool's options in the floating options panel: colour, size, and per-tool
+/// line/fill options (SnaplineUI controls), in rows that wrap in a narrow window.
 @MainActor
-final class OptionsBar: NSView {
-    static let height: CGFloat = SLTheme.bottomBarHeight
+final class OptionsBar: NSView, OptionsPanelContent {
     var onStyleChange: ((AnnotationStyle) -> Void)?
 
     private(set) var style = AnnotationStyle.default
@@ -38,8 +38,17 @@ final class OptionsBar: NSView {
     /// The swatch palette for the current tool (the highlighter has its own).
     private(set) var palette = RGBAColor.palette
     private let popover = SLPopover()
-    private let stack = NSStackView()
-    static let horizontalInset: CGFloat = 14
+    /// The controls in their order on the rows. Blur's strength slider comes before its modes, as in Shottr.
+    private var controls: [NSView] { [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] }
+    /// Each shown control's frame, from the last `fit`.
+    private var frames: [(NSView, CGRect)] = []
+    /// The tool whose options show.
+    private(set) var tool = Tool.arrow
+    /// How many rows the last `fit` took.
+    private(set) var rows = 1
+    static let spacing: CGFloat = 12
+    static let rowHeight = SLTheme.controlHeight
+    static let rowSpacing: CGFloat = 6
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -76,38 +85,14 @@ final class OptionsBar: NSView {
             var s = style; s.text = TextStyle.allCases[i]; changed(s)
         }
 
-        let separator = SLSeparator()
-        // Blur's strength slider comes before its modes, as in Shottr.
-        for v in [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] as [NSView] {
-            stack.addArrangedSubview(v)
-        }
-        stack.spacing = 16
-        stack.detachesHiddenViews = true
-        for v in [separator, stack] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(v)
-        }
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.height),
-            separator.topAnchor.constraint(equalTo: topAnchor),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+        controls.forEach(addSubview)
         configure(tool: .arrow, style: style)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
-    override func draw(_ dirtyRect: NSRect) {
-        SLTheme.barBackground.setFill()
-        bounds.fill()
-    }
-
     func configure(tool: Tool, style: AnnotationStyle) {
+        self.tool = tool
         self.style = style
         colorSwatch.color = NSColor(cgColor: style.color.cgColor) ?? .red
         sizeSlider.step = style.sizeStep
@@ -130,32 +115,45 @@ final class OptionsBar: NSView {
         hint.isHidden = hint.text.isEmpty
         colorSwatch.isHidden = !tool.showsColor
         sizeSlider.isHidden = !tool.showsSize
-        fitConcealTitles()
     }
 
-    /// The width the current tool's controls need, insets included: the narrowest bar that
-    /// shows them all, with icon segments (the editor's minimum width is at least this for every tool).
-    var contentWidth: CGFloat {
-        let titles = concealMode.isHidden ? 0 : concealMode.intrinsicContentSize.width - concealMode.width(titled: false)
-        return ceil(stack.fittingSize.width - titles) + 2 * Self.horizontalInset
+    /// Lays the shown controls out left to right, wrapping onto evened-out rows within `maxWidth`.
+    /// Blur's modes read as words when they fit on one row with the rest, else as icons.
+    func fit(maxWidth: CGFloat) -> CGSize {
+        if !concealMode.isHidden {
+            concealMode.showsTitles = true
+            if Self.rowWidth(shown.map(width(of:))) > maxWidth { concealMode.showsTitles = false }
+        }
+        let views = shown, widths = views.map(width(of:))
+        let rowOf = RowFlow.balanced(widths, spacing: Self.spacing, available: maxWidth)
+        rows = (rowOf.last ?? 0) + 1
+        let height = CGFloat(rows) * Self.rowHeight + CGFloat(rows - 1) * Self.rowSpacing
+        var x: CGFloat = 0, row = 0, used: CGFloat = 0
+        frames = []
+        for (i, v) in views.enumerated() {
+            if rowOf[i] != row { row = rowOf[i]; x = 0 }
+            // Rows run top to bottom; the view isn't flipped.
+            let midY = height - CGFloat(row) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
+            let h = v.intrinsicContentSize.height
+            frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: widths[i], height: h)))
+            x += widths[i] + Self.spacing
+            used = max(used, x - Self.spacing)
+        }
+        needsLayout = true
+        return CGSize(width: used, height: height)
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        fitConcealTitles()
+    private var shown: [NSView] { controls.filter { !$0.isHidden } }
+    private func width(of v: NSView) -> CGFloat { ceil(v.intrinsicContentSize.width) }
+    private static func rowWidth(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0)) }
+
+    override func layout() {
+        super.layout()
+        for (v, f) in frames { v.frame = f }
     }
 
-    /// Blur's modes read as words when the bar is wide enough for them, else as icons.
-    private func fitConcealTitles() {
-        guard !concealMode.isHidden else { return }
-        let extra = concealMode.width(titled: true) - concealMode.width(titled: false)
-        concealMode.showsTitles = contentWidth + extra <= bounds.width
-    }
-
-    #if SNAPLINE_SELFTEST
-    /// Whether the controls reach past the bar's trailing edge, for the UX report.
-    var clipsControls: Bool { stack.frame.maxX > bounds.maxX - Self.horizontalInset + 0.5 }
-    #endif
+    /// Whether a shown control reaches past the options' bounds (the UX report and tests).
+    var clipsControls: Bool { shown.contains { !bounds.insetBy(dx: -0.5, dy: -0.5).contains($0.frame) } }
 
     private func changed(_ s: AnnotationStyle) {
         style = s
@@ -172,6 +170,6 @@ final class OptionsBar: NSView {
             var s = style; s.color = palette[i]; changed(s)
             popover.close()
         }
-        popover.show(content: view, relativeTo: colorSwatch, edge: .above)
+        popover.show(content: view, relativeTo: colorSwatch, edge: .below)
     }
 }

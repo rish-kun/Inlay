@@ -29,42 +29,41 @@ extension AppDelegate {
             // Image sizes in pixels: small, Shottr's reference (1686x970), large, tall, wide.
             let cases: [(String, Int, Int)] = [("small", 320, 180), ("medium", 1686, 970), ("large", 3600, 2200),
                                                ("tall", 700, 2600), ("wide", 2800, 260)]
-            // Plus the medium image in an editor narrowed to 640 pt with the options bar showing
+            // Plus the medium image in an editor narrowed to 640 pt with the options panel showing
             // (the view keeps its top-left and margin), and narrowed to the window's minimum width;
-            // the medium image with the Arrow tool (the window grows for the options bar); and the
-            // small image with Counter, a tool from the overflow, which the "…" button then shows.
-            // Then the Backdrop bar (at the reference size, the minimum width and on the small
-            // image), the longest options rows (Arrow, and Ruler's hint) at the minimum width, and
-            // the reference image zoomed to 250% before picking Arrow (the window must not grow).
-            // Then the transitions: the small image through Backdrop → Arrow → Select (hiding the
-            // bar keeps the framed image's room), the reference at 250% with Arrow and then ⌘0
-            // (the window takes the bar's room back), and the minimum width at 1600% (the compact
-            // size and zoom readout, its slot fixed). Then the Backdrop bar widened to two rows and
-            // narrowed to 600 pt while it shows (it re-flows to three; the minimum height follows).
+            // the medium image with the Arrow tool (its options float over the canvas's top right;
+            // the window never changes size for them); and the small image with Counter, a tool from
+            // the overflow, which the "…" button then shows. Then the Backdrop options (at the
+            // reference size, the minimum width and on the small image), the longest options (Arrow,
+            // and Ruler's hint) at the minimum width, and the reference image zoomed to 250% before
+            // picking Arrow. Then the transitions: the small image through Backdrop → Arrow → Select
+            // (the window follows the framed image, then the plain one), and the minimum width at
+            // 1600% (the compact size and zoom readout, its slot fixed). Then the Backdrop options
+            // widened to two rows and narrowed to 600 pt while they show (they re-flow to three).
             // Then in the dark appearance: the reference with the toolbar, the narrow window with its
-            // "…" menu open, and the Backdrop bar; and the same in the light one, plus the Arrow and
-            // Blur options bars. Last, the reference with annotations made through the document:
+            // "…" menu open, and the Backdrop options; and the same in the light one, plus the Arrow and
+            // Blur options. Last, the reference with annotations made through the document:
             // every tool's rendering, one selected with its handles; then spotlights and an erase.
             // Then object removal (an area selected in Select & Crop, then Delete: the yellow button
             // is erased into the page), a rectangle copied and pasted twice (the last paste selected),
             // and the annotated reference turned clockwise (the window re-fits the tall image).
             // Round 9: Blur's modes at the minimum width in the light appearance (icons there; words
-            // in the wider blur shots).
+            // in the wider blur shots). Round 10: the options folded into their tab (Arrow).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
-                         ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970),
+                         ("backdrop-select-small", 320, 180), ("zoomed-minimum", 1686, 970),
                          ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970),
                          ("blur", 1686, 970), ("blur-minimum", 1686, 970),
                          ("light-toolbar", 1686, 970), ("light-narrow", 1686, 970), ("light-optionsbar", 1686, 970),
                          ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970),
                          ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970),
-                         ("light-blur-minimum", 1686, 970)]
+                         ("light-blur-minimum", 1686, 970), ("folded", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
                                          "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop,
-                                         "light-blur-minimum": .blur]
+                                         "light-blur-minimum": .blur, "folded": .arrow]
             // `--only toast` (`make uxshots ONLY=toast`): just the toast's shots.
             let args = CommandLine.arguments
             let onlyToasts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "toast" } ?? false
@@ -84,13 +83,14 @@ extension AppDelegate {
                     f.size.width = width
                     win.setFrame(f, display: true)
                 }
-                if name == "zoomed" || name == "zoomed-actual", let win = editor.window {
+                if name == "zoomed", let win = editor.window {
                     try? await Task.sleep(for: .milliseconds(100))
                     editor.zoomForSelfTest(2.5)
                     extraNote = String(format: " height-before-tool=%.0f", win.frame.height)
                 }
                 if name == "zoomed-minimum" { editor.zoomForSelfTest(16) }
                 if let tool = tools[name] { editor.currentTool = tool }
+                if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 // The mock's yellow button: x 1152…1637, y 824…922 px.
                 if name == "removed" { editor.removeAreaForSelfTest(CGRect(x: 1140, y: 812, width: 510, height: 122)) }
@@ -110,7 +110,6 @@ extension AppDelegate {
                 let steps: [(String, @MainActor () -> Void)] = switch name {
                 case "backdrop-select-small": [("backdrop", { editor.currentTool = .backdrop }), ("arrow", { editor.currentTool = .arrow }),
                                                ("select", { editor.currentTool = .crop })]
-                case "zoomed-actual": [("arrow-250%", { editor.currentTool = .arrow }), ("cmd-0", { editor.actualSizeForSelfTest() })]
                 case "backdrop-600":
                     [("backdrop", { editor.currentTool = .backdrop }), ("wide", { Self.setWidth(editor.window, min(1435, screen.visibleFrame.width - 40)) }),
                      ("600pt", { Self.setWidth(editor.window, 600) })]
@@ -147,10 +146,12 @@ extension AppDelegate {
                             }
                         }
                     }
+                    if name == "folded" { editor.foldOptionsForSelfTest(false) }   // one choice per session
                     win.close()
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+            if !onlyToasts { await snapOptionsPanels(scale: scale, note: note, write: write) }
             await snapToasts(on: screen, note: note, write: write)
             if onlyToasts {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
@@ -234,6 +235,56 @@ extension AppDelegate {
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }
+    }
+
+    /// Every tool's options panel on the reference mock, at its 1686 px window and at the minimum
+    /// width, light and dark: one sheet each (`panels-<appearance>-<width>.png`), the tools'
+    /// panels cropped from the window (with a little canvas around them) and stacked in
+    /// `Tool.allCases` order. Each panel's summary goes to the report.
+    private func snapOptionsPanels(scale: CGFloat, note: (String) -> Void, write: (CGImage, String) -> Void) async {
+        for dark in [false, true] {
+            for minimum in [false, true] {
+                let editor = coordinator!.openEditor(Self.mockUI(width: 1686, height: 970), scale: scale)
+                guard let win = editor.window else { continue }
+                win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                if minimum { Self.setWidth(win, win.minSize.width) }
+                try? await Task.sleep(for: .milliseconds(150))
+                let sheet = "panels-\(dark ? "dark" : "light")-\(minimum ? "minimum" : "1686").png"
+                note("\(sheet) window=\(win.frame.size)")
+                var crops: [CGImage] = []
+                for tool in Tool.allCases where tool != .crop {
+                    editor.currentTool = tool
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard let panel = editor.optionsPanelFrameForSelfTest,
+                          let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false)
+                    else { continue }
+                    note("  \(tool) \(editor.uxSummary.components(separatedBy: " panel=").last ?? "")")
+                    // The panel with 6 pt of canvas around it, in the shot's pixels (y down).
+                    let k = CGFloat(shot.width) / win.frame.width
+                    let r = panel.insetBy(dx: -6, dy: -6)
+                    let px = CGRect(x: r.minX * k, y: (win.frame.height - r.maxY) * k, width: r.width * k, height: r.height * k).integral
+                    if let crop = shot.cropping(to: px) { crops.append(crop) }
+                }
+                if let stacked = Self.stack(crops) { write(stacked, sheet) }
+                win.close()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    /// `images` one above the other, right-aligned (as the panels are), 8 px apart.
+    private static func stack(_ images: [CGImage]) -> CGImage? {
+        guard let width = images.map(\.width).max(), !images.isEmpty else { return nil }
+        let height = images.reduce(0) { $0 + $1.height } + 8 * (images.count - 1)
+        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        var y = height
+        for img in images {
+            y -= img.height
+            c.draw(img, in: CGRect(x: width - img.width, y: y, width: img.width, height: img.height))
+            y -= 8
+        }
+        return c.makeImage()
     }
 
     /// Resizes `window` to `width` about its centre, keeping its height and bottom edge.

@@ -18,7 +18,7 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     // Measured from Shottr's dark editor and preferences windows.
     #expect(hex(SLTheme.barBackground, .darkAqua) == "#323236" && hex(SLTheme.windowBackground, .darkAqua) == "#29292C")
     #expect(hex(SLTheme.toolSelected, .darkAqua) == "#4C4C4F")
-    #expect(SLTheme.controlHeight == 24 && SLTheme.segmentWidth == 30 && SLTheme.bottomBarHeight == 48)
+    #expect(SLTheme.controlHeight == 24 && SLTheme.segmentWidth == 30)
 }
 
 @Test func everyIconHasAPathInsideItsRect() {

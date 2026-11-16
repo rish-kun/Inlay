@@ -16,7 +16,7 @@ public enum SLTheme {
     public static let info = dynamic(light: rgb(0x747474), dark: rgb(0xA2A2A2))
     /// Unselected Settings tabs.
     public static let tabInactive = dynamic(light: rgb(0x6E6E6E), dark: rgb(0x9A9A9B))
-    /// Title bars, the options bar and the Settings header.
+    /// Title bars and the Settings header.
     public static let barBackground = dynamic(light: rgb(0xECECEC), dark: rgb(0x323236))
     /// Settings body and other plain window backgrounds.
     public static let windowBackground = dynamic(light: rgb(0xF5F5F5), dark: rgb(0x29292C))
@@ -31,7 +31,6 @@ public enum SLTheme {
     public static let toolSelected = dynamic(light: NSColor(white: 0, alpha: 0.11), dark: rgb(0x4C4C4F))
     /// The selected Settings tab's backing.
     public static let tabSelected = dynamic(light: NSColor(white: 0, alpha: 0.09), dark: rgb(0x545459))
-    public static let selectionFill = dynamic(light: NSColor(white: 1, alpha: 1), dark: NSColor(white: 1, alpha: 0.24))
     public static let selectionShadow = dynamic(light: NSColor(white: 0, alpha: 0.18), dark: NSColor(white: 0, alpha: 0.4))
     public static let separator = dynamic(light: NSColor(white: 0, alpha: 0.12), dark: rgb(0x444447))
     /// Thin dividers between toolbar buttons.
@@ -61,7 +60,6 @@ public enum SLTheme {
 
     public static let controlHeight: CGFloat = 24
     public static let segmentWidth: CGFloat = 30
-    public static let bottomBarHeight: CGFloat = 48
     /// The editor's top bar, as tall as Shottr's.
     public static let titleBarHeight: CGFloat = 52
     public static let cornerRadius: CGFloat = 6

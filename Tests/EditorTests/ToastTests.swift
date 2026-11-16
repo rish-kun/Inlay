@@ -266,3 +266,48 @@ import SnaplineUI
         #expect(view.isHovered && changes == [true, false, true])
     }
 }
+
+// Round 10: over an editor's canvas the pointer passes through the pill, so a stroke can start
+// under it; elsewhere it takes clicks (and hover holds it).
+@Test @MainActor func toastOverTheCanvasLetsThePointerThrough() {
+    withToast { _ in
+        Toast.show("Copied")
+        #expect(Toast.isVisible && !Toast.passesPointer)
+        guard let screen = NSScreen.main else { return }
+        let vf = screen.visibleFrame
+        let window = NSWindow(contentRect: CGRect(x: vf.minX + 40, y: vf.minY + 120, width: 520, height: 320), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let delegate = AnchoringDelegate(window.contentView)
+        window.delegate = delegate
+        window.orderFront(nil)
+        defer { window.close() }
+        Toast.anchorWindow = { window }
+        Toast.show("Saved")
+        #expect(Toast.passesPointer && (Toast.window?.contentView as? ToastView)?.isHovered == false)
+        // Its editor gone: the next message takes clicks again.
+        window.orderOut(nil)
+        Toast.show("Copied")
+        #expect(Toast.isVisible && !Toast.passesPointer)
+    }
+}
+
+// Round 10: a replaced message's old mark and text leave the pill once they have faded.
+@Test @MainActor func replacedMarksLeaveThePillAfterTheirFade() async {
+    let announce = Toast.announce, anchor = Toast.anchorWindow
+    Toast.announce = { _, _ in }
+    Toast.anchorWindow = { nil }
+    defer {
+        Toast.hideNow()
+        Toast.announce = announce
+        Toast.anchorWindow = anchor
+    }
+    Toast.hideNow()
+    Toast.show("Recognizing text…", kind: .progress)
+    Toast.show("Copied text (3 lines)")
+    guard let view = Toast.window?.contentView as? ToastView else { Issue.record("no toast"); return }
+    #expect(view.pillContentCount == 4)   // the old pair fading, the new pair
+    // The main actor free, the fades (and the pill's change of size, 0.24 s) run to their end.
+    for _ in 0..<40 where view.pillContentCount > 2 { try? await Task.sleep(for: .milliseconds(50)) }
+    #expect(view.pillContentCount == 2)
+}

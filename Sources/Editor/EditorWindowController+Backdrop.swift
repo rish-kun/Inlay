@@ -17,11 +17,8 @@ extension EditorWindowController {
 
     func removeBackdrop() {
         guard let b = editorDocument.backdrop else { return }
-        // One resize, once the image has its new size and zoom.
-        deferBarFit = true
         apply(.backdrop(old: b, new: nil))
         currentTool = .crop
-        deferBarFit = false
         showWholeImage()
     }
 

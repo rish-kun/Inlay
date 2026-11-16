@@ -6,7 +6,7 @@ public enum SLIcon: CaseIterable, Sendable {
     case select, arrow, text, rectangle, freehand, oval, line, crop
     case copy, save, pin, drag, document, close, edit, gear, keyboard, upload
     case lineSolid, lineDashed, fillNone, fillTranslucent, fillOpaque
-    case chevronDown, chevronUpDown, check, menuBar
+    case chevronDown, chevronLeft, chevronUpDown, check, menuBar
     case ruler, backdrop, magnifier, addCapture, blur, highlighter, spotlight, counter, pasteImage, ocr
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
     case pixelate, erase, blurText, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
@@ -138,6 +138,8 @@ public enum SLIcon: CaseIterable, Sendable {
             rrect(3.2, 3.2, 13.6, 13.6, 2, into: f)
         case .chevronDown:
             line([(6, 8), (10, 12), (14, 8)])
+        case .chevronLeft:
+            line([(12, 5), (7, 10), (12, 15)])
         case .chevronUpDown:
             line([(6.5, 8), (10, 4.5), (13.5, 8)]); line([(6.5, 12), (10, 15.5), (13.5, 12)])
         case .check:
