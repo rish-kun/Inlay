@@ -2,8 +2,10 @@ import AppKit
 
 /// A kit-drawn menu (menu-bar dropdown, the editor's overflow): rows with an optional
 /// checkmark, icon and right-aligned shortcut, plus separators. Shown inside an `SLPopover`,
-/// which hands it the arrow keys (move the highlight), Return and Space (choose). Those keys stop
-/// at the menu while it's open, even with nothing highlighted, so none reaches the window underneath.
+/// which hands it the arrow keys (move the highlight), Return and Space (choose), and typed keys:
+/// a row's shortcut ("S", "⌘V") chooses that row, any other letter highlights the next row starting
+/// with it. Those keys stop at the menu while it's open, even with nothing highlighted, so none
+/// reaches the window underneath.
 public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
     public enum Row {
         case item(title: String, icon: SLIcon? = nil, shortcut: String?, checked: Bool?, action: @MainActor () -> Void)
@@ -90,9 +92,49 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
         case 123, 124: break                             // ← →: no submenus, but not the window's either
         case 36, 76, 49:                                 // Return, Enter, Space: nothing to choose until a row is highlighted
             if let h = highlightedRow { activate(row: h) }
-        default: return false
+        default:
+            guard let chord = Self.chord(event) else { return false }
+            if let i = row(withShortcut: chord) { activate(row: i); return true }
+            // Without ⌘ or ⌃, a letter or digit no row answers to highlights the next row whose
+            // title starts with it, as a menu's type-select does; ⌘ chords go on to the menu bar.
+            guard event.modifierFlags.isDisjoint(with: [.command, .control]), let c = chord.last,
+                  c.isLetter || c.isNumber else { return false }
+            highlightNext(startingWith: c)
         }
         return true
+    }
+
+    /// The key as a shortcut column shows it ("S", "⌘V", "⇧⌘O"); nil for a key with no character.
+    static func chord(_ event: NSEvent) -> String? {
+        guard let key = event.charactersIgnoringModifiers?.uppercased(), let c = key.first, !c.isWhitespace, !c.isNewline,
+              c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        let flags = event.modifierFlags
+        var s = ""
+        if flags.contains(.control) { s += "⌃" }
+        if flags.contains(.option) { s += "⌥" }
+        if flags.contains(.shift) { s += "⇧" }
+        if flags.contains(.command) { s += "⌘" }
+        return s + key
+    }
+
+    /// The row whose shortcut is `chord`; a shortcut like "1 or 2" answers to either key.
+    func row(withShortcut chord: String) -> Int? {
+        rows.indices.first { i in
+            guard case .item(_, _, let shortcut?, _, _) = rows[i] else { return false }
+            return shortcut.uppercased().components(separatedBy: " OR ").contains(chord)
+        }
+    }
+
+    /// Type-select: the next row after the highlight whose title starts with `c`, wrapping round,
+    /// so pressing a letter again steps through the rows that share it.
+    func highlightNext(startingWith c: Character) {
+        let key = String(c).lowercased(), start = highlightedRow ?? -1
+        let order = rows.indices.map { (start + 1 + $0) % rows.count }
+        let match = order.first { i in
+            guard case .item(let title, _, _, _, _) = rows[i] else { return false }
+            return title.lowercased().hasPrefix(key)
+        }
+        if let match { setHighlight(match) }
     }
 
     public override func mouseMoved(with e: NSEvent) { setHighlight(rowIndex(at: convert(e.locationInWindow, from: nil))) }

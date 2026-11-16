@@ -71,3 +71,23 @@ private func inkPixels(_ image: CGImage, in r: CGRect) -> Int {
     #expect(texts(e.editorDocument) == ["Drag"])
     #expect(img.map { inkPixels($0, in: CGRect(x: 20, y: 20, width: 60, height: 30)) > 0 } == true)
 }
+
+@Test @MainActor func typingAToolsLetterAtTheOverflowMenuPicksThatTool() {
+    let e = makeEditor(Exports())
+    e.topBar.fit(width: e.topBar.minimumWidth)
+    e.topBar.tools.press(at: e.topBar.inlineCount)          // "…"
+    guard let menu = e.topBar.overflowMenu else { Issue.record("no overflow menu"); return }
+    func typed(_ c: String, _ code: UInt16) -> Bool {
+        menu.popoverKeyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                             characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
+    }
+    #expect(typed("s", 1) && e.currentTool == .spotlight)
+    for (c, code, tool) in [("d", 2, Tool.freehand), ("b", 11, .blur), ("l", 37, .line), ("k", 40, .backdrop), ("c", 8, .counter),
+                            ("o", 31, .oval), ("m", 46, .magnifier), ("1", 18, .ruler)] as [(String, UInt16, Tool)] {
+        e.topBar.tools.press(at: e.topBar.inlineCount)
+        guard let m = e.topBar.overflowMenu else { Issue.record("no menu for \(c)"); continue }
+        #expect(m.popoverKeyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                  characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!))
+        #expect(e.currentTool == tool, "\(c)")
+    }
+}

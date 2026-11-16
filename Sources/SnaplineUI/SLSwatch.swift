@@ -34,11 +34,16 @@ public final class SLSwatch: SLControl {
 }
 
 /// A row of swatches for picking one colour from a palette.
-public final class SLPaletteView: NSView {
+/// Shown in an `SLPopover`, it takes the keyboard as a menu does: ← and → move the ring, Return
+/// or Space picks the ringed colour, 1–9 pick a colour by its place; Esc (the popover's) closes.
+public final class SLPaletteView: NSView, SLPopoverKeyHandling {
     public var onPick: ((Int) -> Void)?
     private var swatches: [SLSwatch] = []
+    /// The ringed swatch: the current colour, moved by the arrow keys.
+    public private(set) var highlighted: Int?
 
     public init(colors: [NSColor], selected: Int?) {
+        highlighted = selected.flatMap { colors.indices.contains($0) ? $0 : nil }
         super.init(frame: .zero)
         swatches = colors.enumerated().map { i, c in
             let s = SLSwatch(color: c, side: 24)
@@ -57,4 +62,25 @@ public final class SLPaletteView: NSView {
     }
 
     public required init?(coder: NSCoder) { fatalError("not used") }
+
+    public func popoverKeyDown(_ event: NSEvent) -> Bool {
+        guard !swatches.isEmpty else { return false }
+        switch event.keyCode {
+        case 123, 126: moveHighlight(-1)                 // ← ↑
+        case 124, 125: moveHighlight(1)                  // → ↓
+        case 36, 76, 49: onPick?(highlighted ?? 0)       // Return, Enter, Space
+        default:
+            guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+                  let n = event.charactersIgnoringModifiers?.first?.wholeNumberValue, swatches.indices.contains(n - 1) else { return false }
+            onPick?(n - 1)
+        }
+        return true
+    }
+
+    /// Moves the ring `step` swatches along, stopping at the ends; from none, it starts at an end.
+    private func moveHighlight(_ step: Int) {
+        let i = highlighted.map { min(max($0 + step, 0), swatches.count - 1) } ?? (step > 0 ? 0 : swatches.count - 1)
+        highlighted = i
+        for (k, s) in swatches.enumerated() { s.isSelected = k == i }
+    }
 }
