@@ -376,6 +376,27 @@ private func grow(base: CGFloat, image: CGFloat, bar: CGFloat, userSized: Bool =
     #expect(bar.valueLabels.map(\.text) == ["48", "50%", "0", "0", "10"])
 }
 
+@Test @MainActor func backdropValuesSitRightAfterTheirSlidersAndGroupsStandApart() {
+    let bar = BackdropBar()
+    bar.configure(.default)                                // short values: "0", "10"
+    for width: CGFloat in [1435, 859] {
+        bar.fit(width: width, force: true)
+        bar.frame = CGRect(x: 0, y: 0, width: width, height: bar.barHeight)
+        bar.layout()
+        let sliders = [bar.padding, bar.shadowSlider, bar.inset, bar.outer, bar.inner]
+        let labels = bar.subviews.compactMap { $0 as? SLLabel }.filter { BackdropBar.sliderTitles.contains($0.text) || $0.text == "Aspect" }
+        for (s, v) in zip(sliders, bar.valueLabels) {
+            #expect(v.alignment == .left && v.frame.minX - s.frame.maxX == BackdropBar.valueGap, "\(width)")
+            // The next group on the same row starts clearly further from the value's text than
+            // the 6 pt between a label and its slider.
+            let textEnd = v.frame.minX + v.intrinsicContentSize.width
+            if let next = labels.filter({ abs($0.frame.midY - v.frame.midY) < 1 && $0.frame.minX > v.frame.minX }).min(by: { $0.frame.minX < $1.frame.minX }) {
+                #expect(next.frame.minX - textEnd >= 3 * 6, "\(width) \(next.text)")
+            }
+        }
+    }
+}
+
 @Test @MainActor func litMoreButtonKeepsItsDistanceFromTheCompactReadout() {
     let e = makeEditor()
     let window = e.window!
@@ -648,7 +669,7 @@ private struct HeightModel {
     let content = window.contentView!
     func minimum(for barHeight: CGFloat) -> CGFloat { EditorWindowSizing.minHeight(titleHeight: SLTheme.titleBarHeight, barHeight: barHeight) }
     // Every value takes the same slot, the widest any slider shows ("100%").
-    #expect(bar.valueLabels.allSatisfy { $0.alignment == .right })
+    #expect(bar.valueLabels.allSatisfy { $0.alignment == .left })
     for v in ["200", "100%", "60", "40"] { #expect(SLLabel(v, style: .info).intrinsicContentSize.width <= bar.valueWidth) }
     for width in stride(from: window.minSize.width, through: 1100, by: 1) {
         // Each width as short as the window may go (not by hand: the window re-fits).

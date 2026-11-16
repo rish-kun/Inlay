@@ -17,8 +17,10 @@ final class BackdropBar: NSView {
     nonisolated static let rowSpacing: CGFloat = 8
     nonisolated static let verticalInset: CGFloat = 14
     static let horizontalInset: CGFloat = 14
-    /// Space between groups on a row.
-    static let groupSpacing: CGFloat = 16
+    /// Space between groups on a row: clearly more than any gap inside a group (a label's 6 pt and
+    /// a value's 2 pt, each plus the 8 pt the slider's track stops inside its frame), so each
+    /// slider reads as one unit with its label and value.
+    static let groupSpacing: CGFloat = 24
     static let sliderWidth: CGFloat = 84
     /// The least a collapsed bar's one slider gives up its width to: see `fit`.
     static let minSliderWidth: CGFloat = 64
@@ -54,7 +56,8 @@ final class BackdropBar: NSView {
     static let sliderTitles = ["Padding", "Shadow", "Inset", "Corners", "Image corners"]
     private var sliders: [SLSlider] { [padding, shadowSlider, inset, outer, inner] }
     private let sliderLabels = BackdropBar.sliderTitles.map { SLLabel($0, style: .small) }
-    /// Each slider's value beside it, live while it's dragged, right-aligned in its slot.
+    /// Each slider's value beside it, live while it's dragged, left-aligned in its slot so it sits
+    /// right after the slider whatever its width.
     let valueLabels = BackdropBar.sliderTitles.map { _ in SLLabel("", style: .info) }
     /// Every value's room: the widest any slider can show ("100%"; the digits are monospaced, so
     /// each slider's widest is its top value). One width for all, so neither a drag nor picking a
@@ -82,7 +85,7 @@ final class BackdropBar: NSView {
         super.init(frame: frame)
         for v in valueLabels {
             v.color = SLTheme.label
-            v.alignment = .right
+            v.alignment = .left
         }
         for (i, s) in swatches.enumerated() {
             s.onPress = { [weak self] in
