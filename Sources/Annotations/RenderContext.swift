@@ -29,6 +29,11 @@ public final class ImageAssets: @unchecked Sendable {
 
     public subscript(id: UUID) -> CGImage? { lock.withLock { images[id] } }
 
+    /// Puts back an image under the id its annotations know it by (Restore Previous Capture).
+    public func insert(_ image: CGImage, id: UUID) {
+        lock.withLock { images[id] = image }
+    }
+
     public var count: Int { lock.withLock { images.count } }
 
     /// Turns every image a quarter turn with the document (`EditOp.rotate`), keeping their ids.

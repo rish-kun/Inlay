@@ -26,6 +26,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
         coordinator?.hotkeys = hotkeys
+        #if !SNAPLINE_SELFTEST
+        // Self-test builds capture the real screen: they never keep captures.
+        coordinator?.history = CaptureHistory(directory: CaptureHistory.standardDirectory)
+        #endif
         ThumbnailPanel.prepare()
         // The card never takes key focus; it holds Return and Esc as hot keys while it wants them.
         ThumbnailPanel.keyGrab = ThumbnailKeyGrab(
@@ -122,7 +126,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                     commands: .init(recognizeText: { [weak self] in Task { await self?.coordinator?.recognizeText() } },
                                                     openFile: { [weak self] in self?.openImageFile(nil) },
                                                     openFromClipboard: { [weak self] in self?.openFromClipboard(nil) },
-                                                    showSettings: { [weak self] in self?.showSettings(nil) }))
+                                                    showSettings: { [weak self] in self?.showSettings(nil) },
+                                                    restorePrevious: { [weak self] in self?.coordinator?.restorePreviousCapture() }))
         }
     }
 

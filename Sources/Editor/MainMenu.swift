@@ -21,6 +21,8 @@ public enum MainMenu {
             .separator(),
             item("Open File…", Selector(("openImageFile:")), "o", [.command, .shift]),
             item("Open From Clipboard", Selector(("openFromClipboard:")), "v", [.command, .shift]),
+            item("Previous Capture", #selector(EditorWindowController.previousCapture(_:)), "["),
+            item("Next Capture", #selector(EditorWindowController.nextCapture(_:)), "]"),
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ]))

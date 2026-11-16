@@ -158,3 +158,31 @@ public struct EditorDocument: Sendable {
         if let i = annotations.firstIndex(where: { $0.id == a.id }) { annotations[i] = a }
     }
 }
+
+extension EditorDocument {
+    /// What Restore Previous Capture keeps of a document: everything but the undo history.
+    public struct Snapshot: Codable, Equatable, Sendable {
+        public var imageSize: CGSize
+        public var scale: CGFloat
+        public var annotations: [Annotation]
+        public var cropRect: CGRect
+        public var spotlightDarkness: Int
+        public var outputScale: CGFloat
+        public var backdrop: Backdrop?
+    }
+
+    public var snapshot: Snapshot {
+        Snapshot(imageSize: imageSize, scale: scale, annotations: annotations, cropRect: cropRect,
+                 spotlightDarkness: spotlightDarkness, outputScale: outputScale, backdrop: backdrop)
+    }
+
+    /// A document as `snapshot` left it, with no undo history.
+    public init(restoring s: Snapshot) {
+        self.init(imageSize: s.imageSize, scale: s.scale)
+        annotations = s.annotations
+        cropRect = s.cropRect
+        spotlightDarkness = s.spotlightDarkness
+        outputScale = s.outputScale
+        backdrop = s.backdrop
+    }
+}

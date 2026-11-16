@@ -89,3 +89,15 @@ import Imaging
     d.apply(.resize(old: 1, new: 2))
     #expect(d.outputSize == CGSize(width: 12000, height: 8000))
 }
+
+@Test func snapshotRoundTripsEverythingButTheHistory() throws {
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 300), scale: 2)
+    d.apply(.add(Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 5, y: 6), string: "Hi"), style: .default)))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 10, y: 10, width: 100, height: 80)))
+    d.apply(.spotlightDarkness(old: 5, new: 7))
+    d.apply(.resize(old: 1, new: 0.5))
+    d.apply(.backdrop(old: nil, new: .default))
+    let data = try JSONEncoder().encode(d.snapshot)
+    let back = EditorDocument(restoring: try JSONDecoder().decode(EditorDocument.Snapshot.self, from: data))
+    #expect(back.snapshot == d.snapshot && !back.canUndo && back.outputSize == d.outputSize)
+}

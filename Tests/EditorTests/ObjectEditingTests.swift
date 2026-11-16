@@ -139,3 +139,22 @@ private func squareImage() -> CGImage {
     e.editorRedo(nil)
     #expect(e.baseImage.width == 100 && e.canvas.bounds.size == CGSize(width: 100, height: 200))
 }
+
+@Test @MainActor func anEditorKeepsAndRestoresItsDocument() {
+    let e = makeEditor()
+    let asset = e.assets.add(TestImages.solid(width: 4, height: 4, rgba: (0, 255, 0, 255)))
+    e.apply(.add(Annotation(id: UUID(), shape: .image(asset: asset, rect: CGRect(x: 1, y: 1, width: 4, height: 4)), style: .default)))
+    e.apply(.crop(old: e.editorDocument.cropRect, new: CGRect(x: 0, y: 0, width: 100, height: 50)))
+    e.rotateClockwise(nil)
+    let state = e.historyState()
+    #expect(e.baseImageChanged && state.images[asset]?.height == 4 && state.document.imageSize == CGSize(width: 100, height: 200))
+    // A new editor on the turned pixels takes the document back, with no undo history.
+    let restored = makeEditor(e.baseImage)
+    restored.restore(state.document, images: state.images)
+    #expect(restored.editorDocument.snapshot == state.document && !restored.editorDocument.canUndo && restored.assets[asset] != nil)
+    #expect(restored.exportImage()?.width == 50)
+    // A document for another image size is ignored.
+    let other = makeEditor()
+    other.restore(state.document, images: [:])
+    #expect(other.editorDocument.annotations.isEmpty)
+}

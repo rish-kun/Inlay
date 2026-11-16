@@ -19,13 +19,16 @@ public struct EditorActions {
     public var backdropChanged: @MainActor (Backdrop) -> Void
     /// Copies the text / QR code found in an image (Edit ▸ Copy Text).
     public var recognizeText: @MainActor (CGImage) -> Void
+    /// File ▸ Previous / Next Capture (⌘[ / ⌘]) in this editor: `true` steps to the older one.
+    public var stepHistory: @MainActor (EditorWindowController, Bool) -> Void
 
     public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
                 fileName: @escaping @MainActor () -> String = { "Snapline" },
                 addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
                 backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in },
-                recognizeText: @escaping @MainActor (CGImage) -> Void = { _ in }) {
+                recognizeText: @escaping @MainActor (CGImage) -> Void = { _ in },
+                stepHistory: @escaping @MainActor (EditorWindowController, Bool) -> Void = { _, _ in }) {
         self.copy = copy
         self.save = save
         self.saveAs = saveAs
@@ -34,6 +37,7 @@ public struct EditorActions {
         self.addCapture = addCapture
         self.backdropChanged = backdropChanged
         self.recognizeText = recognizeText
+        self.stepHistory = stepHistory
     }
 }
 
@@ -70,7 +74,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The highlighter keeps its own colour, from its own palette.
     public var highlighterColor = RGBAColor.highlighterPalette[0]
 
-    private(set) var baseImage: CGImage
+    public private(set) var baseImage: CGImage
+    /// Rotate or Rasterize replaced the image the editor opened with.
+    public private(set) var baseImageChanged = false
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
@@ -532,6 +538,29 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateInfo()
     }
 
+    /// Brings back a document kept with a capture (Restore Previous Capture), with the images
+    /// its annotations show; before `show()`. A document for another image size is ignored.
+    public func restore(_ snapshot: EditorDocument.Snapshot, images: [UUID: CGImage]) {
+        guard snapshot.imageSize == editorDocument.imageSize, snapshot.scale == scale else { return }
+        for (id, image) in images { assets.insert(image, id: id) }
+        editorDocument = EditorDocument(restoring: snapshot)
+        documentChanged()
+    }
+
+    /// What Restore Previous Capture keeps of this editor: the document (text being typed
+    /// included) and the images its annotations show.
+    public func historyState() -> (document: EditorDocument.Snapshot, images: [UUID: CGImage]) {
+        finishTextEditing()
+        var images: [UUID: CGImage] = [:]
+        for a in editorDocument.annotations {
+            if case .image(let id, _) = a.shape, let img = assets[id] { images[id] = img }
+        }
+        return (editorDocument.snapshot, images)
+    }
+
+    @objc func previousCapture(_ sender: Any?) { actions.stepHistory(self, true) }
+    @objc func nextCapture(_ sender: Any?) { actions.stepHistory(self, false) }
+
     /// The final image: crop plus annotations, at native pixels. The one export boundary (Copy,
     /// Save, Save As, Pin, Copy Text, Esc-copy, drag-out): text still being typed is committed
     /// first, so the image holds what the user sees.
@@ -917,6 +946,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         concealKeys = [:]
         canvas.removeAnnotationLayers()   // built on the old base; rebuilt by the next sync
         baseImage = turned
+        baseImageChanged = true
         canvas.replaceImage(turned)
         assets.rotateAll(clockwise: clockwise)
         return true
@@ -966,6 +996,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         concealKeys = [:]
         canvas.sync(with: editorDocument)   // drops the old layers before the base changes
         baseImage = flat
+        baseImageChanged = true
         canvas.replaceImage(flat)
         assets.purge(keeping: [])
         documentChanged()

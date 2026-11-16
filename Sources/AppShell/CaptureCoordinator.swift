@@ -17,6 +17,10 @@ public final class CaptureCoordinator {
     private let capture: CaptureService
     private let overlay: OverlayController
     private var editors: [ObjectIdentifier: EditorWindowController] = [:]
+    /// Restore Previous Capture's store (set by the app; tests and self-test builds leave it nil,
+    /// so they never keep captures), and which entry each editor shows.
+    var history: CaptureHistory?
+    private var historyIDs: [ObjectIdentifier: String] = [:]
     private var busy = false
     /// For Esc/Return while a scrolling capture runs.
     public var hotkeys: HotkeyCenter?
@@ -273,6 +277,7 @@ public final class CaptureCoordinator {
         #endif
         let plan = AfterCapturePlan.resolve(kind, show: settings.afterCaptureShow, copy: settings.afterCaptureCopy,
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
+        let historyID = history?.add(image, scale: scale)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
             if plan.copy || plan.save {
@@ -282,11 +287,11 @@ public final class CaptureCoordinator {
         }
         switch plan.present {
         case .editor:
-            openEditor(image, scale: scale)
+            openEditor(image, scale: scale, historyID: historyID)
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
                                 actions: ThumbnailActions(
-                                    edit: { [weak self] in self?.openEditor(image, scale: scale) },
+                                    edit: { [weak self] in self?.openEditor(image, scale: scale, historyID: historyID) },
                                     copy: { [pasteboard] in Task { await Output.copy(image, pasteboard: pasteboard); Toast.show("Copied") } },
                                     save: { [weak self] in
                                         guard let self else { return }
@@ -303,6 +308,14 @@ public final class CaptureCoordinator {
 
     @discardableResult
     public func openEditor(_ image: CGImage, scale: CGFloat) -> EditorWindowController {
+        openEditor(image, scale: scale, historyID: nil)
+    }
+
+    /// `historyID`: the Restore Previous Capture entry the editor shows, kept with its document on
+    /// close; `restoring`: that document, brought back.
+    @discardableResult
+    func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
+                    restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil) -> EditorWindowController {
         let actions = EditorActions(
             copy: { [pasteboard] img in Task { await Output.copy(img, pasteboard: pasteboard) } },
             save: { [weak self] img in
@@ -317,7 +330,8 @@ public final class CaptureCoordinator {
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
             },
             backdropChanged: { [weak self] b in self?.settings.lastBackdrop = b },
-            recognizeText: { [weak self] img in Task { await self?.recognize(img) } })
+            recognizeText: { [weak self] img in Task { await self?.recognize(img) } },
+            stepHistory: { [weak self] editor, older in self?.stepHistory(from: editor, older: older) })
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("editor init begin")
         #endif
@@ -327,10 +341,48 @@ public final class CaptureCoordinator {
         defer { FlowTrace.mark("editor show() returned") }
         #endif
         let key = ObjectIdentifier(editor)
-        editor.onClose = { [weak self] in self?.editors[key] = nil }
+        if let (document, images) = restoring { editor.restore(document, images: images) }
+        historyIDs[key] = historyID
+        editor.onClose = { [weak self, weak editor] in
+            guard let self else { return }
+            editors[key] = nil
+            if let id = historyIDs.removeValue(forKey: key), let editor, let history {
+                let state = editor.historyState()
+                history.save(id: id, document: state.document, images: state.images, base: editor.baseImageChanged ? editor.baseImage : nil)
+            }
+        }
         editors[key] = editor
         editor.show()
         return editor
+    }
+
+    // MARK: - Restore Previous Capture
+
+    /// The status menu's Restore Previous Capture: the newest capture in an editor, as last edited.
+    public func restorePreviousCapture() {
+        guard let history else { return }
+        history.load(.newest) { [weak self] entry in self?.open(entry, empty: "No previous capture") }
+    }
+
+    /// ⌘[ / ⌘] in an editor: the capture before or after the one it shows, in its place.
+    private func stepHistory(from editor: EditorWindowController, older: Bool) {
+        guard let history else { return }
+        history.load(.neighbour(of: historyIDs[ObjectIdentifier(editor)], older: older)) { [weak self, weak editor] entry in
+            guard let self else { return }
+            if entry != nil { editor?.close() }   // keeps its document first
+            open(entry, empty: older ? "No earlier capture" : "No later capture")
+        }
+    }
+
+    /// Opens `entry` in an editor, or brings forward the editor already showing it.
+    private func open(_ entry: CaptureHistory.Entry?, empty: String) {
+        guard let entry else { Toast.show(empty); return }
+        if let key = historyIDs.first(where: { $0.value == entry.id })?.key, let open = editors[key] {
+            open.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return
+        }
+        openEditor(entry.image, scale: entry.scale, historyID: entry.id, restoring: entry.document.map { ($0, entry.images) })
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.
