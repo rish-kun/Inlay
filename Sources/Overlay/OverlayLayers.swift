@@ -14,6 +14,9 @@ final class OverlayLayers {
     private let sizeLabel = CALayer()
     let sizeText = GlyphLabel(characters: "0123456789×", font: OverlayLayers.labelFont, color: SLTheme.hudText)
     let loupe = LoupeLayer()
+    /// Hold-Z magnification: the frozen image again, 10× about the pointer, over everything else.
+    private let zoom = CALayer()
+    static let zoomFactor: CGFloat = 10
     private var scale: CGFloat = 1
     /// How the selection is drawn now; restyled only when it changes, not on every drag event.
     private enum Chrome { case none, area, window }
@@ -51,7 +54,11 @@ final class OverlayLayers {
         sizeLabel.addSublayer(sizeText.layer)
         root.addSublayer(sizeLabel)
         root.addSublayer(loupe.layer)
-        for l in [image, border, sizeLabel] + dims + handles { l.actions = Self.noActions }
+        zoom.contentsGravity = .resize
+        zoom.magnificationFilter = .nearest
+        zoom.isHidden = true
+        root.addSublayer(zoom)
+        for l in [image, border, sizeLabel, zoom] + dims + handles { l.actions = Self.noActions }
         self.scale = scale
         sizeText.setScale(scale)
         loupe.setScale(scale)
@@ -59,17 +66,30 @@ final class OverlayLayers {
 
     private static let noActions: [String: any CAAction] = [
         "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(),
-        "hidden": NSNull(), "borderColor": NSNull(), "backgroundColor": NSNull(),
+        "hidden": NSNull(), "borderColor": NSNull(), "backgroundColor": NSNull(), "contentsRect": NSNull(),
     ]
 
     func setFrozen(_ img: CGImage?, bounds: CGRect, scale: CGFloat) {
         image.frame = bounds
         image.contents = img
+        zoom.frame = bounds
+        zoom.contents = img
+        if img == nil { zoom.isHidden = true }
         loupe.setImage(img)
         guard img != nil else { return }   // released: keep the scale and glyphs for next time
         self.scale = scale
         sizeText.setScale(scale)
         loupe.setScale(scale)
+    }
+
+    /// Shows the frozen image `zoomFactor`× about `cursor` (local points) over the whole display, or hides it (nil).
+    func setZoom(cursor: CGPoint?, bounds: CGRect) {
+        guard let cursor else {
+            if !zoom.isHidden { zoom.isHidden = true }
+            return
+        }
+        zoom.contentsRect = OverlayGeometry.zoomContentsRect(cursor: cursor, bounds: bounds, factor: Self.zoomFactor)
+        if zoom.isHidden { zoom.isHidden = false }
     }
 
     /// `selection` in local points. `highlight` styles it as a hovered window instead of an area.

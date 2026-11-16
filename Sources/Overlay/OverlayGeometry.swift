@@ -44,26 +44,55 @@ enum OverlayGeometry {
     /// At the selection's corner nearest `cursor` (the one being dragged), so it reads beside the
     /// pointer: just outside the selection along its edge, else diagonally off the corner, else
     /// inside the corner. It never leaves `bounds` or reaches into the notch band (`safeTop`), and
-    /// takes the first such place clear of `avoid` (the loupe) when there is one.
+    /// takes the first such place clear of `avoid` (the loupe): failing that, one slid along the same
+    /// edge just past it, and only then the other corners.
     static func sizeLabelFrame(selection sel: CGRect, labelSize s: CGSize, bounds full: CGRect, safeTop: CGFloat = 0,
                                cursor c: CGPoint, avoid: CGRect? = nil) -> CGRect {
         let gap: CGFloat = 4
         let b = CGRect(x: full.minX, y: full.minY, width: full.width, height: max(s.height, full.height - safeTop))
         let right = abs(c.x - sel.maxX) <= abs(c.x - sel.minX)
         let top = abs(c.y - sel.maxY) < abs(c.y - sel.minY)
-        let along = right ? sel.maxX - s.width : sel.minX              // under/over the edge, flush with the corner
-        let beside = right ? sel.maxX + gap : sel.minX - gap - s.width  // diagonally off the corner
-        let outside = top ? sel.maxY + gap : sel.minY - gap - s.height
-        let inside = top ? sel.maxY - gap - s.height : sel.minY + gap
-        let places = [(along, outside), (beside, outside), (along, inside), (beside, inside)]
-            .map { CGRect(origin: CGPoint(x: $0.0, y: $0.1), size: s) }
-        let fits = places.filter { b.contains($0) }
-        if let clear = fits.first(where: { p in avoid.map { !p.intersects($0) } ?? true }) { return clear }
-        if let first = fits.first { return first }
+        func places(right: Bool, top: Bool) -> [CGRect] {
+            let along = right ? sel.maxX - s.width : sel.minX              // under/over the edge, flush with the corner
+            let beside = right ? sel.maxX + gap : sel.minX - gap - s.width  // diagonally off the corner
+            let outside = top ? sel.maxY + gap : sel.minY - gap - s.height
+            let inside = top ? sel.maxY - gap - s.height : sel.minY + gap
+            return [(along, outside), (beside, outside), (along, inside), (beside, inside)]
+                .map { CGRect(origin: CGPoint(x: $0.0, y: $0.1), size: s) }
+        }
+        let near = places(right: right, top: top).filter { b.contains($0) }
+        let clearOf = { (p: CGRect) in avoid.map { !p.intersects($0) } ?? true }
+        if let clear = near.first(where: clearOf) { return clear }
+        if let a = avoid {
+            let slid = near.map { CGRect(x: right ? a.minX - gap - s.width : a.maxX + gap, y: $0.minY, width: s.width, height: s.height) }
+            if let clear = slid.first(where: { b.contains($0) && clearOf($0) && $0.minX < sel.maxX && $0.maxX > sel.minX }) { return clear }
+            let others = [(!right, top), (right, !top), (!right, !top)].flatMap { places(right: $0.0, top: $0.1) }
+            if let clear = others.first(where: { b.contains($0) && clearOf($0) }) { return clear }
+        }
+        if let first = near.first { return first }
         // Nothing fits as is (a selection filling the screen's edge): pull the inside place onto the screen.
-        let r = places[2]
+        let r = places(right: right, top: top)[2]
         return CGRect(x: min(max(r.minX, b.minX), b.maxX - s.width), y: min(max(r.minY, b.minY), b.maxY - s.height),
                       width: s.width, height: s.height)
+    }
+
+    /// The frozen image's `contentsRect` (unit space, bottom-left origin) for a `factor`× zoom of the
+    /// whole display about `cursor`: the pixel under the pointer stays under it.
+    static func zoomContentsRect(cursor c: CGPoint, bounds b: CGRect, factor f: CGFloat) -> CGRect {
+        let ux = min(max((c.x - b.minX) / b.width, 0), 1), uy = min(max((c.y - b.minY) / b.height, 0), 1)
+        let side = 1 / f
+        return CGRect(x: ux * (1 - side), y: uy * (1 - side), width: side, height: side)
+    }
+
+    /// The unit move for a nudge key: the arrows, and W/A/S/D by their place on the keyboard.
+    static func nudgeDirection(keyCode: UInt16) -> CGVector? {
+        switch keyCode {
+        case 123, 0: CGVector(dx: -1, dy: 0)   // ←, A
+        case 124, 2: CGVector(dx: 1, dy: 0)    // →, D
+        case 125, 1: CGVector(dx: 0, dy: -1)   // ↓, S
+        case 126, 13: CGVector(dx: 0, dy: 1)   // ↑, W
+        default: nil
+        }
     }
 
     /// `p` (display-local points, y up) in global CoreGraphics points (y down from the primary display's top).

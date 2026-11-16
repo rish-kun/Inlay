@@ -512,9 +512,98 @@ extension AppDelegate {
                 lines.append(String(format: "overlay-latency-ms=%.1f", overlay.lastLatencyMs ?? -1))
                 try? await Task.sleep(for: .milliseconds(200))
             }
+            if let overlay { lines += await Self.overlayKeyChecks(overlay) }
             print(lines.joined(separator: "\n"))
             exit(0)
         }
+    }
+
+    /// The overlay's keys and modifiers, driven through its injection hooks (no posted events, and
+    /// in this build ⌘ precision never moves the real pointer). One PASS/FAIL line per check.
+    static func overlayKeyChecks(_ overlay: OverlayController) async -> [String] {
+        var lines: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            lines.append("overlay-keys \(ok ? "PASS" : "FAIL") \(name)\(ok ? "" : ": " + detail())")
+        }
+        func near(_ a: CGRect?, _ b: CGRect) -> Bool {
+            guard let a else { return false }
+            return abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01 && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
+        }
+        // Area mode: loupe toggle, zoom, Space-move mid-drag, nudges, Shift square, ⌘ precision.
+        var run = Task { await overlay.run(mode: .area, showsCursor: false, triggeredAt: .now) }
+        try? await Task.sleep(for: .milliseconds(400))
+        overlay.injectForSelfTest(kind: 0, at: CGPoint(x: 500, y: 400))
+        overlay.injectKeyForSelfTest(37)
+        check("L hides the loupe", overlay.stateForSelfTest.contains("loupe=false"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(37)
+        check("L shows it again", overlay.stateForSelfTest.contains("loupe=true"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(6)
+        overlay.injectForSelfTest(kind: 0, at: CGPoint(x: 520, y: 410))
+        check("Z held zooms", overlay.stateForSelfTest.contains("zoomed=true"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(6, up: true)
+        check("Z released unzooms", overlay.stateForSelfTest.contains("zoomed=false"), overlay.stateForSelfTest)
+        overlay.injectForSelfTest(kind: 1, at: CGPoint(x: 600, y: 500))
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 700, y: 450))
+        check("drag selects", near(overlay.selectionForSelfTest, CGRect(x: 600, y: 450, width: 100, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectKeyForSelfTest(49)
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 750, y: 480))
+        check("Space mid-drag moves", near(overlay.selectionForSelfTest, CGRect(x: 650, y: 480, width: 100, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
+        check("Space mid-drag keeps area mode", overlay.stateForSelfTest.contains("mode=area"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(49, up: true)
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 770, y: 480))
+        check("Space released resizes", near(overlay.selectionForSelfTest, CGRect(x: 650, y: 480, width: 120, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectKeyForSelfTest(124, flags: .option)
+        overlay.injectKeyForSelfTest(2)
+        check("⌥→ then D nudge 11 pt", near(overlay.selectionForSelfTest, CGRect(x: 661, y: 480, width: 120, height: 50)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectKeyForSelfTest(13, flags: .shift)
+        check("⇧W grows by 1 pt", near(overlay.selectionForSelfTest, CGRect(x: 661, y: 480, width: 120, height: 51)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectForSelfTest(kind: 3, at: CGPoint(x: 770, y: 480))   // ends the run: an area result
+        _ = await run.value
+        try? await Task.sleep(for: .milliseconds(300))
+
+        run = Task { await overlay.run(mode: .area, showsCursor: false, triggeredAt: .now) }
+        try? await Task.sleep(for: .milliseconds(400))
+        overlay.injectForSelfTest(kind: 0, at: CGPoint(x: 400, y: 400))
+        overlay.injectForSelfTest(kind: 1, at: CGPoint(x: 400, y: 400))
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 500, y: 460))
+        overlay.injectFlagsForSelfTest(.shift)
+        check("Shift squares at once", near(overlay.selectionForSelfTest, CGRect(x: 400, y: 400, width: 100, height: 100)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectFlagsForSelfTest([])
+        check("Shift up unsquares", near(overlay.selectionForSelfTest, CGRect(x: 400, y: 400, width: 100, height: 60)), "\(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectFlagsForSelfTest(.command)
+        overlay.injectForSelfTest(kind: 2, at: CGPoint(x: 540, y: 460))
+        check("⌘ moves at a quarter speed", overlay.pointerForSelfTest == CGPoint(x: 510, y: 460)
+              && near(overlay.selectionForSelfTest, CGRect(x: 400, y: 400, width: 110, height: 60)),
+              "pointer \(String(describing: overlay.pointerForSelfTest)) selection \(String(describing: overlay.selectionForSelfTest))")
+        overlay.injectFlagsForSelfTest([])
+        check("⌘ up: full speed", overlay.stateForSelfTest.contains("precision=false"), overlay.stateForSelfTest)
+        overlay.injectKeyForSelfTest(53)
+        _ = await run.value
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Space with a still pointer: window mode hit-tests where the pointer is, at once.
+        run = Task { await overlay.run(mode: .area, showsCursor: false, triggeredAt: .now) }
+        try? await Task.sleep(for: .milliseconds(400))
+        let display = DisplayInfo.containingMouse()
+        let local = CGPoint(x: display.appKitFrame.width / 2, y: display.appKitFrame.height / 2)
+        overlay.injectForSelfTest(kind: 0, at: local)
+        overlay.injectKeyForSelfTest(49)
+        let cg = CGPoint(x: display.appKitFrame.minX + local.x, y: DisplayInfo.primaryHeight - (display.appKitFrame.minY + local.y))
+        let expected = WindowHitTester.window(at: cg, in: WindowHitTester.candidates(), excludingPID: getpid())?.id
+        check("Space then still pointer: window mode", overlay.stateForSelfTest.contains("mode=window"), overlay.stateForSelfTest)
+        check("highlight without a move", overlay.hoveredWindowForSelfTest == expected,
+              "hovered \(String(describing: overlay.hoveredWindowForSelfTest)) expected \(String(describing: expected))")
+        if expected != nil {
+            overlay.injectKeyForSelfTest(36)
+            let result = await run.value
+            if case .window(let id) = result { check("Return captures that window", id == expected, "got \(id)") }
+            else { check("Return captures that window", false, "\(result)") }
+        } else {
+            lines.append("overlay-keys SKIP Return: no window under the screen's centre")
+            overlay.cancel()
+            _ = await run.value
+        }
+        return lines
     }
 }
 

@@ -149,3 +149,30 @@ private func dragged(_ m: inout SelectionModel, _ a: CGPoint, _ b: CGPoint, shif
     for _ in 0..<40 { m.nudge(dx: step, dy: 0, resize: false) }
     #expect(m.rect?.maxX == 500 && m.rect?.width == 100)
 }
+
+// Round 8: with ⌘ held the pointer's effective position moves at a quarter of the device's speed.
+@Test func precisionPointerSlowsMovementWhileEngaged() {
+    let b = CGRect(x: 0, y: 0, width: 500, height: 400)
+    var p = PrecisionPointer()
+    #expect(p.track(CGPoint(x: 100, y: 100), delta: CGVector(dx: 8, dy: 4), bounds: b) == CGPoint(x: 100, y: 100))   // off: as is
+    p.engage(at: CGPoint(x: 100, y: 100))
+    #expect(p.isEngaged)
+    // The event's own position is ignored (the cursor warps); only the device's delta counts.
+    #expect(p.track(CGPoint(x: 140, y: 60), delta: CGVector(dx: 40, dy: -40), bounds: b) == CGPoint(x: 110, y: 90))
+    #expect(p.track(CGPoint(x: 112, y: 90), delta: CGVector(dx: 2, dy: 0), bounds: b) == CGPoint(x: 110.5, y: 90))
+    #expect(p.track(.zero, delta: CGVector(dx: -10_000, dy: 10_000), bounds: b) == CGPoint(x: 0, y: 400))         // held on the display
+    p.release()
+    #expect(!p.isEngaged)
+    #expect(p.track(CGPoint(x: 7, y: 9), delta: CGVector(dx: 3, dy: 3), bounds: b) == CGPoint(x: 7, y: 9))
+}
+
+// Shift while creating keeps the selection square, whichever way the drag goes, within the display.
+@Test func shiftDragIsSquareInEveryDirection() {
+    let b = CGRect(x: 0, y: 0, width: 500, height: 400)
+    for (to, side) in [(CGPoint(x: 260, y: 230), 60.0), (CGPoint(x: 120, y: 190), 80.0), (CGPoint(x: 600, y: 200), 200.0)] as [(CGPoint, CGFloat)] {
+        var m = SelectionModel(bounds: b)
+        m.mouseDown(at: CGPoint(x: 200, y: 200)); m.mouseDragged(to: to, shift: true)
+        #expect(m.rect?.width == side && m.rect?.height == side, "to \(to): \(String(describing: m.rect))")
+        #expect(b.contains(m.rect!))
+    }
+}

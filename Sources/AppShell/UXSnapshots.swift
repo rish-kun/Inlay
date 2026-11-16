@@ -180,12 +180,17 @@ extension AppDelegate {
                 }
             }
             ThumbnailPanel.dismiss()
-            // The selection overlay (dims, size label, loupe) over a mock image, in its own window.
-            let overlay = OverlayController.mockWindow(image: Self.mockUI(width: 1686, height: 970), scale: scale, on: screen)
-            try? await Task.sleep(for: .milliseconds(400))
-            note("overlay frame=\(overlay.frame)")
-            if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true, showsCursor: false) { write(o, "overlay.png") }
-            overlay.close()
+            // The selection overlay (dims, size label, loupe) over a mock image, in its own window:
+            // a drag, the pointer before a drag, window mode, a selection at the screen's corner, Z held.
+            let overlayMock = Self.mockUI(width: 1686, height: 970)
+            for scene in OverlayController.MockScene.allCases {
+                let overlay = OverlayController.mockWindow(image: overlayMock, scale: scale, on: screen, scene: scene)
+                try? await Task.sleep(for: .milliseconds(400))
+                let name = scene == .drag ? "overlay.png" : "overlay-\(scene.rawValue).png"
+                note("\(name) frame=\(overlay.frame)")
+                if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true, showsCursor: false) { write(o, name) }
+                overlay.close()
+            }
             try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
             exit(0)
         }

@@ -148,3 +148,43 @@ import Imaging
     #expect(xs.first == 8.25 && xs.last == 112.25)
     #expect(OverlayGeometry.loupeGridLines(side: 120, cells: 15, scale: 1).first == 8.5)
 }
+
+// Round 8: holding Z zooms the whole frozen screen 10× about the pointer: the pixel under it stays under it.
+@Test func zoomKeepsThePixelUnderThePointer() {
+    let b = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    for c in [CGPoint(x: 0, y: 0), CGPoint(x: 1000, y: 800), CGPoint(x: 250, y: 600), CGPoint(x: 500, y: 400)] {
+        let r = OverlayGeometry.zoomContentsRect(cursor: c, bounds: b, factor: 10)
+        #expect(abs(r.width - 0.1) < 1e-9 && abs(r.height - 0.1) < 1e-9)
+        #expect(r.minX >= 0 && r.maxX <= 1 + 1e-9 && r.minY >= 0 && r.maxY <= 1 + 1e-9)
+        // Where the pointer is on screen (unit space), the zoom shows the image's same spot.
+        let u = CGPoint(x: c.x / b.width, y: c.y / b.height)
+        #expect(abs(r.minX + u.x * r.width - u.x) < 1e-9 && abs(r.minY + u.y * r.height - u.y) < 1e-9)
+    }
+    // A pointer just off the display (a stale position) is held to its edge.
+    #expect(OverlayGeometry.zoomContentsRect(cursor: CGPoint(x: -50, y: 900), bounds: b, factor: 10).origin == CGPoint(x: 0, y: 0.9))
+}
+
+// Round 8: arrows and W/A/S/D nudge; other keys don't.
+@Test func nudgeKeysMapToDirections() {
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 123) == CGVector(dx: -1, dy: 0))   // ←
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 124) == CGVector(dx: 1, dy: 0))    // →
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 125) == CGVector(dx: 0, dy: -1))   // ↓
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 126) == CGVector(dx: 0, dy: 1))    // ↑
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 0) == CGVector(dx: -1, dy: 0))     // A
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 2) == CGVector(dx: 1, dy: 0))      // D
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 1) == CGVector(dx: 0, dy: -1))     // S
+    #expect(OverlayGeometry.nudgeDirection(keyCode: 13) == CGVector(dx: 0, dy: 1))     // W
+    for code: UInt16 in [6, 37, 49, 53, 36] { #expect(OverlayGeometry.nudgeDirection(keyCode: code) == nil) }
+}
+
+// A whole-screen selection dragged at a corner: the label slides along the edge just past the loupe.
+@Test func sizeLabelMovesToAnotherCornerWhenTheLoupeCoversItsOwn() {
+    let b = CGRect(x: 0, y: 0, width: 1000, height: 800), s = CGSize(width: 80, height: 18)
+    let c = CGPoint(x: 0, y: 0)
+    let loupe = OverlayGeometry.loupeFrame(cursor: c, size: CGSize(width: 120, height: 140), bounds: b, safeTop: 0)
+    let f = OverlayGeometry.sizeLabelFrame(selection: b, labelSize: s, bounds: b, cursor: c, avoid: loupe)
+    #expect(b.contains(f) && !f.intersects(loupe))
+    #expect(f.minY == 4 && f.minX == loupe.maxX + 4)
+    // Without a loupe it stays at the dragged corner.
+    #expect(OverlayGeometry.sizeLabelFrame(selection: b, labelSize: s, bounds: b, cursor: c).origin == CGPoint(x: 0, y: 4))
+}

@@ -1,13 +1,15 @@
 import AppKit
 
-/// Input from an overlay panel, in display-local points.
+/// Input from an overlay panel, in display-local points. `delta` is the device's own movement
+/// (y up), which the cursor warps of ⌘ precision mode don't add to.
 enum OverlayInput {
     case down(CGPoint)
-    case dragged(CGPoint, shift: Bool)
+    case dragged(CGPoint, shift: Bool, delta: CGVector)
     case up(CGPoint)
-    case moved(CGPoint)
+    case moved(CGPoint, delta: CGVector)
     case key(code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool)
     case keyUp(code: UInt16)
+    case flags(NSEvent.ModifierFlags)
 }
 
 /// A borderless, non-activating, full-screen panel: focus never leaves the user's app.
@@ -38,6 +40,8 @@ final class OverlayPanel: NSPanel {
 @MainActor
 final class OverlayView: NSView {
     var onInput: ((OverlayInput) -> Void)?
+    /// The pointer over this panel: the overlay sets it per mode.
+    var cursor: NSCursor = NSCursor.crosshair
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -62,14 +66,20 @@ final class OverlayView: NSView {
         super.updateTrackingAreas()
     }
 
-    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func cursorUpdate(with event: NSEvent) { cursor.set() }
 
     private func local(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
 
     override func mouseDown(with e: NSEvent) { onInput?(.down(local(e))) }
-    override func mouseDragged(with e: NSEvent) { onInput?(.dragged(local(e), shift: e.modifierFlags.contains(.shift))) }
+    override func mouseDragged(with e: NSEvent) {
+        onInput?(.dragged(local(e), shift: e.modifierFlags.contains(.shift), delta: CGVector(dx: e.deltaX, dy: -e.deltaY)))
+    }
     override func mouseUp(with e: NSEvent) { onInput?(.up(local(e))) }
-    override func mouseMoved(with e: NSEvent) { onInput?(.moved(local(e))) }
+    override func mouseMoved(with e: NSEvent) { onInput?(.moved(local(e), delta: CGVector(dx: e.deltaX, dy: -e.deltaY))) }
+    override func flagsChanged(with e: NSEvent) {
+        guard Self.isRealKeyboardEvent(e) else { return }
+        onInput?(.flags(e.modifierFlags.intersection([.shift, .command, .option])))
+    }
 
     override func keyDown(with e: NSEvent) {
         guard Self.isRealKeyboardEvent(e) else { return }

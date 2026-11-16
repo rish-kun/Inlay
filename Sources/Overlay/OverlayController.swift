@@ -2,6 +2,7 @@ import AppKit
 import Capture
 import Imaging
 import os
+import SnaplineUI
 
 public enum OverlayMode: Sendable { case area, window }
 
@@ -26,6 +27,9 @@ public final class OverlayController {
     /// Reads the pixel under the pointer for the loupe's hex label.
     private let probe = PixelProbe()
 
+    /// The loupe is shown (L toggles it); kept for the app's life, not saved.
+    private static var loupeOn = true
+
     /// Latency of the most recent run, hotkey → frozen overlay committed (ms).
     public private(set) var lastLatencyMs: Double?
 
@@ -42,6 +46,15 @@ public final class OverlayController {
         var lastPoint: CGPoint?
         /// A mouse button is down (Space then moves the selection rather than switching modes).
         var buttonDown = false
+        /// Shift is held: a new selection stays square.
+        var shift = false
+        /// ⌘ is held: the pointer moves at reduced speed.
+        var precision = PrecisionPointer()
+        /// Z is held: the frozen screen is shown magnified about the pointer.
+        var zoomed = false
+        #if SNAPLINE_SELFTEST
+        var injectedLast: CGPoint?
+        #endif
         let primaryHeight: CGFloat
         let presentsBeneath: Bool
 
@@ -91,14 +104,30 @@ public final class OverlayController {
     /// Self-test: feeds pointer input to the active display as if the user moved/dragged.
     /// `kind` 0 = move, 1 = down, 2 = drag, 3 = up; `p` in the display's local points.
     public func injectForSelfTest(kind: Int, at p: CGPoint) {
-        guard let id = session?.activeID else { return }
+        guard let s = session, let id = s.activeID else { return }
+        let delta = s.injectedLast.map { CGVector(dx: p.x - $0.x, dy: p.y - $0.y) } ?? .zero
+        s.injectedLast = p
         let input: OverlayInput = switch kind {
         case 1: .down(p)
-        case 2: .dragged(p, shift: false)
+        case 2: .dragged(p, shift: s.shift, delta: delta)
         case 3: .up(p)
-        default: .moved(p)
+        default: .moved(p, delta: delta)
         }
         handle(input, displayID: id)
+    }
+
+    /// Self-test: the modifier keys now held (Shift, ⌘, ⌥), as if pressed or released.
+    public func injectFlagsForSelfTest(_ flags: NSEvent.ModifierFlags) {
+        guard let id = session?.activeID else { return }
+        handle(.flags(flags), displayID: id)
+    }
+
+    /// Self-test: the active display's selection (local points), the pointer the overlay acts on, and the state of its keys.
+    public var selectionForSelfTest: CGRect? { session.flatMap { s in s.activeID.flatMap { s.screens[$0]?.selection.rect } } }
+    public var pointerForSelfTest: CGPoint? { session?.lastPoint }
+    public var stateForSelfTest: String {
+        guard let s = session else { return "no run" }
+        return "mode=\(s.mode) zoomed=\(s.zoomed) loupe=\(Self.loupeOn) precision=\(s.precision.isEngaged)"
     }
 
     /// Self-test: a key going down (`up` false) or up on the active display, as if typed.
@@ -155,6 +184,7 @@ public final class OverlayController {
             }
         }
         entry.layers.setFrozen(cap.image, bounds: screen.bounds, scale: cap.display.scale)
+        entry.layers.setZoom(cursor: nil, bounds: screen.bounds)
         refresh(cap.display.id, in: s)
         entry.layers.loupe.isHidden = true
         CATransaction.commit()
@@ -166,10 +196,10 @@ public final class OverlayController {
         if makeKey {
             entry.panel.makeKey()
             s.activeID = cap.display.id
-            NSCursor.crosshair.set()
+            setCursor(in: s)
             let mouse = NSEvent.mouseLocation
             let local = CGPoint(x: mouse.x - cap.display.appKitFrame.minX, y: mouse.y - cap.display.appKitFrame.minY)
-            handle(.moved(local), displayID: cap.display.id)
+            handle(.moved(local, delta: .zero), displayID: cap.display.id)
         }
     }
 
@@ -184,8 +214,9 @@ public final class OverlayController {
         }
         #endif
         switch input {
-        case .moved(let p):
+        case .moved(let raw, let delta):
             focus(id, in: s)
+            let p = pointer(raw, delta: delta, on: id, in: s)
             s.lastPoint = p
             if s.mode == .window { hover(p, on: id, in: s) }
             moveLoupe(to: p, on: id, in: s)
@@ -200,12 +231,15 @@ public final class OverlayController {
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: p)
             }
-        case .dragged(let p, let shift):
+        case .dragged(let raw, let shift, let delta):
+            let p = pointer(raw, delta: delta, on: id, in: s)
+            s.shift = shift
             if s.mode == .window, let start = s.windowDownPoint, hypot(p.x - start.x, p.y - start.y) > SelectionModel.minimumDrag {
                 // Dragging in window mode starts an area selection instead.
                 s.mode = .area
                 s.hovered = nil
                 s.windowDownPoint = nil
+                setCursor(in: s)
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: start)
             }
@@ -216,7 +250,9 @@ public final class OverlayController {
             refresh(id, in: s)
             moveLoupe(to: p, on: id, in: s)
             CATransaction.commit()
-        case .up(let p):
+        case .up(let raw):
+            // While ⌘ slows the pointer, the release lands where the slowed pointer is.
+            let p = s.precision.point ?? raw
             s.buttonDown = false
             s.lastPoint = p
             if s.mode == .window {
@@ -233,7 +269,55 @@ public final class OverlayController {
             if code == 49, let id = s.activeID, s.screens[id]?.selection.isMoving == true, let p = s.lastPoint {
                 s.screens[id]!.selection.endMove(at: p)   // Space released: resizing again
             }
+            if code == 6, s.zoomed, let id = s.activeID {   // Z released: back to the plain screen
+                s.zoomed = false
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                if let screen = s.screens[id] { pool.panels[id]?.layers.setZoom(cursor: nil, bounds: screen.bounds) }
+                if let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) }
+                refresh(id, in: s)
+                CATransaction.commit()
+            }
+        case .flags(let f):
+            modifiers(f, in: s)
         }
+    }
+
+    /// Shift and ⌘ going down or up, without the pointer moving.
+    private func modifiers(_ f: NSEvent.ModifierFlags, in s: Session) {
+        guard let id = s.activeID else { return }
+        if f.contains(.command) != s.precision.isEngaged {
+            if s.precision.isEngaged { s.precision.release() } else if let p = s.lastPoint { s.precision.engage(at: p) }
+        }
+        let shift = f.contains(.shift)
+        guard shift != s.shift else { return }
+        s.shift = shift
+        // Mid-drag, the selection squares (or unsquares) at once rather than on the next move.
+        guard s.mode == .area, s.buttonDown, s.screens[id]?.selection.isDragging == true, let p = s.lastPoint else { return }
+        s.screens[id]!.selection.mouseDragged(to: p, shift: shift)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        refresh(id, in: s)
+        CATransaction.commit()
+    }
+
+    /// The point an event at `raw` acts on: `raw`, or while ⌘ is held the slowed pointer, onto
+    /// which the cursor is moved. No events are posted; warping the cursor creates none.
+    private func pointer(_ raw: CGPoint, delta: CGVector, on id: CGDirectDisplayID, in s: Session) -> CGPoint {
+        guard s.precision.isEngaged, id == s.activeID, let screen = s.screens[id] else { return raw }
+        let p = s.precision.track(raw, delta: delta, bounds: screen.bounds)
+        #if !SNAPLINE_SELFTEST   // self-tests never move the user's pointer
+        // Kept a hair inside the display's far edges, which belong to its neighbours.
+        let inside = CGPoint(x: min(p.x, screen.bounds.maxX - 0.5), y: max(p.y, screen.bounds.minY + 0.5))
+        CGWarpMouseCursorPosition(OverlayGeometry.cgPoint(local: inside, displayFrame: screen.display.appKitFrame, primaryHeight: s.primaryHeight))
+        CGAssociateMouseAndMouseCursorPosition(1)   // no pause in pointer input after the warp
+        #endif
+        return p
+    }
+
+    /// The pointer for the mode: a drawn crosshair for an area, a camera for a window.
+    private func setCursor(in s: Session) {
+        let c = s.mode == .window ? SLCursor.window : SLCursor.crosshair
+        for entry in pool.panels.values { entry.panel.overlayView.cursor = c }
+        c.set()
     }
 
     private func key(_ code: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
@@ -265,19 +349,36 @@ public final class OverlayController {
             }
             setCursor(in: s)
             for other in s.screens.keys { refresh(other, in: s) }
-        case 123, 124, 125, 126:                                         // ← → ↓ ↑
-            // 1 pt, or 10 pt with ⌥; Shift resizes (the right or top edge) instead of moving.
-            let step = SelectionModel.nudgeStep(option: flags.contains(.option))
-            let (dx, dy): (CGFloat, CGFloat) = code == 123 ? (-step, 0) : code == 124 ? (step, 0) : code == 125 ? (0, -step) : (0, step)
-            s.screens[id]?.selection.nudge(dx: dx, dy: dy, resize: flags.contains(.shift))
+        case 37:                                                         // L: loupe on or off
+            guard !isRepeat else { return }
+            Self.loupeOn.toggle()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            if Self.loupeOn, let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) } else { pool.panels[id]?.layers.loupe.isHidden = true }
             refresh(id, in: s)
-        default: break
+            CATransaction.commit()
+        case 6:                                                          // Z held: magnify
+            guard !isRepeat, !s.zoomed, let p = s.lastPoint else { return }
+            s.zoomed = true
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            pool.panels[id]?.layers.loupe.isHidden = true
+            moveLoupe(to: p, on: id, in: s)
+            CATransaction.commit()
+        default:
+            // ← → ↓ ↑ and W A S D: 1 pt, or 10 pt with ⌥; Shift resizes (the right or top edge) instead of moving.
+            guard let d = OverlayGeometry.nudgeDirection(keyCode: code) else { return }
+            let step = SelectionModel.nudgeStep(option: flags.contains(.option))
+            s.screens[id]?.selection.nudge(dx: d.dx * step, dy: d.dy * step, resize: flags.contains(.shift))
+            refresh(id, in: s)
         }
     }
 
     private func focus(_ id: CGDirectDisplayID, in s: Session) {
         guard s.activeID != id, let entry = pool.panels[id] else { return }
-        if let old = s.activeID { pool.panels[old]?.layers.loupe.isHidden = true }
+        if let old = s.activeID {
+            pool.panels[old]?.layers.loupe.isHidden = true
+            pool.panels[old]?.layers.setZoom(cursor: nil, bounds: .zero)
+        }
+        s.precision.release()
         s.activeID = id
         entry.panel.makeKey()
     }
@@ -302,8 +403,16 @@ public final class OverlayController {
         for other in s.screens.keys { refresh(other, in: s) }
     }
 
+    /// The loupe follows the pointer; while Z is held, the magnified screen does instead.
     private func moveLoupe(to p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
+        if s.zoomed {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            entry.layers.setZoom(cursor: p, bounds: screen.bounds)
+            CATransaction.commit()
+            return
+        }
+        guard Self.loupeOn else { return }
         let d = screen.display
         let pixel = CGPoint(x: (p.x * d.scale).rounded(.down), y: ((screen.bounds.height - p.y) * d.scale).rounded(.down))
         let hex = Self.loupeHex(screen.image, at: pixel, probe: probe)
@@ -336,7 +445,7 @@ public final class OverlayController {
             // The size label sits by the corner under the pointer, clear of the loupe beside it.
             let cursor = id == s.activeID ? s.lastPoint : nil
             let safeTop = screen.display.safeTopInset
-            let loupe = cursor.map { OverlayGeometry.loupeFrame(cursor: $0, size: LoupeLayer.size, bounds: screen.bounds, safeTop: safeTop) }
+            let loupe = Self.loupeOn && !s.zoomed ? cursor.map { OverlayGeometry.loupeFrame(cursor: $0, size: LoupeLayer.size, bounds: screen.bounds, safeTop: safeTop) } : nil
             entry.layers.update(bounds: screen.bounds, selection: rect, pixelSize: px, highlight: false,
                                 cursor: cursor, safeTop: safeTop, avoid: loupe)
         }
@@ -371,6 +480,7 @@ public final class OverlayController {
         for entry in pool.panels.values {
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
+            entry.layers.setZoom(cursor: nil, bounds: .zero)   // a held frozen screen shows unmagnified
         }
         s.screens = [:]
         probe.reset()
@@ -408,9 +518,13 @@ public final class OverlayController {
 
 #if SNAPLINE_SELFTEST
 extension OverlayController {
-    /// Self-test (`make uxshots`): the overlay's layers over a drawn mock image, with a
-    /// selection and the loupe up, in a window of their own (never over real screen content).
-    public static func mockWindow(image: CGImage, scale: CGFloat, on screen: NSScreen) -> NSWindow {
+    /// What a `mockWindow` shows: a drag in progress, the pointer before any drag, a window
+    /// highlighted in window mode, a selection dragged into the screen's corner, or Z held.
+    public enum MockScene: String, CaseIterable, Sendable { case drag, idle, window, edge, zoom }
+
+    /// Self-test (`make uxshots`): the overlay's layers over a drawn mock image, in a window of
+    /// their own (never over real screen content), laid out as the live overlay lays them out.
+    public static func mockWindow(image: CGImage, scale: CGFloat, on screen: NSScreen, scene: MockScene = .drag) -> NSWindow {
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         let vf = screen.visibleFrame
         let panel = OverlayPanel(frame: CGRect(x: (vf.midX - size.width / 2).rounded(), y: (vf.midY - size.height / 2).rounded(),
@@ -419,14 +533,36 @@ extension OverlayController {
         let layers = OverlayLayers(root: panel.overlayView.layer!, scale: scale)
         let bounds = CGRect(origin: .zero, size: size)
         let display = DisplayInfo(id: 0, appKitFrame: bounds, scale: scale, safeTopInset: 0)
-        let sel = CGRect(x: size.width * 0.2, y: size.height * 0.35, width: size.width * 0.43, height: size.height * 0.4)
-        let cursor = CGPoint(x: sel.maxX, y: sel.minY)
-        let pixel = CGPoint(x: (cursor.x * scale).rounded(.down), y: ((size.height - cursor.y) * scale).rounded(.down))
+        var sel: CGRect?, cursor: CGPoint, highlight = false
+        switch scene {
+        case .drag:
+            let r = CGRect(x: size.width * 0.2, y: size.height * 0.35, width: size.width * 0.43, height: size.height * 0.4)
+            sel = r; cursor = CGPoint(x: r.maxX, y: r.minY)
+        case .idle:
+            cursor = CGPoint(x: size.width * 0.27, y: size.height * 0.12)    // the blue button's edge
+        case .window:
+            sel = CGRect(x: size.width * 0.22, y: 0, width: size.width * 0.78, height: size.height); highlight = true
+            cursor = CGPoint(x: size.width * 0.55, y: size.height * 0.6)
+        case .edge:
+            let r = CGRect(x: size.width * 0.55, y: 0, width: size.width * 0.45, height: size.height * 0.3)
+            sel = r; cursor = CGPoint(x: r.maxX, y: r.minY)
+        case .zoom:
+            cursor = CGPoint(x: size.width * 0.538, y: size.height * 0.105)  // the blue button's rounded corner
+        }
+        let pixel = CGPoint(x: (min(cursor.x, size.width - 1) * scale).rounded(.down),
+                            y: ((size.height - max(cursor.y, 0.5)) * scale).rounded(.down))
+        let loupe = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layers.setFrozen(image, bounds: bounds, scale: scale)
-        layers.update(bounds: bounds, selection: sel, pixelSize: ScreenGeometry.pixelRect(forLocal: sel, in: display).size, highlight: false)
-        layers.loupe.frame = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
-        layers.loupe.show(pixel: pixel, hex: loupeHex(image, at: pixel, probe: PixelProbe()))
+        let px = highlight ? nil : sel.map { ScreenGeometry.pixelRect(forLocal: $0, in: display).size }
+        layers.update(bounds: bounds, selection: sel, pixelSize: px, highlight: highlight, cursor: cursor, avoid: loupe)
+        if scene == .zoom {
+            layers.loupe.isHidden = true
+            layers.setZoom(cursor: cursor, bounds: bounds)
+        } else {
+            layers.loupe.frame = loupe
+            layers.loupe.show(pixel: pixel, hex: loupeHex(image, at: pixel, probe: PixelProbe()))
+        }
         CATransaction.commit()
         panel.orderFrontRegardless()
         return panel
