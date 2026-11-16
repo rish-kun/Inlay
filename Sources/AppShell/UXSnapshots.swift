@@ -46,10 +46,11 @@ extension AppDelegate {
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
                          ("backdrop-select-small", 320, 180), ("zoomed-actual", 1686, 970), ("zoomed-minimum", 1686, 970),
-                         ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970)]
+                         ("backdrop-600", 1686, 970), ("dark-toolbar", 1686, 970), ("dark-narrow", 1686, 970), ("dark-backdrop", 1686, 970),
+                         ("blur", 1686, 970), ("blur-minimum", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
-                                         "dark-backdrop": .backdrop]
+                                         "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur]
             for (name, w, h) in cases + extra {
                 let img = Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)

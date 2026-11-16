@@ -9,7 +9,7 @@ public enum SLIcon: CaseIterable, Sendable {
     case chevronDown, chevronUpDown, check, menuBar
     case ruler, backdrop, magnifier, addCapture, blur, highlighter, spotlight, counter, pasteImage, ocr
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
-    case pixelate, erase, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
+    case pixelate, erase, blurText, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
     case more, returnKey
 
     private static let grid: CGFloat = 20
@@ -232,6 +232,15 @@ public enum SLIcon: CaseIterable, Sendable {
             let t = CGAffineTransform(translationX: 10, y: 9).rotated(by: -.pi / 4).translatedBy(x: -10, y: -10.25)
             s.addPath(m, transform: t)
             line([(3, 17.5), (17, 17.5)])
+        case .blurText:
+            // Lines of text with a small drop (the blur icon) over the middle word.
+            line([(3, 4.5), (17, 4.5)]); line([(3, 10), (6, 10)]); line([(14, 10), (17, 10)]); line([(3, 15.5), (12, 15.5)])
+            let d = CGMutablePath()
+            d.move(to: CGPoint(x: 10, y: 2.5))
+            d.addLine(to: CGPoint(x: 14.33, y: 10))
+            d.addArc(center: CGPoint(x: 10, y: 12.5), radius: 5, startAngle: -.pi / 6, endAngle: .pi * 7 / 6, clockwise: false)
+            d.closeSubpath()
+            s.addPath(d, transform: CGAffineTransform(translationX: 10, y: 6.1).scaledBy(x: 0.5, y: 0.5).translatedBy(x: -10, y: -2.5))
         case .pixelateText:
             line([(3, 4.5), (17, 4.5)]); line([(3, 15.5), (12, 15.5)])
             for x in 0..<4 { f.addRect(CGRect(x: 3 + CGFloat(x) * 3.6, y: CGFloat(x % 2 == 0 ? 7.6 : 9.4), width: 3.4, height: 3.4)) }

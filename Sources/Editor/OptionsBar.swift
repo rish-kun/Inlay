@@ -22,9 +22,11 @@ final class OptionsBar: NSView {
                                            .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
     let spotlightShape = SLSegmentedBar(items: [.init(icon: .shapeRect, toolTip: "Rectangle"), .init(icon: .shapeOval, toolTip: "Oval")],
                                         mode: .selectOne)
-    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .pixelate, toolTip: "Pixelate"),
-                                             .init(icon: .erase, toolTip: "Erase"), .init(icon: .pixelateText, toolTip: "Pixelate Text"),
-                                             .init(icon: .eraseText, toolTip: "Erase Text")], mode: .selectOne)
+    /// In `ConcealMode.allCases` order.
+    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .blurText, toolTip: "Blur Text"),
+                                             .init(icon: .pixelate, toolTip: "Pixelate"), .init(icon: .pixelateText, toolTip: "Pixelate Text"),
+                                             .init(icon: .erase, toolTip: "Erase"), .init(icon: .eraseText, toolTip: "Erase Text")],
+                                     mode: .selectOne)
     let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P)"), .init(icon: .unitsPt, toolTip: "Points (P)")],
                                     mode: .selectOne)
     /// The ruler's units changed (true: points).

@@ -29,7 +29,7 @@ public enum Conceal {
         let r = rect.integral.intersection(imageRect)
         guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
         let strength = min(max(a.style.sizeStep, 0), 7)
-        let margin = CGFloat(mode == .blur ? kernel(strength: strength, scale: scale) : 1)
+        let margin = CGFloat(mode.blurs ? kernel(strength: strength, scale: scale) : 1)
         let src = r.insetBy(dx: -margin, dy: -margin).intersection(imageRect)
         let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         // Only what actually reaches into the source area matters.
@@ -39,7 +39,8 @@ public enum Conceal {
         let local = CGRect(x: r.minX - src.minX, y: r.minY - src.minY, width: r.width, height: r.height)
         let localRegions = regions.map { $0.intersection(r).offsetBy(dx: -src.minX, dy: -src.minY) }.filter { !$0.isNull && $0.width >= 1 && $0.height >= 1 }
         switch mode {
-        case .blur: blur(source, rect: local, kernel: kernel(strength: strength, scale: scale), into: out)
+        case .blur: blur(source, rect: local, regions: [local], kernel: kernel(strength: strength, scale: scale), into: out)
+        case .blurText: blur(source, rect: local, regions: localRegions, kernel: kernel(strength: strength, scale: scale), into: out)
         case .pixelate: pixelate(source, rect: local, regions: [local], block: block(strength: strength, scale: scale), into: out)
         case .erase: erase(source, rect: local, regions: [local], into: out)
         case .pixelateText: pixelate(source, rect: local, regions: localRegions, block: block(strength: strength, scale: scale), into: out)
@@ -54,8 +55,9 @@ public enum Conceal {
 
     // MARK: Modes
 
-    /// Two tent-convolution passes over the source (rect plus margin), then cropped to `rect`.
-    static func blur(_ source: PixelBuffer, rect: CGRect, kernel k: Int, into out: PixelBuffer) {
+    /// Two tent-convolution passes over the source (rect plus margin), then each region copied
+    /// out. Pixels outside the regions stay transparent.
+    static func blur(_ source: PixelBuffer, rect: CGRect, regions: [CGRect], kernel k: Int, into out: PixelBuffer) {
         guard let tmp = PixelBuffer(width: source.width, height: source.height, space: source.ctx.colorSpace!) else { return }
         var va = source.vImage, vb = tmp.vImage
         let k32 = UInt32(k)
@@ -65,7 +67,9 @@ public enum Conceal {
         let scratch = tempSize > 0 ? VMBuffer(size: tempSize) : nil
         vImageTentConvolve_ARGB8888(&va, &vb, scratch?.pointer, 0, 0, k32, k32, nil, flags)
         vImageTentConvolve_ARGB8888(&vb, &va, scratch?.pointer, 0, 0, k32, k32, nil, flags)
-        out.copy(from: source, rect: rect)
+        for region in regions {
+            out.copy(from: source, rect: region.integral, to: CGPoint(x: region.integral.minX - rect.minX, y: region.integral.minY - rect.minY))
+        }
     }
 
     /// Blocks of `block` px aligned to each region's top-left, each the exact mean of its
@@ -190,11 +194,14 @@ final class PixelBuffer {
         pointer[i] = p[0]; pointer[i + 1] = p[1]; pointer[i + 2] = p[2]; pointer[i + 3] = p[3]
     }
 
-    /// Copies `rect` of `source` into this buffer's top-left.
-    func copy(from source: PixelBuffer, rect: CGRect) {
-        for y in 0..<min(height, Int(rect.height)) {
-            let src = source.pointer + (Int(rect.minY) + y) * source.rowBytes + Int(rect.minX) * 4
-            (pointer + y * rowBytes).update(from: src, count: min(width, Int(rect.width)) * 4)
+    /// Copies `rect` of `source` into this buffer at `origin` (default: the top-left).
+    func copy(from source: PixelBuffer, rect: CGRect, to origin: CGPoint = .zero) {
+        let dx = Int(origin.x), dy = Int(origin.y), sx = Int(rect.minX), sy = Int(rect.minY)
+        let w = min(Int(rect.width), width - dx, source.width - sx), h = min(Int(rect.height), height - dy, source.height - sy)
+        guard dx >= 0, dy >= 0, sx >= 0, sy >= 0, w > 0, h > 0 else { return }
+        for y in 0..<h {
+            let src = source.pointer + (sy + y) * source.rowBytes + sx * 4
+            (pointer + (dy + y) * rowBytes + dx * 4).update(from: src, count: w * 4)
         }
     }
 }

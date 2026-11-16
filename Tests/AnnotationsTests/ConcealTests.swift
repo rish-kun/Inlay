@@ -169,3 +169,20 @@ private func near(_ a: RGBA8?, _ r: Int, _ g: Int, _ b: Int, _ tol: Int) -> Bool
         #expect(PixelReader.color(patch.image, at: CGPoint(x: p.x - patch.rect.minX, y: p.y - patch.rect.minY)) == PixelReader.color(export, at: p))
     }
 }
+
+@Test func blurTextBlursOnlyItsWords() {
+    let base = TestImages.noise(width: 100, height: 100)
+    let word = CGRect(x: 10, y: 10, width: 40, height: 20)
+    guard let p = render(conceal(CGRect(x: 0, y: 0, width: 100, height: 100), .blurText, regions: [word]), on: base)
+    else { Issue.record(); return }
+    #expect(ConcealMode.blurText.isTextOnly)
+    // Between the words stays transparent, so the capture shows through.
+    #expect(PixelReader.color(p.image, at: CGPoint(x: 70, y: 70))?.a == 0)
+    // The word itself is opaque and smoothed: far less variation than the noise under it.
+    func variance(_ px: [RGBA8]) -> Double {
+        let v = px.map { Double($0.g) }, m = v.reduce(0, +) / Double(v.count)
+        return v.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(v.count)
+    }
+    #expect(PixelReader.color(p.image, at: CGPoint(x: 30, y: 20))?.a == 255)
+    #expect(variance(PixelReader.sample(p.image, pixelRect: word)) < variance(PixelReader.sample(base, pixelRect: word)) * 0.5)
+}
