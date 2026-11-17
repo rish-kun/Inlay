@@ -67,7 +67,7 @@ import TestSupport
         }
         let file = try #require(urls.compactMap { $0 }.first)
         #expect(renders.n == 1 && Set(urls) == [file] && shared.isFinished)
-        #expect(CGImageSourceCreateWithData(try #require(shared.data()) as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width == 300)
+        #expect(CGImageSourceCreateWithData(try #require(shared.pngData(waitingAtMost: 5)) as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width == 300)
         return file
     }
     // Gone once nobody holds it.

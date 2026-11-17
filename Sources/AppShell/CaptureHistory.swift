@@ -15,6 +15,10 @@ import os
 /// place, so a failure at any step leaves the previous entry as it was. Every file operation runs
 /// on one serial background queue, in the order asked, so a capture is written before it can be
 /// edited or read. Unreadable entries are skipped and removed when read.
+///
+/// `removeAll` (Clear, or turning the setting off) skips the writes still queued, and leaves a
+/// marker beside the folder at once: if the app quits before the queue gets to the deletion, the
+/// next launch finishes it before anything else.
 final class CaptureHistory: Sendable {
     let directory: URL
     let limit: Int
@@ -28,6 +32,8 @@ final class CaptureHistory: Sendable {
     let now: @Sendable () -> Date
     // Each write's autoreleased objects go when it finishes, not when the worker thread idles.
     private let queue = DispatchQueue(label: "dev.snapline.history", qos: .utility, autoreleaseFrequency: .workItem)
+    /// Bumped by `removeAll`: a write asked for before it is obsolete, and skipped.
+    private let generation = OSAllocatedUnfairLock(initialState: 0)
     private static let log = Logger(subsystem: "dev.snapline.Snapline", category: "history")
 
     init(directory: URL, limit: Int = 5, byteCap: Int = 50_000_000, entryCap: Int = 25_000_000,
@@ -41,7 +47,11 @@ final class CaptureHistory: Sendable {
         self.maxAge = maxAge
         self.freeSpace = freeSpace
         self.now = now
+        queue.async { [self] in finishClearing() }
     }
+
+    /// Left beside the folder by `removeAll` until its deletion is done.
+    var clearMarker: URL { directory.deletingLastPathComponent().appending(path: ".\(directory.lastPathComponent)-clearing") }
 
     /// `~/Library/Caches/<bundle id>/History`.
     static var standardDirectory: URL {
@@ -77,9 +87,11 @@ final class CaptureHistory: Sendable {
         // Nanoseconds first, so names sort by age.
         let ns = UInt64(max(0, now().timeIntervalSince1970) * 1e9)
         let id = String(format: "%019llu-", ns) + UUID().uuidString.prefix(8)
+        let asked = generation.withLock { $0 }
         queue.async { [self] in
+            guard isCurrent(asked) else { return }
             pruneNow()
-            commit(id) { staging in
+            commit(id, asked) { staging in
                 let capture = staging.appending(path: Self.captureFile)
                 if let file = png?.file() { try Self.link(file, to: capture) } else { try Self.writePNG(image, to: capture) }
                 try Self.writeJSON(Meta(scale: scale, width: image.width, height: image.height), to: staging.appending(path: Self.metaFile))
@@ -92,10 +104,11 @@ final class CaptureHistory: Sendable {
     /// `base` when Rotate or Rasterize replaced the capture's pixels, and the window's frame.
     /// Nothing if `id` is gone.
     func save(id: String, document: EditorDocument.Snapshot, images: [UUID: CGImage], base: CGImage?, frame: CGRect? = nil) {
+        let asked = generation.withLock { $0 }
         queue.async { [self] in
             let dir = directory.appending(path: id)
-            guard !expired(id), let old = Self.readMeta(dir) else { return }
-            commit(id) { staging in
+            guard isCurrent(asked), !expired(id), let old = Self.readMeta(dir) else { return }
+            commit(id, asked) { staging in
                 let capture = staging.appending(path: Self.captureFile)
                 if let base { try Self.writePNG(base, to: capture) } else { try Self.link(dir.appending(path: Self.captureFile), to: capture) }
                 let meta = Meta(scale: old.scale, width: base?.width ?? old.width, height: base?.height ?? old.height, frame: frame ?? old.frame)
@@ -119,10 +132,26 @@ final class CaptureHistory: Sendable {
         queue.async { [self] in try? FileManager.default.removeItem(at: directory.appending(path: id)) }
     }
 
-    /// Forgets every capture.
+    /// Forgets every capture: writes still queued are skipped, the marker goes down now (an empty
+    /// file, cheap enough for the main thread), and the folder goes once the queue gets there.
     func removeAll() {
-        queue.async { [self] in try? FileManager.default.removeItem(at: directory) }
+        generation.withLock { $0 += 1 }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: clearMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        fm.createFile(atPath: clearMarker.path, contents: nil)
+        queue.async { [self] in finishClearing() }
     }
+
+    /// Deletes the folder if `removeAll` left its marker (at launch, one a quit cut short), then the marker.
+    private func finishClearing() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: clearMarker.path) else { return }
+        try? fm.removeItem(at: directory)
+        try? fm.removeItem(at: clearMarker)
+    }
+
+    /// No `removeAll` since generation `asked`.
+    private func isCurrent(_ asked: Int) -> Bool { generation.withLock { $0 } == asked }
 
     /// Waits up to `timeout` for the writes and removals asked for so far (at quit); false if
     /// they're still running. Waiting on a work item lifts the queue to the waiter's priority, so
@@ -141,9 +170,10 @@ final class CaptureHistory: Sendable {
     }
 
     /// Builds the entry `id` in a hidden folder beside the others with `write`, checks it, makes
-    /// room for it and then puts it in place of whatever `id` held. On any failure the folder goes
-    /// and the previous entry stays.
-    private func commit(_ id: String, write: (URL) throws -> Void) {
+    /// room for it and then puts it in place of whatever `id` held. On any failure, or when a
+    /// `removeAll` since generation `asked` makes it obsolete, the folder goes and the previous
+    /// entry stays.
+    private func commit(_ id: String, _ asked: Int, write: (URL) throws -> Void) {
         let fm = FileManager.default
         let staging = directory.appending(path: ".staging-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: staging) }
@@ -156,6 +186,7 @@ final class CaptureHistory: Sendable {
             let size = Self.size(of: staging)
             guard size <= entryCap else { throw Failure("\(size / 1_000_000) MB is over the \(entryCap / 1_000_000) MB ceiling") }
             try Self.validate(staging)
+            guard isCurrent(asked) else { throw Failure("history cleared meanwhile") }
             makeRoom(for: size, keeping: id)
             try Self.replace(directory.appending(path: id), with: staging)
         } catch {

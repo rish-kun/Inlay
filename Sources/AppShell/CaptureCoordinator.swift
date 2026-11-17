@@ -456,15 +456,16 @@ public final class CaptureCoordinator {
         historyGeneration += 1
     }
 
-    /// At quit: keeps what each open editor shows (while the setting is on), then waits briefly
-    /// for the history's queue, whatever the setting: a Clear or a turn-off just before quitting
-    /// still finishes deleting.
-    public func keepOpenEditorsForQuit(timeout: TimeInterval = 1) {
+    /// At quit: keeps what each open editor shows (while the setting is on), then waits up to a
+    /// second for the history's queue, whatever the setting. A Clear or a turn-off just before
+    /// quitting skips the writes queued ahead of it, so its deletion fits in that wait; if it
+    /// doesn't, its marker has the next launch finish it.
+    public func keepOpenEditorsForQuit() {
         guard let history else { return }
         if keptHistory != nil {
             for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
         }
-        history.drain(timeout: timeout)
+        history.drain(timeout: 1)
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.

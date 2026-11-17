@@ -89,22 +89,30 @@ public enum ImageEncoder {
 }
 
 /// One PNG encode of an image, shared by everything that wants it (Copy, Save, Restore Previous,
-/// pastes): made on first use, into a temporary file that goes when the last user lets go. Whoever
-/// asks while it's being made waits for it, and lends the encoder their priority. The image (or
-/// whatever `render` holds to make it) is let go once encoded.
+/// pastes): made on first use, into a file in Snapline's own Caches folder that goes when the last
+/// user lets go (or at quit, see `discard`). Whoever asks while it's being made waits for it, and
+/// lends the encoder their priority. The image (or whatever `render` holds to make it) is let go
+/// once encoded. A paste never encodes on its own thread: see `pngData(waitingAtMost:)`.
 public final class SharedPNG: Sendable {
     private enum State { case pending(@Sendable () -> CGImage?), done(URL?) }
     private let state: OSAllocatedUnfairLock<State>
     private let url: URL
 
     /// `render` makes the image when it's first needed: a composed export, say, made off the main
-    /// thread unless a paste asks for it first.
+    /// thread.
     public init(render: @escaping @Sendable () -> CGImage?) {
         state = OSAllocatedUnfairLock(initialState: .pending(render))
-        url = FileManager.default.temporaryDirectory.appending(path: "snapline-\(UUID().uuidString).png")
+        url = Self.directory.appending(path: "snapline-\(getpid())-\(UUID().uuidString).png")
     }
 
     public convenience init(_ image: CGImage) { self.init { image } }
+
+    /// `~/Library/Caches/<bundle id>/Clipboard`: the system's temporary-file cleanup leaves it
+    /// alone, so the file behind a paste promise lasts as long as the promise.
+    public static var directory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appending(path: Bundle.main.bundleIdentifier ?? "dev.snapline.Snapline").appending(path: "Clipboard")
+    }
 
     /// The PNG file, encoded on the first call; nil if the image couldn't be made or encoded.
     public func file() -> URL? {
@@ -112,6 +120,7 @@ public final class SharedPNG: Sendable {
             switch s {
             case .done(let u): return u
             case .pending(let render):
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let written = render().map { (try? ImageEncoder.write($0, as: .png, downscaleTo1x: false, scale: 1, to: url)) != nil } ?? false
                 s = .done(written ? url : nil)
                 return written ? url : nil
@@ -119,11 +128,52 @@ public final class SharedPNG: Sendable {
         }
     }
 
-    /// Whether the encode has run (successfully or not).
-    public var isFinished: Bool { state.withLockUnchecked { if case .done = $0 { true } else { false } } }
+    /// Whether the encode has run (successfully or not); false while it runs.
+    public var isFinished: Bool { state.withLockIfAvailableUnchecked { if case .done = $0 { true } else { false } } ?? false }
 
-    /// The PNG's bytes, mapped from its file: clean pages that never count in the footprint.
-    public func data() -> Data? { file().flatMap { try? Data(contentsOf: $0, options: .alwaysMapped) } }
+    /// For a paste (on the main thread): the PNG's bytes, mapped from its file, so clean pages that
+    /// never count in the footprint. The encode runs on a user-interactive thread (which lends its
+    /// priority to one already running elsewhere) while the caller waits, at most `timeout` (nil
+    /// after that), never holding the encode's lock.
+    public func pngData(waitingAtMost timeout: TimeInterval) -> Data? {
+        let result = OSAllocatedUnfairLock<URL?>(initialState: nil)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            let url = file()
+            result.withLock { $0 = url }
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
+        return result.withLock { $0 }.flatMap { try? Data(contentsOf: $0, options: .alwaysMapped) }
+    }
+
+    /// At quit, once the pasteboard holds the bytes: the file goes now (the process won't be there
+    /// to delete it later), and nothing is encoded afterwards. One still being made is left for the
+    /// next launch's `sweepStaleFiles`.
+    public func discard() {
+        _ = state.withLockIfAvailableUnchecked { s in
+            try? FileManager.default.removeItem(at: url)
+            s = .done(nil)
+        }
+    }
 
     deinit { try? FileManager.default.removeItem(at: url) }
+
+    /// At launch: deletes the files (and half-written ones) that Snapline processes no longer
+    /// running left in `folders`. A running one's (the self-test app beside the real one, say) may
+    /// still back a paste, so they stay. Files named without a process id (from versions before
+    /// the Clipboard folder) always go.
+    public static func sweepStaleFiles(in folders: [URL]) {
+        let fm = FileManager.default
+        for folder in folders {
+            for file in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? [] {
+                let name = file.lastPathComponent, bare = name.hasPrefix(".") ? name.dropFirst() : Substring(name)
+                guard bare.hasPrefix("snapline-"), name.hasSuffix(".png") || name.hasSuffix(".tmp"),
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                if let pid = bare.split(separator: "-", maxSplits: 2).dropFirst().first.flatMap({ Int32($0) }),
+                   kill(pid, 0) == 0 || errno == EPERM { continue }
+                try? fm.removeItem(at: file)
+            }
+        }
+    }
 }

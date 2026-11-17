@@ -1,6 +1,7 @@
 import AppKit
 import Capture
 import Editor
+import Imaging
 import Overlay
 import os
 
@@ -26,6 +27,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
         coordinator?.hotkeys = hotkeys
+        // Files behind copies from runs that ended without handing them over (a crash, say).
+        var staleCopies = [SharedPNG.directory]
+        #if !SNAPLINE_SELFTEST
+        // Where versions before the Clipboard folder put them.
+        staleCopies.append(FileManager.default.temporaryDirectory)
+        #endif
+        DispatchQueue.global(qos: .background).async { [staleCopies] in SharedPNG.sweepStaleFiles(in: staleCopies) }
         #if !SNAPLINE_SELFTEST
         // Self-test builds capture the real screen: they never keep captures.
         let history = CaptureHistory(directory: CaptureHistory.standardDirectory)

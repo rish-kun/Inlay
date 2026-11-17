@@ -263,15 +263,17 @@ import TestSupport
     defer { rig.tearDown() }
     await rig.capture(width: 100)
     await rig.settle()
-    // A second capture's write is still queued when the setting goes off and the app quits.
+    // Writes of large noisy captures (over a second's encoding in all) are still queued when the
+    // setting goes off and the app quits.
     let release = rig.history.hold()
-    await rig.capture(width: 110)
+    for seed in 1...3 { _ = rig.history.add(TestImages.noise(width: 3600, height: 2200, seed: UInt64(seed)), scale: 2) }
     rig.settings.keepCaptureHistory = false
     rig.coordinator.clearCaptureHistory()
     release()
-    rig.coordinator.keepOpenEditorsForQuit(timeout: 5)
-    // No settling: the quit waited for the write and then the deletion.
+    // The quit's own wait: the queued writes are skipped, so the deletion is done within it.
+    rig.coordinator.keepOpenEditorsForQuit()
     #expect(!FileManager.default.fileExists(atPath: rig.history.directory.path))
+    #expect(!FileManager.default.fileExists(atPath: rig.history.clearMarker.path))
 }
 
 @Test @MainActor func aCardAlreadyCopiedSavedOrDraggedOutKeepsItsCaptureOnEsc() async {

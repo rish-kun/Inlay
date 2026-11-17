@@ -230,3 +230,33 @@ private extension EditorDocument.Snapshot {
     #expect(renders.withLock { $0 } == 1 && inode(file) != nil && inode(file) == inode(kept))
     #expect(await load(h, .newest)?.image.width == 40)
 }
+
+/// A Clear takes the captures written or queued before it, and its marker; ones after it stay.
+@Test @MainActor func aClearTakesWhatCameBeforeItAndKeepsWhatComesAfter() async {
+    let h = tempHistory()
+    defer { try? FileManager.default.removeItem(at: h.directory) }
+    let release = h.hold()
+    _ = h.add(TestImages.solid(width: 20, height: 8, rgba: (1, 2, 3, 255)), scale: 1)
+    h.removeAll()
+    let after = h.add(TestImages.solid(width: 21, height: 8, rgba: (1, 2, 3, 255)), scale: 1)
+    release()
+    #expect(h.drain(timeout: 5))
+    #expect(names(h) == [after] && !FileManager.default.fileExists(atPath: h.clearMarker.path))
+}
+
+/// The app quits (or crashes) before the queue reaches a Clear: its marker is down at once, and the
+/// next launch's store finishes deleting before it reads anything.
+@Test @MainActor func aClearCutShortByQuitFinishesAtTheNextLaunch() async {
+    let h = tempHistory()
+    defer { try? FileManager.default.removeItem(at: h.directory) }
+    _ = h.add(TestImages.solid(width: 20, height: 8, rgba: (1, 2, 3, 255)), scale: 1)
+    #expect(h.drain(timeout: 5))
+    let release = h.hold()
+    h.removeAll()
+    #expect(FileManager.default.fileExists(atPath: h.clearMarker.path) && names(h).count == 1)
+    let relaunched = tempHistory(directory: h.directory)
+    #expect(await load(relaunched, .newest) == nil)
+    #expect(!FileManager.default.fileExists(atPath: h.directory.path) && !FileManager.default.fileExists(atPath: h.clearMarker.path))
+    release()
+    #expect(h.drain(timeout: 5))
+}
