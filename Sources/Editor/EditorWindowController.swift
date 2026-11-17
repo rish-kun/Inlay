@@ -995,18 +995,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func copyImage(_ sender: Any?) {
         // Checked first: a copy that is going to fail never clears the clipboard.
         guard fitsOutputLimit() else { return }
-        guard let written = actions.copy(exportSnapshot()) else { Toast.show("Couldn't copy the image", kind: .error); return }
-        Task {
-            let ok = await written.value
-            Toast.show(ok ? "Copied" : "Couldn't copy the image", kind: ok ? nil : .error)
-        }
+        guard let written = actions.copy(exportSnapshot()) else { Self.announceCopy(false); return }
+        Task { Self.announceCopy(await written.value) }
     }
 
     /// Whether the export fits the output cap (text being typed included); if not, says so.
     private func fitsOutputLimit() -> Bool {
         finishTextEditing()
         guard !editorDocument.fitsOutputLimit else { return true }
-        Toast.show("The image is too large to export — choose a smaller size", kind: .error)
+        Self.showError("The image is too large to export — choose a smaller size")
         return false
     }
 
@@ -1024,7 +1021,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     private func exported(_ action: @MainActor (CGImage) -> Void) {
         guard fitsOutputLimit() else { return }
-        guard let img = exportImage() else { Toast.show("Couldn't export the image", kind: .error); return }
+        guard let img = exportImage() else { Self.showError("Couldn't export the image"); return }
         action(img)
     }
 
@@ -1079,7 +1076,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// orientation. False, with nothing changed, if the image couldn't be turned.
     private func turnPixels(clockwise: Bool) -> Bool {
         guard let turned = ImageCopy.rotated(baseImage, clockwise: clockwise) else {
-            Toast.show("Couldn't rotate the image")
+            Self.showError("Couldn't rotate the image")
             return false
         }
         setPendingCrop(nil)
@@ -1126,7 +1123,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         // has the image background (or is transparent). The backdrop and output scale stay settings, not pixels.
         guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets,
                                             extended: preferences.extendedCanvas, edges: edgeFill) else {
-            Toast.show("Couldn't rasterize the image")
+            Self.showError("Couldn't rasterize the image")
             return
         }
         select(nil)

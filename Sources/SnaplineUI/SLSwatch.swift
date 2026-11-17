@@ -91,7 +91,14 @@ public final class SLPaletteView: NSView, SLPopoverKeyHandling {
     /// Moves the ring `step` swatches along, stopping at the ends; from none, it starts at an end.
     private func moveHighlight(_ step: Int) {
         let i = highlighted.map { min(max($0 + step, 0), swatches.count - 1) } ?? (step > 0 ? 0 : swatches.count - 1)
+        guard i != highlighted else { return }
         highlighted = i
         for (k, s) in swatches.enumerated() { s.isSelected = k == i }
+        // VoiceOver follows the ring: the swatch it's on reads as the one chosen.
+        SLItemElements.post(swatches[i], .valueChanged)
+        SLItemElements.post(swatches[i], .focusedUIElementChanged)
+        SLItemElements.post(self, .selectedChildrenChanged)
     }
+
+    public override func accessibilitySelectedChildren() -> [Any]? { highlighted.map { [swatches[$0]] } ?? [] }
 }

@@ -31,8 +31,10 @@ extension EditorWindowController {
     /// the composed image (as Copy Image makes it: a PNG, which AppKit converts to TIFF for apps that
     /// ask). Both are promised: made from a snapshot of the editor as it is now, the annotation (an
     /// image annotation's pixels encoded with it) and then the image made right away off the main
-    /// thread, so a paste rarely waits and later edits never change it. "Copied" once that's done
-    /// (an error if it failed). The task is for tests to await.
+    /// thread, so a paste rarely waits and later edits never change it. An image too large to
+    /// export is checked for first and left out (the annotation alone is copied, and the toast says
+    /// so), so the promise never comes up empty. "Copied" once that's done (an error if it failed).
+    /// The task is for tests to await.
     @discardableResult
     func copyAnnotation(_ a: Annotation) -> Task<Void, Never>? {
         let pixels: CGImage?
@@ -43,16 +45,28 @@ extension EditorWindowController {
             pixels = nil
         }
         let clip = AnnotationClip(annotation: a)
-        let png = exportSnapshot()
+        finishTextEditing()
+        let withImage = editorDocument.fitsOutputLimit
+        let png = withImage ? exportSnapshot() : nil
         guard let written = PasteboardWriter.shared.write(png, to: annotationPasteboard, extra: [AnnotationClip.type: { clip.encoded(pixels: pixels) }])
-        else { Toast.show("Couldn't copy the image", kind: .error); return nil }
-        return Task { Self.announceCopy(await written.value) }
+        else { Self.announceCopy(false); return nil }
+        return Task { Self.announceCopy(await written.value, withImage: withImage) }
     }
 
-    /// The toast for a copy once its image is ready (or failed).
-    static func announceCopy(_ copied: Bool) {
-        if copied { Toast.show("Copied") } else { Toast.show("Couldn't copy the image", kind: .error) }
+    /// The toast for a copy once its image is ready (or failed); `withImage` false: only the
+    /// annotation went (the image was too large).
+    static func announceCopy(_ copied: Bool, withImage: Bool = true) {
+        let (text, kind) = copyMessage(copied, withImage: withImage)
+        Toast.show(text, kind: kind)
     }
+
+    static func copyMessage(_ copied: Bool, withImage: Bool) -> (String, ToastKind) {
+        guard copied else { return ("Couldn't copy the image", .error) }
+        return withImage ? ("Copied", .success) : ("Copied the annotation — the image is too large to include", .warning)
+    }
+
+    /// A failure's toast: the error mark, and VoiceOver reads it at once.
+    static func showError(_ text: String) { Toast.show(text, kind: .error) }
 
     /// The image Copy Image would make, composed later (off the main thread) from what the editor
     /// shows now: text being typed committed, and the base, document and images as they are.

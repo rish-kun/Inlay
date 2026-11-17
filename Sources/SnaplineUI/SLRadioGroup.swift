@@ -42,6 +42,7 @@ public final class SLRadioGroup: SLControl {
         let changed = i != selectedIndex
         selectedIndex = i
         needsDisplay = true
+        if changed { optionElements.announceChoice(i, in: self) }
         if fromUser && changed { onChange?(i) }
     }
 
@@ -54,6 +55,28 @@ public final class SLRadioGroup: SLControl {
     public override func mouseUp(with event: NSEvent) {
         defer { pressedIndex = nil; needsDisplay = true }
         if let p = pressedIndex, p == index(at: convert(event.locationInWindow, from: nil)) { select(p, fromUser: true) }
+    }
+
+    // MARK: Keyboard
+
+    /// ← ↑ / → ↓ choose the option before or after, stopping at the ends; the focus ring rings
+    /// the chosen one's circle.
+    public override var acceptsFirstResponder: Bool { takesKeyboardChoice }
+
+    public override func keyDown(with event: NSEvent) {
+        guard isEnabled, !options.isEmpty, let step = Self.arrowStep(event) else { return super.keyDown(with: event) }
+        select(min(max(selectedIndex + step, 0), options.count - 1), fromUser: true)
+        noteFocusRingMaskChanged()
+    }
+
+    private func circle(_ i: Int) -> CGRect {
+        let b = SLCheckbox.box
+        return CGRect(x: frames()[i].minX, y: ((bounds.height - b) / 2).rounded(), width: b, height: b)
+    }
+
+    public override var focusRingMaskBounds: NSRect { options.indices.contains(selectedIndex) ? circle(selectedIndex) : .zero }
+    public override func drawFocusRingMask() {
+        if options.indices.contains(selectedIndex) { NSBezierPath(ovalIn: circle(selectedIndex)).fill() }
     }
 
     // MARK: Accessibility

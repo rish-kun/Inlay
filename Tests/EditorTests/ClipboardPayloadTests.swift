@@ -39,3 +39,25 @@ import Imaging
         #expect(PixelReader.color(pasted, at: p) == PixelReader.color(pixels, at: p))
     }
 }
+
+/// ⌘C on an annotation when the composed image is over the output cap: the annotation alone is
+/// copied (no PNG promised that would come up empty), it pastes, and the toast says the image was
+/// left out.
+@Test @MainActor func copyingAnAnnotationOverTheOutputCapCopiesTheAnnotationAlone() async throws {
+    let pb = NSPasteboard(name: NSPasteboard.Name("dev.snapline.tests.\(UUID().uuidString)"))
+    defer { pb.releaseGlobally() }
+    let source = makeEditor(TestImages.flatUI(width: 400, height: 300), pasteboard: pb)
+    let box = Annotation(id: UUID(), shape: .rect(CGRect(x: 20, y: 20, width: 80, height: 60)), style: .default)
+    source.apply(.add(box))
+    source.apply(.resize(old: 1, new: 30))   // 108 MP: over the cap
+    #expect(!source.editorDocument.fitsOutputLimit)
+    let written = try #require(source.copyAnnotation(box))
+    await written.value
+    #expect(pb.types == [AnnotationClip.type])
+    let (text, kind) = EditorWindowController.copyMessage(true, withImage: false)
+    #expect(kind == .warning && text.contains("too large") && EditorWindowController.copyMessage(false, withImage: false).1 == .error)
+    let target = makeEditor(TestImages.flatUI(width: 400, height: 300), pasteboard: pb)
+    target.paste(nil)
+    guard case .rect(let r)? = target.editorDocument.annotations.last?.shape else { Issue.record("no rect"); return }
+    #expect(r == CGRect(x: 30, y: 30, width: 80, height: 60))
+}

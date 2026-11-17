@@ -253,6 +253,7 @@ extension AppDelegate {
                 ("thumbnail-keyhint", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 ("thumbnail-tooltip-corner", nil, 1686, 970),
+                ("thumbnail-button-pressed", CGPoint(x: vf.midX, y: vf.midY), 1686, 970),
                 // A strip far wider than the sliver: the preview keeps only what the well shows.
                 ("thumbnail-strip", CGPoint(x: vf.midX, y: vf.midY), 20000, 60),
             ]
@@ -264,8 +265,10 @@ extension AppDelegate {
                 ThumbnailPanel.show(image: Self.mockUI(width: w, height: h), scale: scale, anchor: end, hide: .manual, fileName: { "x" },
                                     actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
                 if name == "thumbnail-pressed" { ThumbnailPanel.pressForSelfTest(true) }
-                if name == "thumbnail-tooltip" { ThumbnailPanel.showTipForSelfTest(3) }
-                if name == "thumbnail-tooltip-corner" { ThumbnailPanel.showTipForSelfTest(4) }
+                // As the pointer leaves them: over the button, its chip lit and the close badge shown.
+                if name == "thumbnail-tooltip" { ThumbnailPanel.hoverButtonForSelfTest(3); ThumbnailPanel.showTipForSelfTest(3) }
+                if name == "thumbnail-tooltip-corner" { ThumbnailPanel.hoverButtonForSelfTest(4); ThumbnailPanel.showTipForSelfTest(4) }
+                if name == "thumbnail-button-pressed" { ThumbnailPanel.hoverButtonForSelfTest(1, pressed: true) }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
                 let f = thumb.frame
