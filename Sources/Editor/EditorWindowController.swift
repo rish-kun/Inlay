@@ -461,6 +461,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Folds or opens the options panel, as its "‹" and tab do, for the UX snapshots.
     public func foldOptionsForSelfTest(_ fold: Bool) { optionsPanel.setCollapsed(fold) }
 
+    /// Presses Blur's "…" segment (its pixelate menu opens), for the UX snapshots.
+    public func pressConcealMoreForSelfTest() { optionsBar.concealMode.press(at: OptionsBar.concealModes.count) }
+
+    /// Selects the topmost annotation at image point `p` as a click with Select & Crop would, for the UX report.
+    public func clickForSelfTest(at p: CGPoint) {
+        canvas.onMouse?(.down(p, shift: false, clicks: 1))
+        canvas.onMouse?(.up(p, command: true))
+    }
+
     /// The backdrop bar's rows (0 before it's built), for the UX report.
     public var backdropRowsForSelfTest: Int { builtBackdropBar?.rows ?? 0 }
 

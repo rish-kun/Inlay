@@ -582,3 +582,15 @@ private func contrast(_ fg: NSColor, over bg: NSColor, _ appearance: NSAppearanc
     bar.isEnabled = false
     #expect(!kids[0].accessibilityPerformPress() && picked == 1)
 }
+
+@Test @MainActor func dropdownAndCheckboxReadInVoiceOver() {
+    let d = SLDropdown(options: ["Padding", "Shadow"], selected: 1)
+    #expect(d.isAccessibilityElement() && d.accessibilityRole() == .popUpButton && d.accessibilityValue() as? String == "Shadow")
+    let c = SLCheckbox(title: "Keep history", isOn: false)
+    var on: Bool?
+    c.onChange = { on = $0 }
+    #expect(c.accessibilityRole() == .checkBox && c.accessibilityLabel() == "Keep history" && c.accessibilityValue() as? Int == 0)
+    #expect(c.accessibilityPerformPress() && on == true && c.accessibilityValue() as? Int == 1)
+    c.isEnabled = false
+    #expect(!c.accessibilityPerformPress() && !c.isAccessibilityEnabled())
+}

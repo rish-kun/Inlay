@@ -53,6 +53,10 @@ extension AppDelegate {
             // in the empty space right of the image and an arrow from the image to it (the image keeps
             // its place; the canvas past it is a checkerboard), dark and light; then with a Backdrop,
             // which wraps the extended canvas. Their exports are written too.
+            // Round 12 (lane b): the compact panel on the small and wide captures with Arrow and Blur (folded
+            // to a tab where the image is shorter than three panels), the Backdrop at the window's minimum
+            // height (folded rather than covering the canvas), Blur's "…" pixelate menu, and a shape
+            // selected with Select & Crop (the image's place before and after, which must match).
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
@@ -63,12 +67,17 @@ extension AppDelegate {
                          ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970),
                          ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970),
                          ("light-blur-minimum", 1686, 970), ("folded", 1686, 970),
-                         ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970)]
+                         ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970),
+                         ("small-arrow", 320, 180), ("small-blur", 320, 180), ("wide-arrow", 2800, 260), ("wide-blur", 2800, 260),
+                         ("backdrop-short", 1686, 970), ("blur-more", 1686, 970), ("light-blur-more", 1686, 970), ("select-still", 1686, 970),
+                         ("strip-arrow", 1686, 100)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
                                          "light-optionsbar": .arrow, "light-blur": .blur, "light-backdrop": .backdrop,
-                                         "light-blur-minimum": .blur, "folded": .arrow]
+                                         "light-blur-minimum": .blur, "folded": .arrow,
+                                         "small-arrow": .arrow, "small-blur": .blur, "wide-arrow": .arrow, "wide-blur": .blur,
+                                         "blur-more": .blur, "light-blur-more": .blur, "strip-arrow": .arrow]
             // `--only toast` (`make uxshots ONLY=toast`): just the toast's shots.
             let args = CommandLine.arguments
             let onlyToasts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "toast" } ?? false
@@ -94,6 +103,24 @@ extension AppDelegate {
                     extraNote = String(format: " height-before-tool=%.0f", win.frame.height)
                 }
                 if name == "zoomed-minimum" { editor.zoomForSelfTest(16) }
+                if name.hasSuffix("-short"), let win = editor.window {   // the Backdrop, then the window dragged to its minimum height
+                    editor.currentTool = .backdrop
+                    try? await Task.sleep(for: .milliseconds(300))
+                    editor.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: win))
+                    win.setFrame(CGRect(x: win.frame.minX, y: win.frame.maxY - win.minSize.height, width: win.frame.width, height: win.minSize.height),
+                                 display: true)
+                }
+                if name == "select-still" {
+                    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 440, y: 380, width: 240, height: 110)), style: .default)
+                    editor.apply(.add(a))
+                    editor.currentTool = .crop
+                    try? await Task.sleep(for: .milliseconds(100))
+                    let before = editor.imageOriginInWindowForSelfTest
+                    editor.clickForSelfTest(at: CGPoint(x: 560, y: 380))
+                    try? await Task.sleep(for: .milliseconds(100))
+                    let after = editor.imageOriginInWindowForSelfTest
+                    extraNote = " image-origin-before-select=\(before) after=\(after) \(before == after ? "still" : "MOVED")"
+                }
                 if let tool = tools[name] { editor.currentTool = tool }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
@@ -163,6 +190,18 @@ extension AppDelegate {
                             if let shot = try? await capture.captureWindow(id: CGWindowID(menu.windowNumber), ignoreShadow: false, showsCursor: false) {
                                 write(shot, name == "narrow" ? "editor-overflow.png" : "editor-\(name.dropLast("narrow".count))overflow.png")
                             }
+                        }
+                    }
+                    if name.hasSuffix("blur-more") {
+                        // Blur's "…" menu, drawn from its own view (a window capture of a child window
+                        // comes back as the whole window group, scaled down).
+                        editor.pressConcealMoreForSelfTest()
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if let menu = win.childWindows?.first, let view = menu.contentView,
+                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                            note("blur-more-menu frame=\(menu.frame)")
+                            view.cacheDisplay(in: view.bounds, to: rep)
+                            if let shot = rep.cgImage { write(shot, "editor-\(name)-menu.png") }
                         }
                     }
                     if name == "folded" { editor.foldOptionsForSelfTest(false) }   // one choice per session

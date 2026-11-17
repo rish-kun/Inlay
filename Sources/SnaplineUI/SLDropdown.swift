@@ -18,6 +18,9 @@ public final class SLDropdown: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    public override var accessibilityKind: NSAccessibility.Role? { .popUpButton }
+    public override func accessibilityValue() -> Any? { title }
+
     public func select(_ index: Int, fromUser: Bool) {
         guard options.indices.contains(index) else { return }
         let changed = index != selectedIndex

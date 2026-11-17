@@ -16,6 +16,10 @@ public final class SLCheckbox: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    public override var accessibilityKind: NSAccessibility.Role? { .checkBox }
+    public override func accessibilityLabel() -> String? { title }
+    public override func accessibilityValue() -> Any? { isOn ? 1 : 0 }
+
     private var attrs: [NSAttributedString.Key: Any] { SLToggleDrawing.titleAttributes(enabled: isEnabled) }
 
     public override var intrinsicContentSize: NSSize { SLToggleDrawing.size(title: title, attrs: attrs) }
