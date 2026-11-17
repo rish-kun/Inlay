@@ -41,8 +41,9 @@ final class OptionsPanel: NSView {
     /// The key that moves the keyboard into the panel and back, as the tooltips show it.
     static let keyboardKey = "⌥⇥"
 
-    /// The "‹" that folds the panel.
-    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options (\(foldKey)) · Keyboard: \(keyboardKey)", side: buttonSide, iconSide: 14)
+    /// The "‹" that folds the panel; its tooltip says how the keyboard gets in and gets about.
+    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options (\(foldKey)) · Keyboard: \(keyboardKey), then ⇥ to move, arrows to change",
+                                      side: buttonSide, iconSide: 14)
     /// The folded panel: the tool's icon.
     let expandButton = SLIconButton(icon: .advanced, toolTip: "Show Options (\(foldKey))", side: buttonSide)
     /// The user folded (true) or opened the panel.
@@ -183,7 +184,7 @@ final class OptionsPanel: NSView {
     var onOtherKey: ((NSEvent) -> Bool)?
     /// Takes the keyboard back when the panel gives it up (the canvas).
     weak var keyboardReturn: NSView?
-    private let ring = KeyRingView()
+    let ring = KeyRingView()
 
     var hasKeyboard: Bool { keyStop != nil && window?.firstResponder === self }
 
@@ -239,26 +240,33 @@ final class OptionsPanel: NSView {
         if !handleKeyboard(event), onOtherKey?(event) != true { super.keyDown(with: event) }
     }
 
-    /// ← → step through the stops; ↑ ↓ change a slider (else step too); Return or Space presses
-    /// the stop; Esc or ⌥Tab give the keyboard back. False for any other key.
+    /// The keyboard model, as on a macOS window: Tab and ⇧Tab step to the next and previous stop;
+    /// the arrows change a slider (→ ↑ up, ← ↓ down) and elsewhere step too (→ ↓ on, ← ↑ back);
+    /// Return or Space presses the stop; Esc or ⌥Tab give the keyboard back. False for any other key.
     func handleKeyboard(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let stops = keyStops()
         guard let i = keyStop, !stops.isEmpty else { return false }
         let current = stops[min(i, stops.count - 1)]
-        if event.keyCode == 48, mods == .option { endKeyboard(); return true }
+        if event.keyCode == 48 {
+            switch mods {
+            case .option: endKeyboard()
+            case []: move(1, in: stops)
+            case .shift: move(-1, in: stops)
+            default: return false
+            }
+            return true
+        }
         guard mods.isEmpty else { return false }
         switch event.keyCode {
         case 53: endKeyboard()
-        case 123: move(-1, in: stops)
-        case 124: move(1, in: stops)
-        case 125, 126:
-            let up = event.keyCode == 126
-            let isSlider = current.control is SLSlider || current.control is SLStepSlider
-            if isSlider {
+        case 123, 124, 125, 126:
+            let forward = event.keyCode == 124 || event.keyCode == 125
+            if current.control is SLSlider || current.control is SLStepSlider {
+                let up = event.keyCode == 124 || event.keyCode == 126
                 _ = up ? current.control.accessibilityPerformIncrement() : current.control.accessibilityPerformDecrement()
             } else {
-                move(up ? -1 : 1, in: stops)
+                move(forward ? 1 : -1, in: stops)
             }
         case 36, 76, 49:
             if let segment = current.segment, let bar = current.control as? SLSegmentedBar { bar.press(at: segment) } else { current.control.performPress() }
@@ -269,6 +277,24 @@ final class OptionsPanel: NSView {
             return false
         }
         return true
+    }
+
+    /// A click on a control while the panel has the keyboard: the ring goes to it (the segment
+    /// under `point`, in the superview, for a segmented bar).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if keyStop != nil, let hit, NSApp?.currentEvent?.type == .leftMouseDown { ringFollowsClick(on: hit, at: point) }
+        return hit
+    }
+
+    func ringFollowsClick(on view: NSView, at point: NSPoint) {
+        guard keyStop != nil else { return }
+        let stops = keyStops()
+        guard let control = stops.map(\.control).first(where: { view.isDescendant(of: $0) }) else { return }
+        let segment = (control as? SLSegmentedBar)?.index(at: control.convert(point, from: superview))
+        guard let i = stops.firstIndex(where: { $0.control === control && ($0.segment == nil || $0.segment == segment) }) else { return }
+        keyStop = i
+        showKeyStop()
     }
 
     private func move(_ step: Int, in stops: [KeyStop]) {
@@ -284,6 +310,7 @@ final class OptionsPanel: NSView {
         let stop = stops[min(i, stops.count - 1)]
         let local = stop.segment.flatMap { (stop.control as? SLSegmentedBar)?.rect(forItem: $0) } ?? stop.control.bounds
         ring.ringRect = convert(local, from: stop.control)
+        ring.inside = stop.segment != nil
         ring.isHidden = false
     }
 
@@ -314,12 +341,19 @@ final class OptionsPanel: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 }
 
-/// The focus ring over the stop with the keyboard; clicks pass through it.
-private final class KeyRingView: NSView {
+/// The focus ring over the stop with the keyboard; clicks pass through it. Around a control it
+/// sits just outside; on a segment it sits just inside, clear of the segments beside it.
+final class KeyRingView: NSView {
     var ringRect = CGRect.zero { didSet { if ringRect != oldValue { needsDisplay = true } } }
+    var inside = false { didSet { if inside != oldValue { needsDisplay = true } } }
+    /// The ring's stroke, centred on this path (2.5 pt wide).
+    var path: NSBezierPath {
+        let d: CGFloat = inside ? 1.25 : -1.5
+        return NSBezierPath(roundedRect: ringRect.insetBy(dx: d, dy: d), xRadius: inside ? 4 : 5, yRadius: inside ? 4 : 5)
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: ringRect.insetBy(dx: -1.5, dy: -1.5), xRadius: 5, yRadius: 5)
+        let path = path
         path.lineWidth = 2.5
         NSColor.keyboardFocusIndicatorColor.setStroke()
         path.stroke()

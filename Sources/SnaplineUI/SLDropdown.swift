@@ -154,7 +154,8 @@ final class SLMenuList: NSView, SLPopoverKeyHandling {
             onPick?(i)
             return true
         }) { i, e in
-            let r = CGRect(x: 0, y: CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight)
+            // The parent space is bottom-up even though the list is flipped: row 0 is the top one.
+            let r = CGRect(x: 0, y: bounds.height - CGFloat(i + 1) * rowHeight, width: bounds.width, height: rowHeight)
             SLItemElements.menuItem(e, title: options[i], checked: i == selected, selected: highlighted == i, frame: r)
         }
     }

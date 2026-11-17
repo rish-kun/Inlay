@@ -172,6 +172,8 @@ public final class ThumbnailPanel {
     public static var keyHintShownForSelfTest: Bool { currentView?.isKeyHintShown ?? false }
     /// Self-test: shows the tooltip of button `index` at once.
     public static func showTipForSelfTest(_ index: Int) { currentView?.showTip(index) }
+    /// The pointer over button `index` (its hover chip, the close badge), held down when `pressed`.
+    public static func hoverButtonForSelfTest(_ index: Int, pressed: Bool = false) { currentView?.hoverButtonForSelfTest(index, pressed: pressed) }
     /// Self-test: the tooltip's window while one shows.
     public static var tipWindowForSelfTest: NSWindow? { currentView?.tipWindow }
     /// Self-test: where the image sits in the card.
@@ -673,6 +675,17 @@ final class ThumbnailView: NSView {
     #if SNAPLINE_SELFTEST
     func pressButtonForSelfTest(_ index: Int) {
         if buttons.indices.contains(index) { buttons[index].button.onPress?() }
+    }
+
+    func hoverButtonForSelfTest(_ index: Int, pressed: Bool) {
+        guard buttons.indices.contains(index), let n = window?.windowNumber,
+              let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: n,
+                                                 context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) else { return }
+        let b = buttons[index].button
+        b.mouseEntered(with: enter)
+        badge.isHidden = false
+        if pressed, let down = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: n,
+                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { b.mouseDown(with: down) }
     }
     #endif
 

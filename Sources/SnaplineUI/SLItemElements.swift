@@ -21,6 +21,8 @@ final class SLItemElement: NSAccessibilityElement {
 /// nothing is made while no assistive app is running) and brought up to date each time it asks.
 @MainActor final class SLItemElements {
     private(set) var elements: [SLItemElement] = []
+    /// Posts an accessibility notification; replaceable in tests.
+    static var post: (Any, NSAccessibility.Notification) -> Void = { NSAccessibility.post(element: $0, notification: $1) }
 
     /// One element per item, `press(i)` pressing item i; `update` sets each one's role, label,
     /// state and frame.
@@ -59,10 +61,19 @@ final class SLItemElement: NSAccessibilityElement {
     func announceHighlight(_ i: Int?, in menu: NSView) {
         guard !elements.isEmpty else { return }
         for (k, e) in elements.enumerated() { e.setAccessibilitySelected(k == i) }
-        NSAccessibility.post(element: menu, notification: .selectedChildrenChanged)
+        Self.post(menu, .selectedChildrenChanged)
         if let i, elements.indices.contains(i) {
-            NSAccessibility.post(element: elements[i], notification: .focusedUIElementChanged)
-            NSAccessibility.post(element: elements[i], notification: NSAccessibility.Notification(rawValue: "AXMenuItemSelected"))
+            Self.post(elements[i], .focusedUIElementChanged)
+            Self.post(elements[i], NSAccessibility.Notification(rawValue: "AXMenuItemSelected"))
         }
+    }
+
+    /// Tells VoiceOver choice `i` of `group` (a radio button or tile) is now the one on, however
+    /// it got there (a click, a key, VoiceOver's press), once it has asked for the items.
+    func announceChoice(_ i: Int, in group: NSView) {
+        guard elements.indices.contains(i) else { return }
+        for (k, e) in elements.enumerated() { e.setAccessibilityValue(NSNumber(value: k == i)) }
+        Self.post(elements[i], .valueChanged)
+        Self.post(group, .selectedChildrenChanged)
     }
 }

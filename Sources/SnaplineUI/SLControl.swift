@@ -80,6 +80,19 @@ open class SLControl: NSView {
         ring.stroke()
     }
 
+    /// A choice control (radio buttons, tiles) takes the keyboard when Full Keyboard Access is on,
+    /// as AppKit's own do: Tab reaches it, the arrows move its choice.
+    var takesKeyboardChoice: Bool { isEnabled && (NSApp?.isFullKeyboardAccessEnabled ?? false) }
+
+    /// The step an arrow key moves a choice: ← ↑ back, → ↓ on; nil for any other key.
+    static func arrowStep(_ event: NSEvent) -> Int? {
+        switch event.keyCode {
+        case 123, 126: -1
+        case 124, 125: 1
+        default: nil
+        }
+    }
+
     // MARK: Accessibility
 
     /// What VoiceOver calls the control; nil keeps it out of the accessibility tree. Buttons, pop-up

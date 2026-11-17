@@ -80,7 +80,17 @@ public final class SLSlider: SLControl {
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 2, color: SLTheme.selectionShadow.cgColor)
         NSColor.white.setFill()
-        NSBezierPath(ovalIn: CGRect(x: knobX - knob / 2, y: midY - knob / 2, width: knob, height: knob)).fill()
+        let knobRect = CGRect(x: knobX - knob / 2, y: midY - knob / 2, width: knob, height: knob)
+        NSBezierPath(ovalIn: knobRect).fill()
         ctx.restoreGState()
+        SLSlider.strokeKnobEdge(knobRect)
+    }
+
+    /// The knob's hairline edge (light mode's; see `SLTheme.sliderKnobEdge`).
+    static func strokeKnobEdge(_ knob: CGRect) {
+        let edge = NSBezierPath(ovalIn: knob.insetBy(dx: 0.25, dy: 0.25))
+        edge.lineWidth = 0.5
+        SLTheme.sliderKnobEdge.setStroke()
+        edge.stroke()
     }
 }

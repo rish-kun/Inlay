@@ -5,8 +5,8 @@ import Annotations
 import SnaplineUI
 @testable import Editor
 
-// Round 13 (lane b): ⌥Tab moves the keyboard into the options panel; arrows step through its
-// controls, Return presses one, Esc gives the keyboard back; Tab still copies a colour.
+// ⌥Tab moves the keyboard into the options panel; Tab and ⇧Tab step through its controls, the
+// arrows change a slider (and step elsewhere), Return presses one, Esc gives the keyboard back.
 
 @MainActor private func makeEditor() -> EditorWindowController {
     _ = NSApplication.shared
@@ -37,24 +37,28 @@ import SnaplineUI
     // Each of the arrow kinds is a stop of its own.
     let kinds = stops.filter { $0.control === bar.arrowKind }.compactMap(\.segment)
     #expect(kinds == Array(bar.arrowKind.items.indices))
-    // → onto the size slider: ↑ grows the size; ← ← reaches the "‹" and stops there.
+    // Tab onto the size slider: → and ↑ grow the size, ← and ↓ shrink it, and the keyboard stays
+    // on the slider; ⇧Tab steps back, and ← ↑ step back too off a slider, stopping at the "‹".
     let size = e.style(for: .arrow).sizeStep
-    panel.keyDown(with: key(124))
+    panel.keyDown(with: key(48, "\t"))
     #expect(stops[panel.keyStop!].control === bar.sizeSlider)
+    panel.keyDown(with: key(124))
     panel.keyDown(with: key(126))
+    #expect(e.style(for: .arrow).sizeStep == size + 2 && stops[panel.keyStop!].control === bar.sizeSlider)
+    panel.keyDown(with: key(123))
     #expect(e.style(for: .arrow).sizeStep == size + 1)
-    panel.keyDown(with: key(123)); panel.keyDown(with: key(123)); panel.keyDown(with: key(123))
+    panel.keyDown(with: key(48, "\t", .shift))
+    #expect(panel.keyStop == 1)
+    panel.keyDown(with: key(123)); panel.keyDown(with: key(126))
     #expect(panel.keyStop == 0)
     // Return on the second arrow kind picks it.
     let curved = try #require(stops.firstIndex { $0.control === bar.arrowKind && $0.segment == 1 })
-    for _ in 0..<curved { panel.keyDown(with: key(124)) }
+    for _ in 0..<curved { panel.keyDown(with: key(48, "\t")) }
     panel.keyDown(with: key(36, "\r"))
     #expect(e.style(for: .arrow).arrow == ArrowKind.allCases[1])
-    // Tab isn't the panel's: it still copies the colour (nothing under the pointer here), and the
-    // keyboard stays put.
-    let before = panel.keyStop
-    panel.keyDown(with: key(48, "\t"))
-    #expect(panel.keyStop == before && panel.hasKeyboard)
+    // A segment's ring sits inside the segment, clear of its neighbours.
+    let segment = panel.convert(bar.arrowKind.rect(forItem: 1), from: bar.arrowKind)
+    #expect(panel.ring.inside && segment.contains(panel.ring.path.bounds.insetBy(dx: -1.25, dy: -1.25)))
     // Esc gives the keyboard back to the canvas, and keeps the editor open.
     panel.keyDown(with: key(53, "\u{1B}"))
     #expect(!panel.hasKeyboard && e.window!.firstResponder === e.canvas && panel.keyStop == nil)
@@ -80,4 +84,25 @@ import SnaplineUI
     // A tool without options hides the panel: the keyboard goes back to the canvas.
     e.currentTool = .crop
     #expect(panel.isHidden && !panel.hasKeyboard && e.window!.firstResponder === e.canvas)
+}
+
+/// A click on a control while the panel has the keyboard moves the ring there (a segmented bar's
+/// clicked segment).
+@Test @MainActor func clickingAControlMovesTheKeyboardRingToIt() throws {
+    let e = makeEditor()
+    e.currentTool = .arrow
+    let panel = e.optionsPanel, bar = e.optionsBar
+    e.window!.makeFirstResponder(e.canvas)
+    e.focusToolOptions(nil)
+    #expect(panel.keyStop == 1)
+    panel.layoutSubtreeIfNeeded()
+    let segment = bar.arrowKind.rect(forItem: 2)
+    let point = bar.arrowKind.convert(CGPoint(x: segment.midX, y: segment.midY), to: panel.superview)
+    let hit = try #require(panel.hitTest(point))
+    panel.ringFollowsClick(on: hit, at: point)
+    let stops = panel.keyStops()
+    #expect(panel.hasKeyboard && stops[panel.keyStop!].control === bar.arrowKind && stops[panel.keyStop!].segment == 2)
+    let slider = bar.sizeSlider.convert(CGPoint(x: bar.sizeSlider.bounds.midX, y: bar.sizeSlider.bounds.midY), to: panel.superview)
+    panel.ringFollowsClick(on: try #require(panel.hitTest(slider)), at: slider)
+    #expect(stops[panel.keyStop!].control === bar.sizeSlider)
 }
