@@ -185,6 +185,7 @@ public enum AnnotationRenderer {
         path.addRect(imageRect)
         holes.forEach { path.addPath($0) }
         ctx.saveGState()
+        ctx.clip(to: imageRect)   // a hole reaching past it would otherwise fill there
         ctx.addPath(path)
         ctx.setFillColor(CGColor(gray: 0, alpha: CGFloat(min(max(darkness, 1), 9)) / 10))
         ctx.fillPath(using: .evenOdd)

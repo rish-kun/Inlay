@@ -174,6 +174,31 @@ public enum AnnotationGeometry {
         return r.isNull ? .zero : r
     }
 
+    /// What the annotation adds to the canvas (see `EditorDocument.canvasRect`): everything it
+    /// paints, except that a blur, erase, highlight or magnifier shows the image's pixels and has
+    /// nothing to show past the image (`imageRect`), and a spotlight only dims the image.
+    public static func extent(_ a: Annotation, scale: CGFloat, imageRect: CGRect) -> CGRect {
+        switch a.shape {
+        case .spotlight: .null
+        case .conceal, .highlight, .magnifier: bounds(a, scale: scale).intersection(imageRect)
+        default: bounds(a, scale: scale)
+        }
+    }
+
+    /// `a` as drawn: a blur, erase or highlight is kept to the image, whose pixels it shows (nil
+    /// when it misses the image); anything else as it is.
+    public static func clampedToImage(_ a: Annotation, imageRect: CGRect) -> Annotation? {
+        let r: CGRect
+        switch a.shape {
+        case .conceal(let box, _, _), .highlight(let box): r = box.intersection(imageRect)
+        default: return a
+        }
+        guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
+        var out = a
+        out.shape = a.shape.withBox(r)
+        return out
+    }
+
     public static func hitTest(_ a: Annotation, _ p: CGPoint, tolerance t: CGFloat, scale: CGFloat = 1) -> Bool {
         if case .text = a.shape { return bounds(a, scale: scale).insetBy(dx: -t, dy: -t).contains(p) }
         // A spotlight is grabbed by its outline only, so drawing inside it still works.

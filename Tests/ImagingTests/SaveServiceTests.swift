@@ -77,3 +77,19 @@ import TestSupport
     let failing = SharedPNG { renders.bump(); return nil }
     #expect(failing.file() == nil && failing.file() == nil && renders.n == 2)
 }
+
+@Test func jpegFillsTransparencyWithWhiteAndPNGKeepsIt() throws {
+    // An extended canvas: transparent past the image.
+    let clear = TestImages.solid(width: 40, height: 20, rgba: (0, 0, 0, 0))
+    for (format, downscale) in [(SaveFormat.jpeg, false), (.jpeg, true), (.png, false)] {
+        let data = try ImageEncoder.encode(clear, as: format, downscaleTo1x: downscale, scale: 2)
+        let img = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil)!
+        #expect(img.width == (downscale ? 20 : 40))
+        let p = PixelReader.color(img, at: CGPoint(x: 5, y: 5))
+        if format == .png {
+            #expect(p?.a == 0)
+        } else {
+            #expect((p?.r ?? 0) > 250 && (p?.g ?? 0) > 250 && (p?.b ?? 0) > 250 && p?.a == 255)
+        }
+    }
+}

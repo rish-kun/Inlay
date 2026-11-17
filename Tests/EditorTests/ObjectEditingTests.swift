@@ -20,7 +20,7 @@ private func squareImage() -> CGImage {
     _ = NSApplication.shared
     let noop: @MainActor (CGImage) -> Void = { _ in }
     let e = EditorWindowController(image: image, scale: 1, escCopies: false,
-                                   actions: EditorActions(copy: { _ in copies.count += 1 }, save: noop, saveAs: noop, pin: noop))
+                                   actions: EditorActions(copy: { _ in copies.count += 1; return Task { true } }, save: noop, saveAs: noop, pin: noop))
     // Never the user's clipboard.
     e.annotationPasteboard = NSPasteboard(name: NSPasteboard.Name("dev.snapline.tests.\(UUID().uuidString)"))
     return e

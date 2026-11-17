@@ -30,14 +30,19 @@ final class CanvasView: NSView {
     private(set) var backdrop: Backdrop?
     /// The desktop picture, prepared (downscaled, blurred) for wallpaper backdrops.
     var wallpaper: CGImage? { didSet { if backdrop != nil { layoutContent() } } }
-    /// Points from the view's top-left to the crop's top-left (non-zero with a backdrop).
+    /// Points from the view's top-left to the canvas's top-left (non-zero with a backdrop).
     private var cropOffset = CGPoint.zero
     private let imageLayer = CALayer()
-    /// Checkerboard behind transparent pixels (only for images with alpha).
-    private var checkerLayer: CALayer?
+    /// Keeps the image to the crop: past it, an extended canvas is transparent.
+    private let imageClip = CALayer()
+    /// Checkerboard behind transparent pixels: an image with alpha, or an extended canvas.
+    private var checker: Checkerboard?
+    private var hasAlpha: Bool
     private var layers: [UUID: AnnotationLayer] = [:]
     private var order: [UUID] = []
     private var cropRect: CGRect
+    /// What the output shows (`EditorDocument.canvasRect`), in image pixels: the view's content.
+    private(set) var canvasRect: CGRect
     private var previewLayer: AnnotationLayer?
     /// The live ruler measurement (not part of the document).
     private var rulerLayer: AnnotationLayer?
@@ -65,6 +70,8 @@ final class CanvasView: NSView {
         self.scale = scale
         renderContext = RenderContext(base: image, assets: assets)
         self.cropRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        canvasRect = cropRect
+        hasAlpha = Self.hasAlpha(image)
         super.init(frame: CGRect(x: 0, y: 0, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -76,19 +83,15 @@ final class CanvasView: NSView {
         contentLayer.anchorPoint = .zero
         contentLayer.bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         contentLayer.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "sublayers": NSNull()]
-        if Self.hasAlpha(image) {
-            let checker = CALayer()
-            checker.magnificationFilter = .nearest
-            checker.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-            contentLayer.addSublayer(checker)
-            checkerLayer = checker
-            updateChecker()
-        }
+        imageClip.masksToBounds = true
+        imageClip.frame = contentLayer.bounds
+        imageClip.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
         imageLayer.frame = contentLayer.bounds
         imageLayer.contents = image
         imageLayer.magnificationFilter = .nearest
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        contentLayer.addSublayer(imageLayer)
+        imageClip.addSublayer(imageLayer)
+        contentLayer.addSublayer(imageClip)
         for l in [backdropLayer, gradientLayer, frameLayer, clipLayer] as [CALayer] {
             l.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
                          "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(), "hidden": NSNull(),
@@ -136,30 +139,29 @@ final class CanvasView: NSView {
         }
     }
 
-    /// One bitmap pixel per 8 pt square, scaled up with nearest-neighbour filtering: a few
-    /// hundred KB at most, however large the capture.
-    private func updateChecker() {
-        guard let checkerLayer else { return }
-        let cell = 8 * scale
-        let cols = Int((CGFloat(image.width) / cell).rounded(.up)), rows = Int((CGFloat(image.height) / cell).rounded(.up))
-        guard cols > 0, rows > 0,
-              let ctx = CGContext(data: nil, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { return }
-        ctx.setFillColor(SLTheme.cgColor(SLTheme.checkerLight, in: self))
-        ctx.fill(CGRect(x: 0, y: 0, width: cols, height: rows))
-        ctx.setFillColor(SLTheme.cgColor(SLTheme.checkerDark, in: self))
-        for y in 0..<rows { for x in 0..<cols where (x + y) % 2 == 0 { ctx.fill(CGRect(x: x, y: y, width: 1, height: 1)) } }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        checkerLayer.contents = ctx.makeImage()
-        checkerLayer.frame = CGRect(x: 0, y: 0, width: CGFloat(cols) * cell, height: CGFloat(rows) * cell)
-        CATransaction.commit()
-    }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         layer?.backgroundColor = SLTheme.cgColor(SLTheme.canvasBackground, in: self)
-        updateChecker()
+        checker?.setColors(light: SLTheme.cgColor(SLTheme.checkerLight, in: self), dark: SLTheme.cgColor(SLTheme.checkerDark, in: self))
+    }
+
+    /// Whether the checkerboard shows (for tests).
+    var showsChecker: Bool { checker.map { !$0.layer.isHidden } ?? false }
+
+    /// The checkerboard over the whole canvas, under the image, when anything there can be
+    /// transparent; a backdrop shows through instead, as in the export. Built on first need.
+    private func updateChecker(viewSize: CGSize) {
+        let shown = cropRect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard backdrop == nil, hasAlpha || canvasRect != shown else { checker?.layer.isHidden = true; return }
+        let c = checker ?? {
+            let c = Checkerboard()
+            c.setColors(light: SLTheme.cgColor(SLTheme.checkerLight, in: self), dark: SLTheme.cgColor(SLTheme.checkerDark, in: self))
+            clipLayer.insertSublayer(c.layer, at: 0)
+            checker = c
+            return c
+        }()
+        c.layer.isHidden = false
+        c.cover(viewSize)
     }
 
     /// Selection and crop overlays always sit above the annotations.
@@ -193,14 +195,13 @@ final class CanvasView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         imageLayer.contents = newImage
+        hasAlpha = Self.hasAlpha(newImage)
         let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
-        guard contentLayer.bounds != full else { return }
+        guard contentLayer.bounds != full else { updateChecker(viewSize: clipLayer.bounds.size); return }
         contentLayer.bounds = full
-        imageLayer.frame = full
         for l in [spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
         rulerLayer?.container.frame = full
         previewLayer?.container.frame = full
-        updateChecker()
         layoutContent()
     }
 
@@ -236,7 +237,7 @@ final class CanvasView: NSView {
         defer { CATransaction.commit() }
         guard let rect else { cropDim.isHidden = true; cropBorder.isHidden = true; return }
         let dim = CGMutablePath()
-        dim.addRect(contentLayer.bounds)
+        dim.addRect(canvasRect)
         dim.addRect(rect)
         cropDim.path = dim
         cropBorder.path = CGPath(rect: rect, transform: nil)
@@ -247,7 +248,7 @@ final class CanvasView: NSView {
 
     /// Canvas view point for an image pixel.
     func viewPoint(fromImage p: CGPoint) -> CGPoint {
-        CGPoint(x: (p.x - cropRect.minX) / scale + cropOffset.x, y: bounds.height - ((p.y - cropRect.minY) / scale + cropOffset.y))
+        CGPoint(x: (p.x - canvasRect.minX) / scale + cropOffset.x, y: bounds.height - ((p.y - canvasRect.minY) / scale + cropOffset.y))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -284,12 +285,22 @@ final class CanvasView: NSView {
             addOverlays()
             order = ids
         }
-        if doc.cropRect != cropRect || doc.backdrop != backdrop {
+        let canvas = doc.canvasRect
+        if doc.cropRect != cropRect || canvas != canvasRect || doc.backdrop != backdrop {
             cropRect = doc.cropRect
+            canvasRect = canvas
             backdrop = doc.backdrop
             layoutContent()
         }
         setSpotlights(doc.annotations, darkness: doc.spotlightDarkness)
+    }
+
+    /// Grows or shrinks the canvas while a drag is under way (the document doesn't have the
+    /// dragged annotation yet); the next `sync` sets it from the document again.
+    func setCanvasRect(_ r: CGRect) {
+        guard r != canvasRect else { return }
+        canvasRect = r
+        layoutContent()
     }
 
     /// Redraws the shared spotlight dim from every spotlight in `annotations`.
@@ -300,10 +311,13 @@ final class CanvasView: NSView {
             guard case .spotlight(let r, let oval) = a.shape else { return nil }
             return oval ? CGPath(ellipseIn: r, transform: nil) : CGPath(rect: r, transform: nil)
         }
-        guard !holes.isEmpty else { spotlightLayer.isHidden = true; return }
+        // The dim covers the image the crop keeps; holes reaching past it would fill there.
+        let shown = cropRect.integral.intersection(contentLayer.bounds)
+        guard !holes.isEmpty, !shown.isNull else { spotlightLayer.isHidden = true; return }
         let path = CGMutablePath()
-        path.addRect(contentLayer.bounds)
-        holes.forEach { path.addPath($0) }
+        path.addRect(shown)
+        let box = CGPath(rect: shown, transform: nil)
+        holes.forEach { path.addPath($0.intersection(box)) }
         spotlightLayer.path = path
         spotlightLayer.fillColor = CGColor(gray: 0, alpha: CGFloat(min(max(darkness, 1), 9)) / 10)
         spotlightLayer.isHidden = false
@@ -360,11 +374,11 @@ final class CanvasView: NSView {
     }
 
     func imagePoint(fromView p: CGPoint) -> CGPoint {
-        CGPoint(x: cropRect.minX + (p.x - cropOffset.x) * scale, y: cropRect.minY + (bounds.height - p.y - cropOffset.y) * scale)
+        CGPoint(x: canvasRect.minX + (p.x - cropOffset.x) * scale, y: canvasRect.minY + (bounds.height - p.y - cropOffset.y) * scale)
     }
 
     func viewRect(fromImage r: CGRect) -> CGRect {
-        CGRect(x: (r.minX - cropRect.minX) / scale + cropOffset.x, y: bounds.height - ((r.maxY - cropRect.minY) / scale + cropOffset.y),
+        CGRect(x: (r.minX - canvasRect.minX) / scale + cropOffset.x, y: bounds.height - ((r.maxY - canvasRect.minY) / scale + cropOffset.y),
                width: r.width / scale, height: r.height / scale)
     }
 
@@ -388,19 +402,26 @@ final class CanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let crop = cropRect.integral
-        let layout = backdrop.map { BackdropRenderer.layout(contentSize: crop.size, backdrop: $0, scale: scale) }
-        let canvas = layout?.canvas ?? crop.size
+        let crop = cropRect.integral, content = canvasRect
+        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale) }
+        let canvas = layout?.canvas ?? content.size
         setFrameSize(CGSize(width: canvas.width / scale, height: canvas.height / scale))
         let h = canvas.height / scale
         // Top-left pixel rects → y-up view rects.
         func viewFrame(_ r: CGRect) -> CGRect { CGRect(x: r.minX / scale, y: h - r.maxY / scale, width: r.width / scale, height: r.height / scale) }
-        let imageRect = layout.map { $0.image(inset: ((backdrop?.inset ?? 0) * scale).rounded()) } ?? CGRect(origin: .zero, size: crop.size)
+        let imageRect = layout.map { $0.image(inset: ((backdrop?.inset ?? 0) * scale).rounded()) } ?? CGRect(origin: .zero, size: content.size)
         cropOffset = CGPoint(x: imageRect.minX / scale, y: imageRect.minY / scale)
         clipLayer.frame = viewFrame(imageRect)
         contentLayer.transform = CATransform3DMakeScale(1 / scale, 1 / scale, 1)
         // anchorPoint is .zero, so position is where the content's bottom-left lands (y-up clip).
-        contentLayer.position = CGPoint(x: -crop.minX / scale, y: (crop.maxY - CGFloat(image.height)) / scale)
+        contentLayer.position = CGPoint(x: -content.minX / scale, y: (content.maxY - CGFloat(image.height)) / scale)
+        let shown = crop.intersection(contentLayer.bounds)
+        imageClip.isHidden = shown.isNull
+        if !shown.isNull {
+            imageClip.frame = shown
+            imageLayer.frame = contentLayer.bounds.offsetBy(dx: -shown.minX, dy: -shown.minY)
+        }
+        updateChecker(viewSize: clipLayer.bounds.size)
         let root = layer!
         guard let b = backdrop, let layout else {
             backdropLayer.isHidden = true
@@ -437,7 +458,7 @@ final class CanvasView: NSView {
         frameLayer.isHidden = false
         frameLayer.frame = viewFrame(layout.content)
         frameLayer.cornerRadius = b.innerRadius
-        frameLayer.backgroundColor = b.inset > 0 ? edgeColor(crop) : nil
+        frameLayer.backgroundColor = b.inset > 0 && !shown.isNull ? edgeColor(shown) : nil
         frameLayer.shadowPath = CGPath(roundedRect: frameLayer.bounds, cornerWidth: b.innerRadius, cornerHeight: b.innerRadius, transform: nil)
         // Core Animation's radius is about half Core Graphics' blur.
         frameLayer.shadowOpacity = Float(0.5 * b.shadow)
@@ -495,5 +516,52 @@ final class CanvasView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) != true { super.keyDown(with: event) }
+    }
+}
+
+/// A checkerboard of 8 pt squares over any area at a constant cost: one tile of 64×64 squares (a
+/// pixel each, scaled up without smoothing) repeated across and down by two replicators.
+@MainActor
+final class Checkerboard {
+    let layer = CAReplicatorLayer()
+    private let row = CAReplicatorLayer()
+    private let tile = CALayer()
+    private static let squares = 64
+    private static let side = CGFloat(squares) * 8
+
+    init() {
+        let off: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+                                           "instanceCount": NSNull(), "frame": NSNull()]
+        for l in [layer, row, tile] { l.actions = off }
+        tile.frame = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
+        tile.magnificationFilter = .nearest
+        tile.minificationFilter = .nearest
+        // Unsmoothed edges: tiles meet without a seam.
+        for l in [layer, row, tile] { l.edgeAntialiasingMask = [] }
+        row.addSublayer(tile)
+        row.instanceTransform = CATransform3DMakeTranslation(Self.side, 0, 0)
+        layer.addSublayer(row)
+        layer.instanceTransform = CATransform3DMakeTranslation(0, Self.side, 0)
+        layer.anchorPoint = .zero
+        layer.masksToBounds = true
+    }
+
+    func setColors(light: CGColor, dark: CGColor) {
+        let n = Self.squares
+        guard let ctx = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return }
+        ctx.setFillColor(light)
+        ctx.fill(CGRect(x: 0, y: 0, width: n, height: n))
+        ctx.setFillColor(dark)
+        for y in 0..<n { for x in 0..<n where (x + y) % 2 == 0 { ctx.fill(CGRect(x: x, y: y, width: 1, height: 1)) } }
+        tile.contents = ctx.makeImage()
+    }
+
+    /// Covers a `size` area (points) from its origin.
+    func cover(_ size: CGSize) {
+        layer.frame = CGRect(origin: .zero, size: size)
+        row.instanceCount = max(1, Int((size.width / Self.side).rounded(.up)))
+        layer.instanceCount = max(1, Int((size.height / Self.side).rounded(.up)))
     }
 }

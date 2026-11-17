@@ -84,3 +84,41 @@ import Annotations
     canvas.sync(with: doc)
     #expect(canvas.bounds.size == CGSize(width: 100, height: 100) && canvas.imagePoint(fromView: CGPoint(x: 0, y: 100)) == .zero)
 }
+
+@MainActor private func opaqueImage(width: Int, height: Int) -> CGImage {
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return ctx.makeImage()!
+}
+
+@Test @MainActor func extendedCanvasGrowsTheViewAndShowsTheCheckerboard() {
+    let canvas = CanvasView(image: opaqueImage(width: 200, height: 100), scale: 2)
+    #expect(!canvas.showsChecker)   // an opaque image needs none
+    var doc = EditorDocument(imageSize: CGSize(width: 200, height: 100), scale: 2)
+    doc.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -60, y: 10, width: 20, height: 20)), style: .default)))
+    canvas.sync(with: doc)
+    let r = doc.canvasRect
+    #expect(r.minX < -60 && canvas.bounds.size == CGSize(width: r.width / 2, height: r.height / 2))
+    #expect(canvas.showsChecker)
+    // The view's top-left is the canvas's top-left; the image starts further right.
+    #expect(canvas.imagePoint(fromView: CGPoint(x: 0, y: canvas.bounds.height)) == r.origin)
+    #expect(canvas.viewPoint(fromImage: .zero).x == -r.minX / 2)
+    // With a backdrop the fill shows past the image instead, as in the export.
+    doc.apply(.backdrop(old: nil, new: Backdrop(fill: .solid(RGBAColor(r: 0, g: 0, b: 1, a: 1)), padding: 20, shadow: 0)))
+    canvas.sync(with: doc)
+    #expect(!canvas.showsChecker)
+    doc.undo(); doc.undo()
+    canvas.sync(with: doc)
+    #expect(!canvas.showsChecker && canvas.bounds.size == CGSize(width: 100, height: 50))
+}
+
+@Test @MainActor func liveCanvasFollowsADragUntilTheNextSync() {
+    let canvas = CanvasView(image: opaqueImage(width: 100, height: 100), scale: 1)
+    let doc = EditorDocument(imageSize: CGSize(width: 100, height: 100))
+    canvas.setCanvasRect(CGRect(x: 0, y: 0, width: 160, height: 100))
+    #expect(canvas.bounds.width == 160)
+    canvas.sync(with: doc)
+    #expect(canvas.bounds.width == 100)
+}

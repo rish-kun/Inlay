@@ -130,7 +130,7 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     _ = NSApplication.shared
     let noop: @MainActor (CGImage) -> Void = { _ in }
     return EditorWindowController(image: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), scale: 1,
-                                  escCopies: true, actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+                                  escCopies: true, actions: EditorActions(copy: { _ in nil }, save: noop, saveAs: noop, pin: noop))
 }
 
 @Test @MainActor func narrowEditorMovesToolsIntoTheOverflowAndKeepsSizeAndZoom() {
