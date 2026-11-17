@@ -8,7 +8,11 @@ import Imaging
 /// Every export path hands out what the user sees, including text still being typed.
 @MainActor private final class Exports {
     var images: [String: CGImage] = [:]
-    lazy var actions = EditorActions(copy: { self.images["copy"] = $0 }, save: { self.images["save"] = $0 },
+    lazy var actions = EditorActions(copy: { png in
+        // The snapshot, composed now (the app does it off the main thread).
+        self.images["copy"] = png.data().flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+        return Task { true }
+    }, save: { self.images["save"] = $0 },
                                      saveAs: { self.images["saveAs"] = $0 }, pin: { self.images["pin"] = $0 })
 }
 

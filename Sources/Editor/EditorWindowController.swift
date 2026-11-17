@@ -7,7 +7,9 @@ import os
 
 /// What the editor's Copy/Save/Save As/Pin buttons do; supplied by the app shell.
 public struct EditorActions {
-    public var copy: @MainActor (CGImage) -> Void
+    /// Puts the image on the clipboard; it's composed and encoded off the main thread (see
+    /// `exportSnapshot`). The returned task is true once it's ready to paste; nil: refused.
+    public var copy: @MainActor (SharedPNG) -> Task<Bool, Never>?
     public var save: @MainActor (CGImage) -> Void
     public var saveAs: @MainActor (CGImage) -> Void
     public var pin: @MainActor (CGImage) -> Void
@@ -22,7 +24,7 @@ public struct EditorActions {
     /// File ▸ Previous / Next Capture (⌘[ / ⌘]) in this editor: `true` steps to the older one.
     public var stepHistory: @MainActor (EditorWindowController, Bool) -> Void
 
-    public init(copy: @escaping @MainActor (CGImage) -> Void, save: @escaping @MainActor (CGImage) -> Void,
+    public init(copy: @escaping @MainActor (SharedPNG) -> Task<Bool, Never>?, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
                 fileName: @escaping @MainActor () -> String = { "Snapline" },
                 addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
@@ -190,6 +192,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     private func buildLayout(in window: NSWindow) {
         let clip = CenteringClipView()
+        clip.documentCursor = .crosshair   // the empty canvas around the image takes drawing too
         scrollView.contentView = clip
         scrollView.documentView = canvas
         scrollView.hasVerticalScroller = true
@@ -450,6 +453,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Image ▸ Rotate, for the UX snapshots.
     public func rotateForSelfTest(clockwise: Bool) { rotate(clockwise: clockwise) }
 
+    /// Drags with `tool` from `a` to `b` (image pixels; past the image too) through the canvas's
+    /// mouse input, as the pointer would, without snapping, for the UX snapshots.
+    public func dragForSelfTest(tool: Tool, from a: CGPoint, to b: CGPoint) {
+        currentTool = tool
+        canvas.onMouse?(.down(a, shift: false, clicks: 1))
+        canvas.onMouse?(.dragged(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), shift: false))
+        canvas.onMouse?(.dragged(b, shift: false))
+        canvas.onMouse?(.up(b, command: true))
+    }
+
+    /// Image pixel (0, 0)'s place in the window, for the UX report (it stays put as the canvas grows).
+    public var imageOriginInWindowForSelfTest: CGPoint { canvas.convert(canvas.viewPoint(fromImage: .zero), to: nil) }
+
     /// Moves the open overflow menu's highlight as the ↓ key does, for the UX snapshots.
     public func highlightNextOverflowRow() { topBar.overflowMenu?.moveHighlight(1) }
 
@@ -490,7 +506,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     private func documentChanged() {
-        canvas.sync(with: editorDocument)
+        keepingImagePlace { canvas.sync(with: editorDocument) }
         if let b = editorDocument.backdrop {
             builtBackdropBar?.configure(b)
             loadWallpaperIfNeeded(for: b)
@@ -613,15 +629,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             switch g.mouseDragged(p, shift: shift, time: time) {
             case .preview(let a):
                 canvas.setPreview(a)
+                keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
                 if a.shape.isSpotlight { canvas.setSpotlights(editorDocument.annotations + [a], darkness: editorDocument.spotlightDarkness) }
             case .moving(let a):
                 canvas.layer(for: a.id)?.update(a)
+                keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
                 if a.shape.isSpotlight {
                     canvas.setSpotlights(editorDocument.annotations.map { $0.id == a.id ? a : $0 }, darkness: editorDocument.spotlightDarkness)
                 }
                 canvas.setSelection(AnnotationGeometry.bounds(a, scale: scale))
                 canvas.setHandles(AnnotationEditing.handles(for: a).map(\.1))
-            case .cropPreview(let r): canvas.setCropOverlay(r.intersection(CGRect(origin: .zero, size: editorDocument.imageSize)))
+            case .cropPreview(let r): canvas.setCropOverlay(r.intersection(editorDocument.canvasRect))
             case .none: break
             }
         case .up(let p, let command, let time):
@@ -643,7 +661,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
                 op = .add(a)
             }
-            if let op { commit(op) } else { canvas.sync(with: editorDocument); refreshSelection() }
+            // Blurs and highlights show the image's pixels: kept to the image (none past it).
+            if case .add(let a)? = op { op = AnnotationGeometry.clampedToImage(a, imageRect: imageBounds).map { .add($0) } }
+            if let op { commit(op) } else { keepingImagePlace { canvas.sync(with: editorDocument) }; refreshSelection() }
         }
     }
 
@@ -762,8 +782,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         concealKeys = concealKeys.filter { alive.contains($0.key) }
     }
 
+    /// The image's own pixels, in image pixels.
+    var imageBounds: CGRect { CGRect(origin: .zero, size: editorDocument.imageSize) }
+
+    /// A selection anywhere on the canvas, past the image too: cropping there keeps an extended area.
     func setPendingCrop(_ r: CGRect?) {
-        let clamped = r?.intersection(CGRect(origin: .zero, size: editorDocument.imageSize))
+        let clamped = r?.intersection(editorDocument.canvasRect)
         pendingCrop = (clamped?.isNull ?? true) ? nil : clamped?.integral
         canvas.setCropOverlay(pendingCrop)
         updateContrast()
@@ -841,15 +865,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         var s = style(for: .blur)
         s.conceal = .erase
         setPendingCrop(nil)
-        apply(.add(Annotation(id: UUID(), shape: .conceal(r, mode: .erase, regions: []), style: s)))
+        let erase = Annotation(id: UUID(), shape: .conceal(r, mode: .erase, regions: []), style: s)
+        if let a = AnnotationGeometry.clampedToImage(erase, imageRect: imageBounds) { apply(.add(a)) }
     }
 
     // MARK: - Menu actions
 
+    /// Copy Image: on the clipboard at once, composed off the main thread from a snapshot of the
+    /// editor as it is now; "Copied" once a paste would get it.
     @objc func copyImage(_ sender: Any?) {
-        guard let img = exportImage() else { Toast.show("Couldn't export the image"); return }
-        actions.copy(img)
-        Toast.show("Copied")
+        guard let written = actions.copy(exportSnapshot()) else { Toast.show("Couldn't copy the image", kind: .error); return }
+        Task { Toast.show(await written.value ? "Copied" : "Couldn't copy the image") }
     }
 
     /// Edit ▸ Copy Text (OCR): the selection's pixels if there is one, else the whole result.
@@ -899,7 +925,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         gesture = nil
         canvas.setPreview(nil)
         canvas.setCropOverlay(pendingCrop)
-        canvas.sync(with: editorDocument)
+        keepingImagePlace { canvas.sync(with: editorDocument) }
         refreshSelection()
     }
 
@@ -962,8 +988,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func rasterize(_ sender: Any?) {
         finishTextEditing()
         guard !editorDocument.annotations.isEmpty else { return }
+        // Everything on the canvas is kept: past the image, the new image is transparent.
         var full = editorDocument
-        full.apply(.crop(old: full.cropRect, new: CGRect(origin: .zero, size: full.imageSize)))
+        full.apply(.crop(old: full.cropRect, new: full.rasterizeRect))
         full.apply(.resize(old: full.outputScale, new: 1))
         full.apply(.backdrop(old: full.backdrop, new: nil))   // the frame stays a setting, not pixels
         guard let flat = Exporter.render(base: baseImage, document: full, scale: scale, assets: assets) else {
@@ -985,6 +1012,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func resetCrop(_ sender: Any?) {
         let full = CGRect(origin: .zero, size: editorDocument.imageSize)
         if editorDocument.cropRect != full { apply(.crop(old: editorDocument.cropRect, new: full)) }
+    }
+
+    /// Runs `change`, which may grow or shrink the canvas around the image, keeping the image
+    /// where it is on screen: the window and zoom stay, and only an explicit zoom re-centres.
+    func keepingImagePlace(_ change: () -> Void) {
+        let size = canvas.frame.size, before = canvas.viewPoint(fromImage: .zero)
+        let origin = scrollView.contentView.bounds.origin
+        change()
+        guard canvas.frame.size != size, let clipView else { return }
+        let after = canvas.viewPoint(fromImage: .zero)
+        clipView.hold(at: CGPoint(x: origin.x + after.x - before.x, y: origin.y + after.y - before.y))
     }
 
     @objc func zoomIn(_ sender: Any?) { setZoom(scrollView.magnification * 1.25) }
@@ -1022,6 +1060,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     func zoom(toImageRect r: CGRect?) {
         guard let r, r.width > 0, r.height > 0 else { return }
         let viewRect = canvas.viewRect(fromImage: r)
+        clipView?.holdsPlacement = false
         scrollView.magnify(toFit: viewRect)
         magnificationChanged()
     }
@@ -1034,6 +1073,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     private func setZoom(_ m: CGFloat) {
+        clipView?.holdsPlacement = false
         let clamped = min(max(m, scrollView.minMagnification), scrollView.maxMagnification)
         scrollView.setMagnification(clamped, centeredAt: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
         magnificationChanged()
@@ -1102,17 +1142,41 @@ final class CenteringClipView: NSClipView {
         guard let doc = documentView else { return r }
         // The margin in bounds units: the bounds are scaled by the scroll view's magnification.
         let k = r.width / max(frame.width, 1), m = EditorWindowSizing.margin * k
-        r.origin.x = Self.origin(proposed.origin.x, length: r.width, document: doc.frame.width, margin: m)
-        r.origin.y = Self.origin(proposed.origin.y, length: r.height, document: doc.frame.height, margin: m, reserve: topReserve * k)
+        r.origin.x = Self.origin(proposed.origin.x, length: r.width, document: doc.frame.width, margin: m, holding: holdsPlacement)
+        r.origin.y = Self.origin(proposed.origin.y, length: r.height, document: doc.frame.height, margin: m, reserve: topReserve * k,
+                                 holding: holdsPlacement)
         return r
+    }
+
+    /// While set, a document smaller than the viewport stays where it is instead of centring: the
+    /// canvas grew or shrank around the image, which keeps its place. The next zoom clears it.
+    var holdsPlacement = false
+
+    /// Holds the document with the viewport's origin at `origin` (see `holdsPlacement`).
+    func hold(at origin: CGPoint) {
+        holdsPlacement = true
+        let o = constrainBoundsRect(CGRect(origin: origin, size: bounds.size)).origin
+        guard o != bounds.origin else { return }
+        scroll(to: o)
+        (superview as? NSScrollView)?.reflectScrolledClipView(self)
+    }
+
+    /// The empty canvas around a zoomed-out image takes the pointer too: annotations drawn or
+    /// moved there extend the canvas to them.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? documentView : hit
     }
 
     /// A viewport `length` long over a document: centred on a shorter document, else kept
     /// within `margin` of the document's ends. A shorter document keeps out of `reserve` at the
     /// viewport's far end (its top: the canvas isn't flipped) when there's room, centred in what
     /// is left; with less room it moves as far from that end as the margin allows.
-    nonisolated static func origin(_ proposed: CGFloat, length: CGFloat, document: CGFloat, margin: CGFloat, reserve: CGFloat = 0) -> CGFloat {
+    nonisolated static func origin(_ proposed: CGFloat, length: CGFloat, document: CGFloat, margin: CGFloat, reserve: CGFloat = 0,
+                                   holding: Bool = false) -> CGFloat {
         if length > document {
+            // Held: where it is, kept on screen (to within the margin).
+            if holding { return min(max(proposed, document - length - margin), margin) }
             let centred = (document - length) / 2
             return reserve > 0 ? max(centred, min((document - length + reserve) / 2, -margin)) : centred
         }

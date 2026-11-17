@@ -49,6 +49,10 @@ extension AppDelegate {
             // and the annotated reference turned clockwise (the window re-fits the tall image).
             // Round 9: Blur's modes at the minimum width in the light appearance (icons there; words
             // in the wider blur shots). Round 10: the options folded into their tab (Arrow).
+            // Round 11 (lane a): the canvas extending past the image. Zoomed out to 50%, a rectangle drawn
+            // in the empty space right of the image and an arrow from the image to it (the image keeps
+            // its place; the canvas past it is a checkerboard), dark and light; then with a Backdrop,
+            // which wraps the extended canvas. Their exports are written too.
             let extra = [("narrow", 1686, 970), ("minimum", 1686, 970), ("optionsbar", 1686, 970), ("overflowtool", 320, 180),
                          ("backdrop", 1686, 970), ("backdrop-minimum", 1686, 970), ("backdrop-small", 320, 180),
                          ("arrow-minimum", 1686, 970), ("ruler-minimum", 1686, 970), ("zoomed", 1686, 970),
@@ -58,7 +62,8 @@ extension AppDelegate {
                          ("light-toolbar", 1686, 970), ("light-narrow", 1686, 970), ("light-optionsbar", 1686, 970),
                          ("light-blur", 1686, 970), ("light-backdrop", 1686, 970), ("annotated", 1686, 970), ("annotated-effects", 1686, 970),
                          ("removed", 1686, 970), ("pasted", 1686, 970), ("rotated", 1686, 970),
-                         ("light-blur-minimum", 1686, 970), ("folded", 1686, 970)]
+                         ("light-blur-minimum", 1686, 970), ("folded", 1686, 970),
+                         ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970)]
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -92,6 +97,18 @@ extension AppDelegate {
                 if let tool = tools[name] { editor.currentTool = tool }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
+                if name.hasSuffix("extended") || name == "extended-backdrop" {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    editor.zoomForSelfTest(0.5)
+                    editor.currentTool = .rectangle   // its options panel shows first: measured from here
+                    let before = editor.imageOriginInWindowForSelfTest
+                    editor.dragForSelfTest(tool: .rectangle, from: CGPoint(x: 1686 + 160, y: 330), to: CGPoint(x: 1686 + 620, y: 640))
+                    editor.dragForSelfTest(tool: .arrow, from: CGPoint(x: 1380, y: 620), to: CGPoint(x: 1686 + 140, y: 500))
+                    let after = editor.imageOriginInWindowForSelfTest
+                    editor.currentTool = name == "extended-backdrop" ? .backdrop : .crop
+                    let d = editor.editorDocument
+                    extraNote = " canvas=\(d.canvasRect) output=\(d.outputSize) image-origin-before-drawing=\(before) after=\(after)"
+                }
                 // The mock's yellow button: x 1152…1637, y 824…922 px.
                 if name == "removed" { editor.removeAreaForSelfTest(CGRect(x: 1140, y: 812, width: 510, height: 122)) }
                 if name == "pasted" {
@@ -129,7 +146,9 @@ extension AppDelegate {
                         write(shot, "editor-\(name).png")
                     }
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
-                    if name.hasPrefix("annotated") || ["removed", "pasted", "rotated"].contains(name), let out = editor.exportImage() {
+                    if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name),
+                       let out = editor.exportImage() {
+                        note("  export-\(name).png \(out.width)x\(out.height)px alpha=\(out.alphaInfo.rawValue)")
                         write(out, "export-\(name).png")
                     }
                     if narrow {

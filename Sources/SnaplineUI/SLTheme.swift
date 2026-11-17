@@ -40,6 +40,8 @@ public enum SLTheme {
     public static let fieldBackground = dynamic(light: NSColor(white: 1, alpha: 1), dark: rgb(0x3E3E40))
     /// Unchecked checkboxes and radio buttons.
     public static let toggleOff = dynamic(light: NSColor(white: 1, alpha: 1), dark: rgb(0x444447))
+    /// A slider's empty track: visibly darker than the light panels (white vanished on them).
+    public static let sliderTrack = dynamic(light: NSColor(white: 0, alpha: 0.16), dark: rgb(0x48484B))
     /// Floating cards (scroll-capture HUD, pins).
     public static let cardBackground = NSColor(srgbRed: 0.247, green: 0.259, blue: 0.275, alpha: 0.97)
     public static let cardBorder = NSColor(white: 1, alpha: 0.3)

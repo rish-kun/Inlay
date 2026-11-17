@@ -57,7 +57,7 @@ public final class SLSlider: SLControl {
     public override func draw(_ dirtyRect: NSRect) {
         let midY = bounds.midY
         let track = CGRect(x: knob / 2, y: midY - 2, width: travel, height: 4)
-        SLTheme.toggleOff.setFill()
+        SLTheme.sliderTrack.setFill()
         NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
         let knobX = knob / 2 + fraction * travel
         (isEnabled ? SLTheme.controlAccent : SLTheme.info).setFill()

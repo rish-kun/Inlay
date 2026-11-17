@@ -349,9 +349,7 @@ public final class CaptureCoordinator {
     func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
                     restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil) -> EditorWindowController {
         let actions = EditorActions(
-            copy: { [pasteboard] img in
-                Task { if !(await Output.copy(img, pasteboard: pasteboard)) { Toast.show("Couldn't copy the image", kind: .error) } }
-            },
+            copy: { [pasteboard] png in PasteboardWriter.shared.write(png, to: pasteboard) },
             save: { [weak self] img in
                 guard let self else { return }
                 let config = outputConfig, pasteboard = pasteboard

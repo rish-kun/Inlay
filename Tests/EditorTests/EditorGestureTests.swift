@@ -9,7 +9,7 @@ import Imaging
     _ = NSApplication.shared
     let noop: @MainActor (CGImage) -> Void = { _ in }
     return EditorWindowController(image: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), scale: 1,
-                                  escCopies: true, actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+                                  escCopies: true, actions: EditorActions(copy: { _ in nil }, save: noop, saveAs: noop, pin: noop))
 }
 
 @MainActor private func drag(_ e: EditorWindowController, _ a: CGPoint, _ b: CGPoint, clicks: Int = 1) {
@@ -152,7 +152,7 @@ import Imaging
     _ = NSApplication.shared
     let noop: @MainActor (CGImage) -> Void = { _ in }
     return EditorWindowController(image: TestImages.panels(), scale: 1, escCopies: true,
-                                  actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+                                  actions: EditorActions(copy: { _ in nil }, save: noop, saveAs: noop, pin: noop))
 }
 
 @MainActor private func strokeRect(_ e: EditorWindowController, hold: Bool) {
@@ -219,7 +219,7 @@ import Imaging
     let noop: @MainActor (CGImage) -> Void = { _ in }
     let e = EditorWindowController(image: TestImages.panels(), scale: 1,
                                    preferences: EditorPreferences(colorFormat: .rgb),
-                                   actions: EditorActions(copy: noop, save: noop, saveAs: noop, pin: noop))
+                                   actions: EditorActions(copy: { _ in nil }, save: noop, saveAs: noop, pin: noop))
     e.canvas.onHover?(CGPoint(x: 100, y: 70))
     #expect(key(e, 48, "\t"))
     #expect(NSPasteboard.general.string(forType: .string) == "48, 52, 60")

@@ -62,7 +62,9 @@ public enum ImageEncoder {
     }
 
     private static func finish(_ dest: CGImageDestination, _ image: CGImage, _ concrete: SaveFormat, downscaleTo1x: Bool, scale: CGFloat) throws {
-        let source = downscaleTo1x && scale > 1 ? try downscale(image, by: scale) : image
+        // JPEG has no alpha: transparent pixels (an extended canvas) go white, not black.
+        let flatten = concrete == .jpeg && hasAlpha(image)
+        let source = (downscaleTo1x && scale > 1) || flatten ? try downscale(image, by: downscaleTo1x ? max(scale, 1) : 1, onto: flatten ? .white : nil) : image
         var props: [CFString: Any] = [:]
         switch concrete {
         case .jpeg: props[kCGImageDestinationLossyCompressionQuality] = 0.9
@@ -73,13 +75,26 @@ public enum ImageEncoder {
         guard CGImageDestinationFinalize(dest) else { throw ImageEncoderError.encodeFailed }
     }
 
-    private static func downscale(_ image: CGImage, by scale: CGFloat) throws -> CGImage {
+    private static func hasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: false
+        default: true
+        }
+    }
+
+    /// `image` scaled down by `scale` (1: same size), over `background` if given (then opaque).
+    private static func downscale(_ image: CGImage, by scale: CGFloat, onto background: CGColor? = nil) throws -> CGImage {
         let w = max(1, Int((CGFloat(image.width) / scale).rounded()))
         let h = max(1, Int((CGFloat(image.height) / scale).rounded()))
         let space = rgbColorSpace(for: image)
+        let alpha: CGImageAlphaInfo = background == nil ? .premultipliedLast : .noneSkipLast
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                                  bitmapInfo: alpha.rawValue) else {
             throw ImageEncoderError.encodeFailed
+        }
+        if let background {
+            ctx.setFillColor(background)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         }
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))

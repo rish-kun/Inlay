@@ -517,3 +517,29 @@ private func typed(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFla
     mixed.showsTitles = true
     #expect(mixed.intrinsicContentSize.width == 60)
 }
+
+/// WCAG contrast ratio of `fg` composited over `bg`, both as they look in `appearance`.
+private func contrast(_ fg: NSColor, over bg: NSColor, _ appearance: NSAppearance.Name) -> Double {
+    var ratio = 0.0
+    NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+        let f = fg.usingColorSpace(.sRGB)!, b = bg.usingColorSpace(.sRGB)!
+        func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        func lum(_ r: Double, _ g: Double, _ b: Double) -> Double { 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) }
+        let a = Double(f.alphaComponent)
+        func mix(_ x: CGFloat, _ y: CGFloat) -> Double { Double(x) * a + Double(y) * (1 - a) }
+        let lf = lum(mix(f.redComponent, b.redComponent), mix(f.greenComponent, b.greenComponent), mix(f.blueComponent, b.blueComponent))
+        let lb = lum(Double(b.redComponent), Double(b.greenComponent), Double(b.blueComponent))
+        ratio = (max(lf, lb) + 0.05) / (min(lf, lb) + 0.05)
+    }
+    return ratio
+}
+
+@Test func sliderTracksStandOutOnEveryPanel() {
+    // Round 11: the empty track was white, invisible on the light options panel.
+    for bg in [SLTheme.toastBackground, SLTheme.popoverBackground, SLTheme.barBackground, SLTheme.windowBackground] {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            #expect(contrast(SLTheme.sliderTrack, over: bg, appearance) >= 1.3, "\(appearance.rawValue)")
+            #expect(contrast(SLTheme.controlPressed, over: bg, appearance) >= 1.3, "step slider, \(appearance.rawValue)")
+        }
+    }
+}

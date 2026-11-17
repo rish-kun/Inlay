@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The editable state of a capture: an immutable base image (not stored here),
 /// value-type annotations and a crop rect. Undo stores ops, never images.
@@ -14,6 +15,11 @@ public struct EditorDocument: Sendable {
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
     public private(set) var backdrop: Backdrop?
+    /// Annotations a crop cut through: they no longer push the canvas past the crop, until
+    /// they're edited again (see `canvasRect`).
+    public private(set) var clipped: Set<UUID> = []
+    /// How far the canvas can grow past the image on each side, in points (as in Shottr).
+    public static let maxExtension: CGFloat = 6000
     /// Enlarged exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
     /// Exports no bigger than the source itself (a tall scrolling capture) are always allowed.
     public static let maxOutputPixels: CGFloat = 100_000_000
@@ -23,10 +29,12 @@ public struct EditorDocument: Sendable {
         max(Self.maxOutputPixels, imageSize.width * imageSize.height * 1.5)
     }
 
-    /// `index` remembers where a removed annotation sat, so undo restores z-order.
+    /// `index` remembers where a removed annotation sat, so undo restores z-order; `clipped`,
+    /// what the crop had cut before a crop or an edit changed that.
     private struct Entry: Sendable {
         var op: EditOp
         var index: Int?
+        var clipped: Set<UUID>?
     }
     private var undoStack: [Entry] = []
     private var redoStack: [Entry] = []
@@ -61,6 +69,7 @@ public struct EditorDocument: Sendable {
         case .backdrop(let old, _): backdrop = old
         case .rotate(let clockwise): rotate(clockwise: !clockwise)
         }
+        if let c = entry.clipped { clipped = c }
         redoStack.append(entry)
         return entry.op
     }
@@ -78,13 +87,36 @@ public struct EditorDocument: Sendable {
         return CGSize(width: (c.width * outputScale).rounded(), height: (c.height * outputScale).rounded())
     }
 
-    /// The picture before output scaling: the crop, or the crop on its backdrop.
+    /// The picture before output scaling: the canvas, or the canvas on its backdrop.
     public var canvasSize: CGSize {
-        backdropLayout?.canvas ?? cropRect.integral.size
+        let content = canvasRect
+        return backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale).canvas } ?? content.size
     }
 
     public var backdropLayout: BackdropLayout? {
-        backdrop.map { BackdropRenderer.layout(contentSize: cropRect.integral.size, backdrop: $0, scale: scale) }
+        backdrop.map { BackdropRenderer.layout(contentSize: canvasRect.size, backdrop: $0, scale: scale) }
+    }
+
+    /// Where the canvas may reach: the image and `maxExtension` around it, in image pixels.
+    public var extentLimit: CGRect {
+        let m = Self.maxExtension * scale
+        return CGRect(origin: .zero, size: imageSize).insetBy(dx: -m, dy: -m)
+    }
+
+    /// What the output shows, in image pixels (top-left origin; it can reach past the image): the
+    /// crop, grown to take in every annotation reaching outside it but those the crop cut, within
+    /// `extentLimit`. Past the image the canvas is transparent.
+    public var canvasRect: CGRect { canvasRect(including: nil) }
+
+    /// The canvas with `live` (an annotation being drawn, or a drag's moved copy of one) in it.
+    public func canvasRect(including live: Annotation?) -> CGRect {
+        let image = CGRect(origin: .zero, size: imageSize)
+        var r = cropRect.integral
+        for a in annotations where a.id != live?.id && !clipped.contains(a.id) {
+            r = r.union(AnnotationGeometry.extent(a, scale: scale, imageRect: image))
+        }
+        if let live { r = r.union(AnnotationGeometry.extent(live, scale: scale, imageRect: image)) }
+        return r.intersection(extentLimit).integral
     }
 
     /// Whether exporting at `scale` stays within `maxOutputPixels`.
@@ -92,11 +124,16 @@ public struct EditorDocument: Sendable {
         canvasSize.width * scale * canvasSize.height * scale <= outputPixelLimit
     }
 
-    /// The document after Rasterize: annotations are baked into a new base image by the
-    /// caller, so they and the undo history go; crop and output scale stay.
+    /// What Rasterize bakes into the new base image (image pixels): the image and the canvas.
+    public var rasterizeRect: CGRect { CGRect(origin: .zero, size: imageSize).union(canvasRect) }
+
+    /// The document after Rasterize: the caller bakes the image and annotations within
+    /// `rasterizeRect` into a new base image of that size, so the annotations and the undo history
+    /// go; the output (now a crop of the new image), output scale and backdrop stay.
     public func rasterized() -> EditorDocument {
-        var d = EditorDocument(imageSize: imageSize, scale: scale)
-        d.cropRect = cropRect
+        let rect = rasterizeRect
+        var d = EditorDocument(imageSize: rect.size, scale: scale)
+        d.cropRect = canvasRect.offsetBy(dx: -rect.minX, dy: -rect.minY)
         d.outputScale = outputScale
         d.backdrop = backdrop
         return d
@@ -126,10 +163,15 @@ public struct EditorDocument: Sendable {
             return Entry(op: op, index: i)
         case .update(_, let new):
             replace(new)
-            return Entry(op: op, index: nil)
+            let before = clipped
+            return Entry(op: op, index: nil, clipped: clipped.remove(new.id) == nil ? nil : before)
         case .crop(_, let new):
+            let before = clipped
             cropRect = new
-            return Entry(op: op, index: nil)
+            // Whatever reaches outside the new crop is cut by it.
+            let image = CGRect(origin: .zero, size: imageSize), kept = new.integral
+            clipped = Set(annotations.filter { !kept.contains(AnnotationGeometry.extent($0, scale: scale, imageRect: image)) }.map(\.id))
+            return Entry(op: op, index: nil, clipped: before)
         case .spotlightDarkness(_, let new):
             spotlightDarkness = min(max(new, 1), 9)
             return Entry(op: op, index: nil)
@@ -169,11 +211,13 @@ extension EditorDocument {
         public var spotlightDarkness: Int
         public var outputScale: CGFloat
         public var backdrop: Backdrop?
+        /// Absent in snapshots from before the canvas could extend.
+        public var clipped: Set<UUID>?
     }
 
     public var snapshot: Snapshot {
         Snapshot(imageSize: imageSize, scale: scale, annotations: annotations, cropRect: cropRect,
-                 spotlightDarkness: spotlightDarkness, outputScale: outputScale, backdrop: backdrop)
+                 spotlightDarkness: spotlightDarkness, outputScale: outputScale, backdrop: backdrop, clipped: clipped.isEmpty ? nil : clipped)
     }
 
     /// A document as `snapshot` left it, with no undo history.
@@ -184,5 +228,6 @@ extension EditorDocument {
         spotlightDarkness = s.spotlightDarkness
         outputScale = s.outputScale
         backdrop = s.backdrop
+        clipped = s.clipped ?? []
     }
 }
