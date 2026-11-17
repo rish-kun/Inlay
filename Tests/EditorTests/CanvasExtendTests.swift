@@ -11,7 +11,7 @@ import Imaging
 @MainActor private func makeEditor(exported: ((CGImage) -> Void)? = nil) -> EditorWindowController {
     _ = NSApplication.shared
     let copy: @MainActor (SharedPNG) -> Task<Bool, Never>? = { png in
-        png.data().flatMap { NSBitmapImageRep(data: $0)?.cgImage }.map { exported?($0) }
+        png.file().flatMap { try? Data(contentsOf: $0) }.flatMap { NSBitmapImageRep(data: $0)?.cgImage }.map { exported?($0) }
         return Task { true }
     }
     let noop: @MainActor (CGImage) -> Void = { _ in }

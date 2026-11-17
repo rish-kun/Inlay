@@ -10,7 +10,7 @@ import Imaging
     var images: [String: CGImage] = [:]
     lazy var actions = EditorActions(copy: { png in
         // The snapshot, composed now (the app does it off the main thread).
-        self.images["copy"] = png.data().flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+        self.images["copy"] = png.file().flatMap { try? Data(contentsOf: $0) }.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
         return Task { true }
     }, save: { self.images["save"] = $0 },
                                      saveAs: { self.images["saveAs"] = $0 }, pin: { self.images["pin"] = $0 })
