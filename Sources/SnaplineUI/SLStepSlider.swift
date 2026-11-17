@@ -6,6 +6,10 @@ public final class SLStepSlider: SLControl {
     /// Setting this programmatically doesn't call `onChange`.
     public var step: Int = 0 { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
+    /// The slider's width (Shottr's blur strength is a short one).
+    public var preferredWidth: CGFloat = 140 {
+        didSet { if preferredWidth != oldValue { invalidateIntrinsicContentSize() } }
+    }
 
     private let inset: CGFloat = 8
 
@@ -16,7 +20,21 @@ public final class SLStepSlider: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
-    public override var intrinsicContentSize: NSSize { NSSize(width: 140, height: SLTheme.controlHeight) }
+    public override var intrinsicContentSize: NSSize { NSSize(width: preferredWidth, height: SLTheme.controlHeight) }
+
+    // VoiceOver: a slider from 1 to `steps`, stepped by its increment and decrement actions.
+    public override var accessibilityKind: NSAccessibility.Role? { .slider }
+    public override func accessibilityValue() -> Any? { step + 1 }
+    public override func accessibilityMinValue() -> Any? { 1 }
+    public override func accessibilityMaxValue() -> Any? { steps }
+    public override func accessibilityPerformIncrement() -> Bool { stepForAccessibility(1) }
+    public override func accessibilityPerformDecrement() -> Bool { stepForAccessibility(-1) }
+
+    private func stepForAccessibility(_ by: Int) -> Bool {
+        guard isEnabled else { return false }
+        setStepFromUser(step + by)
+        return true
+    }
 
     private var spacing: CGFloat { (bounds.width - 2 * inset) / CGFloat(steps - 1) }
 

@@ -66,4 +66,34 @@ open class SLControl: NSView {
         if isHovered { return SLTheme.controlHover }
         return idle
     }
+
+    /// The control has the keyboard's focus in a view that moves it by hand (a popover's Tab):
+    /// it draws a focus ring (`drawKeyFocusRing`).
+    public var showsKeyFocus = false { didSet { needsDisplay = true } }
+
+    /// Strokes the system focus ring around `path` while `showsKeyFocus`.
+    public func drawKeyFocusRing(_ path: NSBezierPath) {
+        guard showsKeyFocus else { return }
+        NSColor.keyboardFocusIndicatorColor.setStroke()
+        let ring = path.copy() as! NSBezierPath
+        ring.lineWidth = 2.5
+        ring.stroke()
+    }
+
+    // MARK: Accessibility
+
+    /// What VoiceOver calls the control; nil keeps it out of the accessibility tree. Buttons say
+    /// `.button` (and press through `accessibilityPerformPress`); sliders and groups override more.
+    open var accessibilityKind: NSAccessibility.Role? { nil }
+
+    open override func isAccessibilityElement() -> Bool { accessibilityKind != nil }
+    open override func accessibilityRole() -> NSAccessibility.Role? { accessibilityKind ?? super.accessibilityRole() }
+    open override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? toolTip }
+    open override func isAccessibilityEnabled() -> Bool { isEnabled }
+
+    open override func accessibilityPerformPress() -> Bool {
+        guard accessibilityKind == .button, isEnabled else { return false }
+        performPress()
+        return true
+    }
 }

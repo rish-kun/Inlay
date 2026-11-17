@@ -543,3 +543,42 @@ private func contrast(_ fg: NSColor, over bg: NSColor, _ appearance: NSAppearanc
         }
     }
 }
+
+/// The bar drawn into a bitmap: the alpha of the pixel at `p` (view points, y up) at 1x.
+@MainActor private func alpha(of bar: SLSegmentedBar, at p: CGPoint) -> CGFloat {
+    let rep = bar.bitmapImageRepForCachingDisplay(in: bar.bounds)!
+    bar.cacheDisplay(in: bar.bounds, to: rep)
+    let k = CGFloat(rep.pixelsWide) / bar.bounds.width
+    return rep.colorAt(x: Int(p.x * k), y: Int((bar.bounds.height - p.y) * k))?.alphaComponent ?? 0
+}
+
+// Round 12: a disabled grouped bar dims its selected segment's accent chip, not only the content.
+@Test @MainActor func disabledGroupedBarDimsItsAccentChip() {
+    let bar = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur"), .init(icon: .erase, toolTip: "Erase")], mode: .selectOne)
+    bar.frame = CGRect(origin: .zero, size: bar.intrinsicContentSize)
+    let corner = CGPoint(x: 4, y: bar.bounds.midY)               // in the chip, clear of the icon
+    let enabled = alpha(of: bar, at: corner)
+    bar.isEnabled = false
+    let disabled = alpha(of: bar, at: corner)
+    #expect(enabled > 0.9 && disabled < 0.6 && disabled > 0.1, "\(enabled) \(disabled)")
+}
+
+// Round 12: compact titles (the options panel's) and height; VoiceOver sees one element per segment.
+@Test @MainActor func segmentedBarCompactMetricsAndAccessibility() {
+    let bar = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur", title: "Blur"), .init(icon: .erase, toolTip: "Erase", title: "Erase")],
+                             mode: .selectOne)
+    bar.showsTitles = true
+    let regular = bar.intrinsicContentSize.width
+    bar.titleFont = .systemFont(ofSize: 11)
+    bar.titlePadding = 6
+    bar.barHeight = 22
+    #expect(bar.intrinsicContentSize.width < regular - 15 && bar.intrinsicContentSize.height == 22)
+    bar.frame = CGRect(origin: .zero, size: bar.intrinsicContentSize)
+    var picked: Int?
+    bar.onChange = { picked = $0 }
+    let kids = bar.accessibilityChildren() as? [NSAccessibilityElement] ?? []
+    #expect(kids.count == 2 && kids[1].accessibilityLabel() == "Erase" && (kids[0].accessibilityValue() as? NSNumber)?.boolValue == true)
+    #expect(kids[1].accessibilityPerformPress() && picked == 1 && bar.selectedIndex == 1)
+    bar.isEnabled = false
+    #expect(!kids[0].accessibilityPerformPress() && picked == 1)
+}

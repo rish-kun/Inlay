@@ -3,13 +3,17 @@ import Annotations
 import SnaplineUI
 
 /// The current tool's options in the floating options panel: colour, size, and per-tool
-/// line/fill options (SnaplineUI controls), in rows that wrap in a narrow window.
+/// line/fill options (SnaplineUI controls), in rows that wrap in a narrow window. Compact, as
+/// Shottr's are: 22 pt rows in a 28 pt panel, small titles, a short slider for Blur.
 @MainActor
 final class OptionsBar: NSView, OptionsPanelContent {
     var onStyleChange: ((AnnotationStyle) -> Void)?
 
+    /// The options' size changed outside `fit` (Blur's "…" now names a pixelate mode).
+    var onResize: (() -> Void)?
+
     private(set) var style = AnnotationStyle.default
-    let colorSwatch = SLSwatch(color: .red, side: 24)
+    let colorSwatch = SLSwatch(color: .red, side: 20)
     let sizeSlider = SLStepSlider(steps: 8)
     let lineStyle = SLSegmentedBar(items: [.init(icon: .lineSolid, toolTip: "Solid"), .init(icon: .lineDashed, toolTip: "Dashed")], mode: .selectOne)
     let arrowKind = SLSegmentedBar(items: [.init(icon: .arrow, toolTip: "Straight arrow"), .init(icon: .arrowCurved, toolTip: "Curved arrow"),
@@ -22,33 +26,54 @@ final class OptionsBar: NSView, OptionsPanelContent {
                                            .init(icon: .textOutline, toolTip: "Outlined text")], mode: .selectOne)
     let spotlightShape = SLSegmentedBar(items: [.init(icon: .shapeRect, toolTip: "Rectangle"), .init(icon: .shapeOval, toolTip: "Oval")],
                                         mode: .selectOne)
-    /// In `ConcealMode.allCases` order. Labelled, as Shottr's are, when the bar has room (`fitConcealTitles`).
-    let concealMode = SLSegmentedBar(items: [.init(icon: .blur, toolTip: "Blur", title: "Blur"),
-                                             .init(icon: .blurText, toolTip: "Blur Text", title: "Blur Text"),
-                                             .init(icon: .pixelate, toolTip: "Pixelate", title: "Pixelate"),
-                                             .init(icon: .pixelateText, toolTip: "Pixelate Text", title: "Pixelate Text"),
-                                             .init(icon: .erase, toolTip: "Erase", title: "Erase"),
-                                             .init(icon: .eraseText, toolTip: "Erase Text", title: "Erase Text")],
-                                     mode: .selectOne)
-    let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P)"), .init(icon: .unitsPt, toolTip: "Points (P)")],
+    /// Shottr's four modes (`concealModes`), labelled when the panel has room, then a "…" segment
+    /// for the two pixelate modes (`moreConcealModes`): a menu under it picks one, which the segment
+    /// then names. Pixelate is ours, not Shottr's, so it stays one click away instead of widening
+    /// the panel by two segments; a visible "…" is found and works from VoiceOver, where an
+    /// ⌥-click toggle would be neither.
+    let concealMode = SLSegmentedBar(items: OptionsBar.concealItems(.blur), mode: .selectOne)
+    static let concealModes: [ConcealMode] = [.blur, .blurText, .erase, .eraseText]
+    static let moreConcealModes: [ConcealMode] = [.pixelate, .pixelateText]
+    let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P) · 1, 2: direction · arrows: move · click: imprint"),
+                                            .init(icon: .unitsPt, toolTip: "Points (P) · 1, 2: direction · arrows: move · click: imprint")],
                                     mode: .selectOne)
     /// The ruler's units changed (true: points).
     var onRulerUnits: ((Bool) -> Void)?
-    let hint = SLLabel("", style: .small)
     /// The swatch palette for the current tool (the highlighter has its own).
     private(set) var palette = RGBAColor.palette
     private let popover = SLPopover()
+    /// The "…" segment's pixelate menu.
+    let concealMenu = SLPopover()
     /// The controls in their order on the rows. Blur's strength slider comes before its modes, as in Shottr.
-    private var controls: [NSView] { [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits, hint] }
+    private var controls: [NSView] { [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits] }
     /// Each shown control's frame, from the last `fit`.
     private var frames: [(NSView, CGRect)] = []
     /// The tool whose options show.
     private(set) var tool = Tool.arrow
     /// How many rows the last `fit` took.
     private(set) var rows = 1
-    static let spacing: CGFloat = 12
-    static let rowHeight = SLTheme.controlHeight
-    static let rowSpacing: CGFloat = 6
+    static let spacing: CGFloat = 8
+    static let rowHeight: CGFloat = 22
+    static let rowSpacing: CGFloat = 4
+    nonisolated static let padding: CGFloat = 3
+    /// Blur's strength slider (Shottr's is short), and the size slider's for the drawing tools.
+    nonisolated static let blurSliderWidth: CGFloat = 56
+    nonisolated static let sizeSliderWidth: CGFloat = 80
+    var panelPadding: CGFloat { Self.padding }
+
+    /// The mode segments for `mode`: the "…" names a pixelate mode while it's the one in use.
+    static func concealItems(_ mode: ConcealMode) -> [SLSegmentedBar.Item] {
+        let more: SLSegmentedBar.Item = switch mode {
+        case .pixelate: .init(icon: .pixelate, toolTip: "Pixelate · more modes", showsChevron: true, title: "Pixelate")
+        case .pixelateText: .init(icon: .pixelateText, toolTip: "Pixelate Text · more modes", showsChevron: true, title: "Pixelate Text")
+        default: .init(icon: .more, toolTip: "More: Pixelate, Pixelate Text", title: "…")
+        }
+        return [.init(icon: .blur, toolTip: "Blur", title: "Blur"), .init(icon: .blurText, toolTip: "Blur Text", title: "Blur Text"),
+                .init(icon: .erase, toolTip: "Erase", title: "Erase"), .init(icon: .eraseText, toolTip: "Erase Text", title: "Erase Text"), more]
+    }
+
+    /// `mode`'s segment.
+    static func concealIndex(_ mode: ConcealMode) -> Int { concealModes.firstIndex(of: mode) ?? concealModes.count }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -73,8 +98,13 @@ final class OptionsBar: NSView, OptionsPanelContent {
         }
         concealMode.onChange = { [weak self] i in
             guard let self else { return }
-            var s = style; s.conceal = ConcealMode.allCases[i]; changed(s)
+            guard i < Self.concealModes.count else { showConcealMenu(); return }
+            setConceal(Self.concealModes[i])
         }
+        concealMode.titleFont = .systemFont(ofSize: 11)
+        concealMode.titlePadding = 6
+        for bar in [lineStyle, arrowKind, fill, textStyle, spotlightShape, concealMode, rulerUnits] { bar.barHeight = Self.rowHeight }
+        spotlightShape.items = [.init(icon: .shapeRect, toolTip: "Rectangle · 1–9: darkness"), .init(icon: .shapeOval, toolTip: "Oval · 1–9: darkness")]
         rulerUnits.onChange = { [weak self] i in self?.onRulerUnits?(i == 1) }
         spotlightShape.onChange = { [weak self] i in
             guard let self else { return }
@@ -105,14 +135,13 @@ final class OptionsBar: NSView, OptionsPanelContent {
         arrowKind.isHidden = tool != .arrow
         textStyle.isHidden = tool != .text
         concealMode.isHidden = tool != .blur
-        concealMode.selectedIndex = ConcealMode.allCases.firstIndex(of: style.conceal) ?? 0
+        showConceal(style.conceal)
+        sizeSlider.preferredWidth = tool == .blur ? Self.blurSliderWidth : Self.sizeSliderWidth
         sizeSlider.toolTip = tool == .blur ? "Strength" : tool == .magnifier ? "Zoom" : "Size"
         spotlightShape.isHidden = tool != .spotlight
         rulerUnits.isHidden = tool != .ruler
         spotlightShape.selectedIndex = style.spotlightOval ? 1 : 0
         palette = tool == .highlighter ? RGBAColor.highlighterPalette : RGBAColor.palette
-        hint.text = tool == .spotlight ? "1–9: darkness" : tool == .ruler ? "1, 2: direction · arrows: move · click: imprint" : ""
-        hint.isHidden = hint.text.isEmpty
         colorSwatch.isHidden = !tool.showsColor
         sizeSlider.isHidden = !tool.showsSize
     }
@@ -134,7 +163,7 @@ final class OptionsBar: NSView, OptionsPanelContent {
             if rowOf[i] != row { row = rowOf[i]; x = 0 }
             // Rows run top to bottom; the view isn't flipped.
             let midY = height - CGFloat(row) * (Self.rowHeight + Self.rowSpacing) - Self.rowHeight / 2
-            let h = v.intrinsicContentSize.height
+            let h = min(v.intrinsicContentSize.height, Self.rowHeight)
             frames.append((v, CGRect(x: x, y: (midY - h / 2).rounded(), width: widths[i], height: h)))
             x += widths[i] + Self.spacing
             used = max(used, x - Self.spacing)
@@ -159,6 +188,33 @@ final class OptionsBar: NSView, OptionsPanelContent {
         style = s
         colorSwatch.color = NSColor(cgColor: s.color.cgColor) ?? .red
         onStyleChange?(s)
+    }
+
+    /// The mode segments for `mode`, its segment selected.
+    private func showConceal(_ mode: ConcealMode) {
+        let items = Self.concealItems(mode)
+        if concealMode.items != items { concealMode.items = items }
+        concealMode.selectedIndex = Self.concealIndex(mode)
+    }
+
+    private func setConceal(_ mode: ConcealMode) {
+        let resized = concealMode.items != Self.concealItems(mode)
+        showConceal(mode)
+        var s = style; s.conceal = mode; changed(s)
+        if resized { onResize?() }
+    }
+
+    /// The "…" segment's menu: the pixelate modes. The selection stays on the mode in use until one is picked.
+    private func showConcealMenu() {
+        showConceal(style.conceal)
+        if concealMenu.isShown { concealMenu.close(); return }
+        let rows: [SLMenuPanel.Row] = Self.moreConcealModes.map { mode in
+            .item(title: mode == .pixelate ? "Pixelate" : "Pixelate Text", icon: mode == .pixelate ? .pixelate : .pixelateText, shortcut: nil,
+                  checked: mode == style.conceal ? true : nil) { [weak self] in self?.setConceal(mode) }
+        }
+        let menu = SLMenuPanel(rows: rows)
+        menu.onActivate = { [weak self] in self?.concealMenu.close() }
+        concealMenu.show(content: menu, relativeTo: concealMode, rect: concealMode.rect(forItem: Self.concealModes.count), edge: .below)
     }
 
     private func togglePalette() {

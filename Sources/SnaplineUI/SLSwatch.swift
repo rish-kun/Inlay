@@ -15,6 +15,7 @@ public final class SLSwatch: SLControl {
     public required init?(coder: NSCoder) { fatalError("not used") }
 
     public override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
+    public override var accessibilityKind: NSAccessibility.Role? { .button }
 
     public override func draw(_ dirtyRect: NSRect) {
         let inset: CGFloat = isSelected || isHovered ? 4 : 3

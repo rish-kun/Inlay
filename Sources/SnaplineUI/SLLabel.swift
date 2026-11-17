@@ -20,6 +20,11 @@ public final class SLLabel: NSView {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    // VoiceOver reads the text (an empty label stays out of the way).
+    public override func isAccessibilityElement() -> Bool { !text.isEmpty }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    public override func accessibilityValue() -> Any? { text }
+
     private var attributes: [NSAttributedString.Key: Any] {
         let font: NSFont, defaultColor: NSColor
         switch style {

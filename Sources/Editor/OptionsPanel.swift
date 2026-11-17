@@ -7,12 +7,19 @@ protocol OptionsPanelContent: NSView {
     /// Lays the controls out at most `maxWidth` wide (wrapping onto rows as needed) and returns
     /// the size they take.
     func fit(maxWidth: CGFloat) -> CGSize
+    /// The panel's padding above and below the controls.
+    var panelPadding: CGFloat { get }
+}
+
+extension OptionsPanelContent {
+    var panelPadding: CGFloat { OptionsPanel.verticalPadding }
 }
 
 /// Shottr's floating options panel: the current tool's options in a small rounded panel over the
 /// canvas's top right corner, under the toolbar. A "‹" at its leading end folds it into a tab
-/// showing the tool's icon; clicking the tab opens it again. It wraps its options onto more
-/// rows in a narrow window rather than ever reaching past the canvas.
+/// showing the tool's icon; clicking the tab opens it again (⌥⌘O does either). It wraps its
+/// options onto more rows in a narrow window rather than ever reaching past the canvas, and folds
+/// itself over a canvas too short for it (`autoFolds`) until it's opened there.
 @MainActor
 final class OptionsPanel: NSView {
     /// From the canvas's edges.
@@ -24,19 +31,33 @@ final class OptionsPanel: NSView {
     /// Between the "‹" and the options.
     nonisolated static let buttonGap: CGFloat = 4
     nonisolated static let cornerRadius: CGFloat = 8
+    /// The folded tab's padding around its button (a 28 pt square, as tall as the options' panel).
+    nonisolated static let tabPadding: CGFloat = 3
+    /// The least image a canvas keeps visible under the open panel; with less, it folds.
+    nonisolated static let minImageBelow: CGFloat = 60
+    /// The fold key, as the tooltips show it.
+    static let foldKey = "⌥⌘O"
 
     /// The "‹" that folds the panel.
-    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options", side: buttonSide, iconSide: 14)
+    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options (\(foldKey))", side: buttonSide, iconSide: 14)
     /// The folded panel: the tool's icon.
-    let expandButton = SLIconButton(icon: .advanced, toolTip: "Show Options", side: buttonSide)
-    /// The panel was folded (true) or opened by the user.
+    let expandButton = SLIconButton(icon: .advanced, toolTip: "Show Options (\(foldKey))", side: buttonSide)
+    /// The user folded (true) or opened the panel.
     var onToggle: ((Bool) -> Void)?
     /// Where scrolling over the panel goes (the canvas's scroll view).
     weak var scrollTarget: NSView?
 
-    private(set) var collapsed = false
+    /// Whether the panel shows as its tab: the user folded it, or it folded itself.
+    var collapsed: Bool { folded || autoFolded }
+    /// The user's fold: one choice for the session (the editor sets it from there).
+    private(set) var folded = false
+    /// The canvas is too short for the open panel (`autoFolds`), and the user hasn't opened it here.
+    private(set) var autoFolded = false
+    /// The user opened the panel in this editor while it had folded itself: it stays open here.
+    private var keepsOpen = false
     private(set) var content: OptionsPanelContent?
     private var contentFrame = CGRect.zero
+    private var padding: CGFloat { collapsed ? Self.tabPadding : content?.panelPadding ?? Self.verticalPadding }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -47,8 +68,8 @@ final class OptionsPanel: NSView {
         layer?.masksToBounds = false
         layer?.shadowRadius = 6
         layer?.shadowOffset = CGSize(width: 0, height: -2)
-        collapseButton.onPress = { [weak self] in self?.setCollapsed(true) }
-        expandButton.onPress = { [weak self] in self?.setCollapsed(false) }
+        collapseButton.onPress = { [weak self] in self?.toggleFromUser() }
+        expandButton.onPress = { [weak self] in self?.toggleFromUser() }
         for b in [collapseButton, expandButton] { addSubview(b) }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -65,20 +86,40 @@ final class OptionsPanel: NSView {
         expandButton.icon = icon
     }
 
-    /// Folds or opens the panel, as its buttons do.
+    /// Folds the open panel or opens the folded one, as its "‹" and tab do (and ⌥⌘O).
+    func toggleFromUser() { setCollapsed(!collapsed) }
+
+    /// Folds or opens the panel as the user does: the choice goes to `onToggle` (the session's).
+    /// Opening a panel that folded itself keeps it open in this editor.
     func setCollapsed(_ fold: Bool) {
         guard fold != collapsed else { return }
-        collapsed = fold
-        content?.isHidden = fold
+        if !fold, autoFolded { keepsOpen = true; autoFolded = false }
+        folded = fold
+        content?.isHidden = collapsed
         onToggle?(fold)
     }
 
+    /// Takes the session's fold (another editor changed it); no `onToggle`.
+    func syncFolded(_ fold: Bool) {
+        guard fold != folded else { return }
+        folded = fold
+        content?.isHidden = collapsed
+    }
+
+    /// Whether the open panel, `panelHeight` tall, folds itself over a canvas `canvasHeight` tall
+    /// showing `imageHeight` points of image: the canvas can't hold it (with its insets) above
+    /// `minImageBelow` of image, or, floating over the image (`floats`: not the Backdrop's, which
+    /// the image keeps clear of), the image shows shorter than three of it.
+    nonisolated static func autoFolds(panelHeight: CGFloat, canvasHeight: CGFloat, imageHeight: CGFloat, floats: Bool) -> Bool {
+        canvasHeight < panelHeight + 2 * inset + minImageBelow || (floats && imageHeight < 3 * panelHeight)
+    }
+
     /// The panel's size for content `size` (or folded), its padding and "‹" included.
-    nonisolated static func size(content: CGSize, collapsed: Bool) -> CGSize {
-        let tab = buttonSide + 2 * verticalPadding
+    nonisolated static func size(content: CGSize, collapsed: Bool, padding: CGFloat = verticalPadding) -> CGSize {
+        let tab = buttonSide + 2 * tabPadding
         if collapsed { return CGSize(width: tab, height: tab) }
         return CGSize(width: leadingPadding + buttonSide + buttonGap + content.width + trailingPadding,
-                      height: max(tab, content.height + 2 * verticalPadding))
+                      height: max(tab, content.height + 2 * padding))
     }
 
     /// The widest the options may be in a canvas `width` wide.
@@ -91,16 +132,17 @@ final class OptionsPanel: NSView {
         CGRect(x: canvas.maxX - inset - size.width, y: canvas.maxY - inset - size.height, width: size.width, height: size.height)
     }
 
-    /// Lays the panel and its options out for `canvas`, the canvas's frame in the panel's superview.
-    func place(in canvas: CGRect) {
+    /// Lays the panel and its options out for `canvas`, the canvas's frame in the panel's
+    /// superview, over `imageHeight` points of image (at most the canvas's height); it folds itself
+    /// when that is too short for it.
+    func place(in canvas: CGRect, imageHeight: CGFloat, floats: Bool) {
         guard canvas.width > 0, canvas.height > 0, let content else { return }
-        var used = CGSize.zero
-        if !collapsed {
-            used = content.fit(maxWidth: max(1, Self.contentRoom(canvasWidth: canvas.width)))
-            contentFrame = CGRect(x: Self.leadingPadding + Self.buttonSide + Self.buttonGap, y: Self.verticalPadding,
-                                  width: used.width, height: used.height)
-        }
-        let f = Self.frame(size: Self.size(content: used, collapsed: collapsed), in: canvas).integral
+        let used = content.fit(maxWidth: max(1, Self.contentRoom(canvasWidth: canvas.width)))
+        let open = Self.size(content: used, collapsed: false, padding: content.panelPadding)
+        autoFolded = !keepsOpen && Self.autoFolds(panelHeight: open.height, canvasHeight: canvas.height, imageHeight: imageHeight, floats: floats)
+        content.isHidden = collapsed
+        contentFrame = CGRect(x: Self.leadingPadding + Self.buttonSide + Self.buttonGap, y: padding, width: used.width, height: used.height)
+        let f = Self.frame(size: collapsed ? Self.size(content: used, collapsed: true) : open, in: canvas).integral
         if f != frame { frame = f }
         needsLayout = true
     }
@@ -113,7 +155,7 @@ final class OptionsPanel: NSView {
         collapseButton.isHidden = collapsed
         expandButton.isHidden = !collapsed
         collapseButton.frame = CGRect(x: Self.leadingPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
-        expandButton.frame = CGRect(x: Self.verticalPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
+        expandButton.frame = CGRect(x: Self.tabPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
         if !collapsed { content?.frame = contentFrame }
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
     }

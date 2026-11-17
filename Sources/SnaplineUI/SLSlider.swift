@@ -18,6 +18,20 @@ public final class SLSlider: SLControl {
 
     public override var intrinsicContentSize: NSSize { NSSize(width: 120, height: SLTheme.controlHeight) }
 
+    // VoiceOver: a slider over `range`, stepped a tenth of it at a time.
+    public override var accessibilityKind: NSAccessibility.Role? { .slider }
+    public override func accessibilityValue() -> Any? { value }
+    public override func accessibilityMinValue() -> Any? { range.lowerBound }
+    public override func accessibilityMaxValue() -> Any? { range.upperBound }
+    public override func accessibilityPerformIncrement() -> Bool { stepForAccessibility(1) }
+    public override func accessibilityPerformDecrement() -> Bool { stepForAccessibility(-1) }
+
+    private func stepForAccessibility(_ sign: Double) -> Bool {
+        guard isEnabled else { return false }
+        setValueFromUser(value + sign * (range.upperBound - range.lowerBound) / 10, final: true)
+        return true
+    }
+
     private func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
     private var fraction: CGFloat {
         range.upperBound > range.lowerBound ? CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound)) : 0

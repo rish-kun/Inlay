@@ -255,7 +255,8 @@ import Imaging
 @Test @MainActor func backdropToolAddsEditsAndRemoves() {
     let e = makeEditor()
     #expect(key(e, 40, "k") && e.currentTool == .backdrop)
-    #expect(e.editorDocument.backdrop == .default && !e.backdropBar.isHidden && e.optionsBar.isHidden)
+    // Its options in the panel (folded to a tab in this 120 pt canvas: round 12).
+    #expect(e.editorDocument.backdrop == .default && e.optionsPanel.content === e.backdropBar && e.optionsBar.isHidden)
     e.backdropBar.padding.setValueFromUser(100, final: false)      // preview only
     #expect(e.editorDocument.backdrop?.padding == 48)
     e.backdropBar.padding.setValueFromUser(100, final: true)

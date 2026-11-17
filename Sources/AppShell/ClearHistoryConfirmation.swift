@@ -3,7 +3,8 @@ import SnaplineUI
 
 /// Clear Capture History asks first, in a kit popover beside what was clicked (the status item,
 /// or the button in Settings): what goes, then Cancel or Clear. Return clears; Esc, Cancel or a
-/// click elsewhere leaves everything kept.
+/// click elsewhere leaves everything kept. Tab and Shift-Tab move a focus ring between the buttons
+/// and Space presses the ringed one, as in a system alert; VoiceOver reads it as a dialog.
 @MainActor
 final class ClearHistoryConfirmation: NSView, SLPopoverKeyHandling {
     let cancel = SLButton(title: "Cancel")
@@ -44,7 +45,14 @@ final class ClearHistoryConfirmation: NSView, SLPopoverKeyHandling {
         ])
         cancel.onPress = { [weak self] in self?.popover?.close() }
         clear.onPress = { [weak self] in self?.confirm() }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilitySubrole(.dialog)
+        setAccessibilityLabel("Clear capture history?")
     }
+
+    /// The button Tab last moved the focus ring to (nil: none yet).
+    private(set) var focused: SLButton?
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -54,8 +62,21 @@ final class ClearHistoryConfirmation: NSView, SLPopoverKeyHandling {
     }
 
     func popoverKeyDown(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 36 || event.keyCode == 76 else { return false }   // Return, Enter
-        confirm()
+        switch event.keyCode {
+        case 36, 76:                                                   // Return, Enter: the default button
+            confirm()
+        case 48:                                                       // Tab, Shift-Tab: the other button
+            let order = [cancel, clear]
+            let next = focused.flatMap { order.firstIndex(of: $0) }.map { order[($0 + 1) % order.count] }
+                ?? (event.modifierFlags.contains(.shift) ? clear : cancel)
+            for b in order { b.showsKeyFocus = b === next }
+            focused = next
+        case 49:                                                       // Space: the ringed button
+            guard let focused else { return false }
+            focused.performPress()
+        default:
+            return false
+        }
         return true
     }
 }

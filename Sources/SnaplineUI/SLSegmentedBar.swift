@@ -69,8 +69,12 @@ public final class SLSegmentedBar: SLControl {
         }
     }
     private var titled: Bool { showsTitles && items.allSatisfy { $0.title != nil } }
-    static let titlePadding: CGFloat = 10
-    static var titleAttributes: [NSAttributedString.Key: Any] { [.font: NSFont.systemFont(ofSize: 12)] }
+    /// Titles' font and the room either side of each (Shottr's options panel sets them small).
+    public var titleFont = NSFont.systemFont(ofSize: 12) { didSet { metricsChanged() } }
+    public var titlePadding: CGFloat = 10 { didSet { metricsChanged() } }
+    /// A grouped bar's height (a toolbar's is its chip's).
+    public var barHeight = SLTheme.controlHeight { didSet { metricsChanged() } }
+    private var titleAttributes: [NSAttributedString.Key: Any] { [.font: titleFont] }
     private let iconSide: CGFloat
     public var selectedIndex: Int? { didSet { needsDisplay = true } }
     public var onChange: ((Int) -> Void)?
@@ -93,7 +97,13 @@ public final class SLSegmentedBar: SLControl {
     public required init?(coder: NSCoder) { fatalError("not used") }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: width(titled: titled), height: look == .toolbar ? SLTheme.toolbarChipSide : SLTheme.controlHeight)
+        NSSize(width: width(titled: titled), height: look == .toolbar ? SLTheme.toolbarChipSide : barHeight)
+    }
+
+    private func metricsChanged() {
+        invalidateIntrinsicContentSize()
+        rebuildToolTips()
+        needsDisplay = true
     }
 
     /// The bar's width with titles (if every item has one) or with icons.
@@ -101,7 +111,7 @@ public final class SLSegmentedBar: SLControl {
 
     private func segmentWidths(titled: Bool) -> [CGFloat] {
         guard titled, items.allSatisfy({ $0.title != nil }) else { return Array(repeating: itemWidth, count: items.count) }
-        return items.map { ceil(($0.title! as NSString).size(withAttributes: Self.titleAttributes).width) + 2 * Self.titlePadding }
+        return items.map { ceil(($0.title! as NSString).size(withAttributes: titleAttributes).width) + 2 * titlePadding }
     }
 
     public func index(at point: CGPoint) -> Int? {
@@ -178,7 +188,8 @@ public final class SLSegmentedBar: SLControl {
                     ? CGRect(x: rect.midX - chipSide / 2, y: rect.midY - chipSide / 2, width: chipSide, height: chipSide)
                     : rect.insetBy(dx: 1, dy: 1)
                 let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - 1
-                fill.setFill()
+                // A disabled bar's chip dims with its content.
+                (enabled ? fill : fill.withAlphaComponent(fill.alphaComponent * 0.4)).setFill()
                 NSBezierPath(roundedRect: chip, xRadius: radius, yRadius: radius).fill()
             }
             // A grouped bar's lines stop short of the selected chip, as Shottr's do.
@@ -191,7 +202,7 @@ public final class SLSegmentedBar: SLControl {
             let onAccent = selected && look == .grouped
             let color = (onAccent ? NSColor.white : SLTheme.label).withAlphaComponent(enabled ? 1 : onAccent ? 0.6 : 0.3)
             if titled, let title = items[i].title {
-                var attributes = Self.titleAttributes
+                var attributes = titleAttributes
                 attributes[.foregroundColor] = color
                 let text = NSAttributedString(string: title, attributes: attributes)
                 let size = text.size()
@@ -219,10 +230,51 @@ public final class SLSegmentedBar: SLControl {
         }
     }
 
+    // MARK: Accessibility
+
+    /// VoiceOver: a radio group (one segment stays selected) or a group of buttons, one child per segment.
+    public override var accessibilityKind: NSAccessibility.Role? { mode == .selectOne ? .radioGroup : .group }
+    private var segmentElements: [SegmentElement] = []
+
+    public override func accessibilityChildren() -> [Any]? {
+        if segmentElements.count != items.count { segmentElements = items.indices.map { i in
+            SegmentElement { [weak self] in
+                guard let self, isEnabled, items.indices.contains(i) else { return false }
+                press(at: i)
+                return true
+            }
+        } }
+        for (i, e) in segmentElements.enumerated() {
+            e.setAccessibilityParent(self)
+            e.setAccessibilityRole(mode == .selectOne ? .radioButton : .button)
+            e.setAccessibilityLabel(items[i].title.map { showsTitles ? $0 : items[i].toolTip } ?? items[i].toolTip)
+            e.setAccessibilityValue(mode == .selectOne ? NSNumber(value: selectedIndex == i) : nil)
+            e.setAccessibilityEnabled(isEnabled)
+            e.setAccessibilityFrameInParentSpace(rect(forItem: i))
+        }
+        return segmentElements
+    }
+
     private func backing(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor? {
         if selected { return look == .toolbar ? SLTheme.toolSelected : SLTheme.controlAccent }
         if pressed { return SLTheme.controlPressed }
         if hovered { return SLTheme.controlHover }
         return nil
+    }
+}
+
+/// One segment for VoiceOver: pressing it presses the segment.
+private final class SegmentElement: NSAccessibilityElement {
+    private let pressSegment: @MainActor @Sendable () -> Bool
+
+    init(press: @escaping @MainActor @Sendable () -> Bool) {
+        pressSegment = press
+        super.init()
+    }
+
+    // Accessibility calls come on the main thread.
+    override func accessibilityPerformPress() -> Bool {
+        let press = pressSegment
+        return MainActor.assumeIsolated { press() }
     }
 }

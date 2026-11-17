@@ -93,8 +93,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private(set) var builtOptionsPanel: OptionsPanel?
     private(set) var builtOptionsBar: OptionsBar?
     private var builtBackdropBar: BackdropBar?
-    /// Whether the options panel is folded: one choice for every editor, for the app's session.
+    /// Whether the options panel is folded: one choice for every editor, for the app's session
+    /// (each editor takes it up when it becomes key or changes tool).
     static var optionsPanelCollapsed = false
+    /// The ruler's and spotlight's keys were shown in a toast this session (once each).
+    static var toolHintsShown: Set<Tool> = []
+    /// The top reserve to set once the gesture in progress ends (it never changes during one).
+    private var pendingTopReserve: CGFloat?
     /// The user sized the window by hand: a backdrop going on or off doesn't change its height.
     private var userResized = false
     var wallpaperLoading = false
@@ -226,7 +231,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let p = builtOptionsPanel { return p }
         let p = OptionsPanel()
         p.isHidden = true
-        if Self.optionsPanelCollapsed { p.setCollapsed(true) }
+        p.syncFolded(Self.optionsPanelCollapsed)
         p.onToggle = { [weak self] folded in
             Self.optionsPanelCollapsed = folded
             self?.placeOptionsPanel()
@@ -244,6 +249,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         b.isHidden = true
         b.onStyleChange = { [weak self] style in self?.optionsChanged(style) }
         b.onRulerUnits = { [weak self] points in self?.setRulerUnits(points: points) }
+        b.onResize = { [weak self] in self?.placeOptionsPanel() }
         b.configure(tool: currentTool, style: style(for: currentTool))
         b.rulerUnits.selectedIndex = rulerInPoints ? 1 : 0
         builtOptionsBar = b
@@ -270,6 +276,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let show = !backdropMode && (currentTool.showsOptions || selectedID != nil)
         let content: OptionsPanelContent? = backdropMode ? backdropBar : show ? optionsBar : nil
         if let content {
+            optionsPanel.syncFolded(Self.optionsPanelCollapsed)
             optionsPanel.show(content, icon: backdropMode ? Tool.backdrop.icon : optionsBar.tool.icon)
             optionsPanel.isHidden = false
             placeOptionsPanel()
@@ -277,19 +284,52 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             builtOptionsBar?.isHidden = true
             builtBackdropBar?.isHidden = true
             builtOptionsPanel?.isHidden = true
-            clipView?.topReserve = 0
+            setTopReserve(0)
         }
     }
 
     private var clipView: CenteringClipView? { scrollView.contentView as? CenteringClipView }
 
-    /// Pins the showing options panel to the canvas's top right, laid out for its width; an image
-    /// with room to spare keeps clear of it.
+    /// Pins the showing options panel to the canvas's top right, laid out for its width. Only the
+    /// Backdrop's (open) panel keeps the image below it, when there is room: the drawing tools'
+    /// float over the image, which so never moves when a shape is selected or the tool changes.
     private func placeOptionsPanel() {
         guard let p = builtOptionsPanel, !p.isHidden else { return }
         let canvas = scrollView.frame
-        p.place(in: canvas)
-        clipView?.topReserve = canvas.height > 0 ? canvas.maxY - p.frame.minY + OptionsPanel.inset : 0
+        let backdrop = p.content === builtBackdropBar
+        p.place(in: canvas, imageHeight: min(self.canvas.bounds.height * scrollView.magnification, canvas.height), floats: !backdrop)
+        setTopReserve(backdrop && !p.collapsed && canvas.height > 0 ? canvas.maxY - p.frame.minY + OptionsPanel.inset : 0)
+    }
+
+    /// Sets the room the image keeps clear of at the canvas's top, once no gesture is in progress.
+    private func setTopReserve(_ reserve: CGFloat) {
+        guard gesture == nil else { pendingTopReserve = reserve; return }
+        pendingTopReserve = nil
+        clipView?.topReserve = reserve
+    }
+
+    /// A gesture ended: the reserve it held back applies now.
+    private func gestureEnded() {
+        if let r = pendingTopReserve { setTopReserve(r) }
+    }
+
+    /// Folds or opens the options panel (View ▸ Hide/Show Tool Options, ⌥⌘O), as its "‹" and tab do.
+    @objc func toggleToolOptions(_ sender: Any?) {
+        guard let p = builtOptionsPanel, !p.isHidden else { return }
+        p.toggleFromUser()
+    }
+
+    /// The ruler's and spotlight's keys, once a session, the first time either tool is chosen
+    /// (they're in the panel's tooltips too).
+    private func showToolHintOnce() {
+        let hint: String? = switch currentTool {
+        case .ruler: "Ruler: 1, 2 turn it · arrows move it · click imprints"
+        case .spotlight: "Spotlight: 1–9 set the darkness"
+        default: nil
+        }
+        guard let hint, window?.isVisible == true, !Self.toolHintsShown.contains(currentTool) else { return }
+        Self.toolHintsShown.insert(currentTool)
+        Toast.show(hint, kind: .info)
     }
 
     private func wire() {
@@ -394,7 +434,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let canvas = scrollView.frame
             let f = p.frame
             panel = String(format: "%.0fx%.0f right-gap=%.0f top-gap=%.0f covers=%.0f%%%@", f.width, f.height, canvas.maxX - f.maxX,
-                           canvas.maxY - f.maxY, 100 * f.width * f.height / max(1, canvas.width * canvas.height), p.collapsed ? " folded" : "")
+                           canvas.maxY - f.maxY, 100 * f.width * f.height / max(1, canvas.width * canvas.height),
+                           p.autoFolded ? " auto-folded" : p.collapsed ? " folded" : "")
+            panel += String(format: " reserve=%.0f", clipView?.topReserve ?? 0)
             if !canvas.insetBy(dx: -0.5, dy: -0.5).contains(f) { panel += " OUTSIDE-canvas" }
             if !p.collapsed, let b = builtBackdropBar, !b.isHidden {
                 panel += String(format: " backdrop rows=%d sliders=%@ values=%@ clips=%@", b.rows, b.collapsed ? "picker" : "all",
@@ -475,6 +517,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return CGRect(x: v.minX, y: canvas.bounds.maxY - v.maxY, width: v.width, height: v.height).integral
     }
     #endif
+
+    /// Another editor may have folded or opened the options: this one follows.
+    public func windowDidBecomeKey(_ notification: Notification) {
+        guard let p = builtOptionsPanel, p.folded != Self.optionsPanelCollapsed else { return }
+        p.syncFolded(Self.optionsPanelCollapsed)
+        placeOptionsPanel()
+    }
 
     public func windowDidResignKey(_ notification: Notification) {
         // A key-up can be lost while another window is key; don't leave a ruler stuck on.
@@ -561,6 +610,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         builtOptionsBar?.rulerUnits.selectedIndex = rulerInPoints ? 1 : 0
         updateOptionsBarVisibility()
         updateRuler()
+        showToolHintOnce()
     }
 
     /// The style a new annotation from `tool` gets.
@@ -645,6 +695,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case .up(let p, let command, let time):
             guard let g = gesture else { return }
             gesture = nil
+            defer { gestureEnded() }
             var op = g.mouseUp(p, time: time)
             canvas.setPreview(nil)
             let snaps = !command && !g.usedShift
@@ -855,6 +906,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func magnificationChanged() {
         canvas.setMagnification(scrollView.magnification, backingScale: window?.backingScaleFactor ?? 2)
         updateInfo()
+        placeOptionsPanel()   // the image's height on screen decides whether the panel folds itself
     }
 
     /// Delete removes the selected annotation; in Select & Crop with an area selected, it erases
@@ -923,6 +975,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func cancelGesture() {
         guard gesture != nil else { return }
         gesture = nil
+        defer { gestureEnded() }
         canvas.setPreview(nil)
         canvas.setCropOverlay(pendingCrop)
         keepingImagePlace { canvas.sync(with: editorDocument) }
@@ -1084,6 +1137,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case #selector(editorUndo(_:)): textEditor != nil || editorDocument.canUndo
         case #selector(editorRedo(_:)): textEditor != nil || editorDocument.canRedo
         case #selector(delete(_:)): selectedID != nil || (currentTool == .crop && pendingCrop != nil)
+        case #selector(toggleToolOptions(_:)):
+            {
+                let p = builtOptionsPanel.flatMap { $0.isHidden ? nil : $0 }
+                item.title = p?.collapsed == true ? "Show Tool Options" : "Hide Tool Options"
+                return p != nil
+            }()
         case #selector(rasterize(_:)): !editorDocument.annotations.isEmpty
         case #selector(resizeImage(_:)):
             {

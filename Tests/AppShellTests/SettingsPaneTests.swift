@@ -119,3 +119,36 @@ import Testing
     pane.keepHistory.performPress()
     #expect(s.keepCaptureHistory && cleared == 2 && pane.clearHistory.isEnabled)
 }
+
+// Round 12: the Clear confirmation from the keyboard and VoiceOver. Tab rings Cancel, Space presses
+// it (nothing cleared); Shift-Tab from none rings Clear; Return always clears; the buttons are buttons.
+@Test @MainActor func clearConfirmationTakesTabSpaceAndVoiceOver() {
+    let s = freshSettings()
+    var cleared = 0
+    let pane = AdvancedSettingsPane(settings: s, clearHistory: { cleared += 1 })
+    let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 520, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = pane
+    defer { pane.confirmation.close(); window.close() }
+    func confirmation() -> ClearHistoryConfirmation? { pane.confirmation.window?.contentView?.subviews.first as? ClearHistoryConfirmation }
+    func key(_ code: UInt16, shift: Bool = false) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [], timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+    pane.clearHistory.performPress()
+    guard let c = confirmation() else { Issue.record("no confirmation"); return }
+    #expect(c.isAccessibilityElement() && c.accessibilityLabel() == "Clear capture history?")
+    #expect(c.cancel.isAccessibilityElement() && c.cancel.accessibilityRole() == .button && c.cancel.accessibilityLabel() == "Cancel")
+    #expect(c.popoverKeyDown(key(49)) == false)                       // Space with nothing ringed: not used
+    #expect(c.popoverKeyDown(key(48)) && c.focused === c.cancel && c.cancel.showsKeyFocus && !c.clear.showsKeyFocus)
+    #expect(c.popoverKeyDown(key(48)) && c.focused === c.clear)       // Tab again: the other one
+    #expect(c.popoverKeyDown(key(48, shift: true)) && c.focused === c.cancel)
+    #expect(c.popoverKeyDown(key(49)) && !pane.confirmation.isShown && cleared == 0)   // Space on Cancel: kept
+    pane.clearHistory.performPress()
+    guard let d = confirmation() else { Issue.record("no confirmation"); return }
+    #expect(d.popoverKeyDown(key(48, shift: true)) && d.focused === d.clear)
+    #expect(d.popoverKeyDown(key(48)) && d.focused === d.cancel)
+    #expect(d.popoverKeyDown(key(36)) && cleared == 1)                // Return: the default button, whatever is ringed
+    pane.clearHistory.performPress()
+    #expect(confirmation()?.clear.accessibilityPerformPress() == true && cleared == 2)
+}

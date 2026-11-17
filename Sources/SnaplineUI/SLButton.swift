@@ -14,6 +14,9 @@ public final class SLButton: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    public override var accessibilityKind: NSAccessibility.Role? { .button }
+    public override func accessibilityLabel() -> String? { title }
+
     private var attrs: [NSAttributedString.Key: Any] {
         let color: NSColor = style == .primary ? .white : SLTheme.label
         return [.font: NSFont.systemFont(ofSize: 13, weight: .regular), .foregroundColor: color.withAlphaComponent(isEnabled ? 1 : 0.45)]
@@ -37,6 +40,7 @@ public final class SLButton: SLControl {
             (stateFill() ?? .clear).setFill()
         }
         path.fill()
+        drawKeyFocusRing(path)
         let s = (title as NSString).size(withAttributes: attrs)
         (title as NSString).draw(at: NSPoint(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2), withAttributes: attrs)
     }

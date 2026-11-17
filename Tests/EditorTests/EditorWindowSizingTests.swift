@@ -584,7 +584,7 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
         // 8 pt in from the canvas's top and right edges, inside it, one row for every tool at this width.
         #expect(panel.maxX == canvas.maxX - OptionsPanel.inset && panel.maxY == canvas.maxY - OptionsPanel.inset, "\(tool)")
         #expect(canvas.contains(panel) && e.optionsBar.rows == 1, "\(tool) \(panel)")
-        #expect(panel.height == SLTheme.controlHeight + 2 * OptionsPanel.verticalPadding, "\(tool)")
+        #expect(panel.height == OptionsBar.rowHeight + 2 * OptionsBar.padding, "\(tool)")   // round 12: Shottr's 28 pt
     }
     // Zooming never moves the window or the panel either.
     e.currentTool = .arrow
@@ -643,7 +643,7 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
     #expect(size == CGSize(width: OptionsPanel.leadingPadding + OptionsPanel.buttonSide + OptionsPanel.buttonGap + 300 + OptionsPanel.trailingPadding,
                            height: 36))
     #expect(OptionsPanel.frame(size: size, in: canvas) == CGRect(x: 859 - 8 - size.width, y: 485 - 8 - 36, width: size.width, height: 36))
-    let tab = OptionsPanel.buttonSide + 2 * OptionsPanel.verticalPadding
+    let tab = OptionsPanel.buttonSide + 2 * OptionsPanel.tabPadding
     #expect(OptionsPanel.size(content: CGSize(width: 300, height: 64), collapsed: true) == CGSize(width: tab, height: tab))
     // The options' room leaves the panel's own chrome and the inset on both sides.
     #expect(OptionsPanel.contentRoom(canvasWidth: 859) + OptionsPanel.size(content: .zero, collapsed: false).width + 16 == 859)

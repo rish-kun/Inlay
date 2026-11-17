@@ -61,6 +61,8 @@ public enum MainMenu {
             item("Fit", #selector(EditorWindowController.zoomToFit(_:)), "1"),
             item("100%", #selector(EditorWindowController.zoomToActualSize(_:)), "0"),
             item("Zoom to Selection", #selector(EditorWindowController.zoomToSelection(_:)), "2"),
+            .separator(),
+            item("Hide Tool Options", #selector(EditorWindowController.toggleToolOptions(_:)), "o", [.command, .option]),
         ]))
         NSApp.mainMenu = main
     }
