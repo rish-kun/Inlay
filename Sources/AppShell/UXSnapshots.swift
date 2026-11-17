@@ -196,16 +196,17 @@ extension AppDelegate {
                         // Blur's "…" menu open under its segment: drawn from its own view (a window
                         // capture of a child window comes back as the whole window group, scaled
                         // down), on its own and into the editor's shot at its place.
+                        let closed = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false)
                         editor.pressConcealMoreForSelfTest()
                         try? await Task.sleep(for: .milliseconds(300))
                         if let menu = win.childWindows?.first, let view = menu.contentView,
                            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                             view.cacheDisplay(in: view.bounds, to: rep)
-                            note("blur-more-menu frame=\(menu.frame) panel=\(editor.optionsPanelFrameForSelfTest ?? .zero) in window=\(win.frame)")
+                            note("blur-more-menu frame=\(menu.frame) panel=\(editor.optionsPanelFrameForSelfTest ?? .zero) in window=\(win.frame)"
+                                 + " inside-window=\(win.frame.contains(menu.frame))")
                             if let menuShot = rep.cgImage {
                                 write(menuShot, "editor-\(name)-menu.png")
-                                if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false),
-                                   let open = Self.drawing(menuShot, at: menu.frame, into: shot, of: win.frame) {
+                                if let closed, let open = Self.drawing(menuShot, at: menu.frame, into: closed, of: win.frame) {
                                     write(open, "editor-\(name).png")
                                 }
                             }
@@ -351,15 +352,17 @@ extension AppDelegate {
     }
 
     /// `shot` (a capture of a window at `windowFrame`, without its shadow) with `child` drawn in at
-    /// `childFrame` (screen points), shadowed as a menu window is: a popover where it opened.
+    /// `childFrame` (screen points), shadowed as a menu window is: a popover where it opened. The
+    /// picture grows (transparent) to hold a child reaching past the window.
     private static func drawing(_ child: CGImage, at childFrame: CGRect, into shot: CGImage, of windowFrame: CGRect) -> CGImage? {
-        guard let c = CGContext(data: nil, width: shot.width, height: shot.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let k = CGFloat(shot.width) / windowFrame.width
-        c.draw(shot, in: CGRect(x: 0, y: 0, width: shot.width, height: shot.height))
+        let k = CGFloat(shot.width) / windowFrame.width, all = windowFrame.union(childFrame)
+        guard let c = CGContext(data: nil, width: Int((all.width * k).rounded()), height: Int((all.height * k).rounded()), bitsPerComponent: 8,
+                                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        func place(_ r: CGRect) -> CGRect { CGRect(x: (r.minX - all.minX) * k, y: (r.minY - all.minY) * k, width: r.width * k, height: r.height * k) }
+        c.draw(shot, in: place(windowFrame))
         c.setShadow(offset: CGSize(width: 0, height: -3 * k), blur: 12 * k, color: CGColor(gray: 0, alpha: 0.25))
-        c.draw(child, in: CGRect(x: (childFrame.minX - windowFrame.minX) * k, y: (childFrame.minY - windowFrame.minY) * k,
-                                 width: childFrame.width * k, height: childFrame.height * k))
+        c.draw(child, in: place(childFrame))
         return c.makeImage()
     }
 

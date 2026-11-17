@@ -41,6 +41,19 @@ public final class SLPopover {
 
     isolated deinit { tearDown() }
 
+    /// Where a popover `size` big goes beside `anchor` (screen points): its leading edge under (or
+    /// over) the anchor's, or, where that would reach past the parent window's right side (the
+    /// options panel's "…"), its trailing edge at the anchor's, as a menu does; kept on screen.
+    nonisolated static func origin(size: NSSize, anchor: CGRect, edge: Edge, parent: CGRect, visible: CGRect?) -> CGPoint {
+        var origin = CGPoint(x: anchor.minX, y: edge == .below ? anchor.minY - size.height - 4 : anchor.maxY + 4)
+        if origin.x + size.width > parent.maxX { origin.x = max(anchor.maxX - size.width, parent.minX) }
+        if let visible {
+            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - size.width - 4)
+            origin.y = min(max(origin.y, visible.minY + 4), visible.maxY - size.height - 4)
+        }
+        return origin
+    }
+
     /// Shows `content` beside `rect` of `anchor` (its bounds when nil). A click on that rect is
     /// left to the anchor's own handler, so pressing the anchor again can toggle the popover shut.
     public func show(content: NSView, relativeTo anchor: NSView, rect: NSRect? = nil, edge: Edge = .below) {
@@ -69,12 +82,7 @@ public final class SLPopover {
 
         let anchorRect = rect ?? anchor.bounds
         let anchorOnScreen = parent.convertToScreen(anchor.convert(anchorRect, to: nil))
-        var origin = NSPoint(x: anchorOnScreen.minX, y: edge == .below ? anchorOnScreen.minY - frameSize.height - 4 : anchorOnScreen.maxY + 4)
-        if let visible = parent.screen?.visibleFrame {
-            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - frameSize.width - 4)
-            origin.y = min(max(origin.y, visible.minY + 4), visible.maxY - frameSize.height - 4)
-        }
-        p.setFrameOrigin(origin)
+        p.setFrameOrigin(Self.origin(size: frameSize, anchor: anchorOnScreen, edge: edge, parent: parent.frame, visible: parent.screen?.visibleFrame))
         parent.addChildWindow(p, ordered: .above)
         p.orderFront(nil)
         let takesKeyboard = !parentTakesKey && !isAppActive()

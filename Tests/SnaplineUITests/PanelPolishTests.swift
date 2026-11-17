@@ -83,3 +83,19 @@ import Testing
     func overWhite(_ c: NSColor) -> CGFloat { c.redComponent + (1 - c.alphaComponent) }
     #expect(overWhite(inside) - overWhite(edge) > 0.12, "\(edge) \(inside)")
 }
+
+/// Round 13: a popover under an anchor at the parent window's right side (the options panel's
+/// "…") lines its right edge up with the anchor's instead of hanging past the window; elsewhere
+/// it starts under the anchor.
+@Test func popoverUnderARightHandAnchorStaysOverTheWindow() {
+    let parent = CGRect(x: 500, y: 300, width: 860, height: 550), screen = CGRect(x: 0, y: 0, width: 3000, height: 1800)
+    let size = NSSize(width: 172, height: 60)
+    let more = CGRect(x: 1360, y: 790, width: 22, height: 22)
+    let right = SLPopover.origin(size: size, anchor: more, edge: .below, parent: parent, visible: screen)
+    #expect(right == CGPoint(x: 1382 - 172, y: 790 - 60 - 4))
+    let left = SLPopover.origin(size: size, anchor: CGRect(x: 700, y: 790, width: 60, height: 22), edge: .below, parent: parent, visible: screen)
+    #expect(left.x == 700)
+    // The screen still wins over both.
+    let edge = SLPopover.origin(size: size, anchor: CGRect(x: 2990, y: 790, width: 8, height: 22), edge: .above, parent: CGRect(x: 2000, y: 0, width: 1000, height: 900), visible: screen)
+    #expect(edge.x == 3000 - 4 - 172 && edge.y == 816)
+}
