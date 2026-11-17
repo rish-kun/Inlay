@@ -142,3 +142,147 @@ import Imaging
     // A larger document scrolls as before.
     #expect(CenteringClipView.origin(120, length: 300, document: 1000, margin: 8, holding: true) == 120)
 }
+
+// MARK: Round 13
+
+@Test @MainActor func textTypedPastTheImageGrowsTheCanvasAsItIsTyped() {
+    let e = makeEditor()
+    e.currentTool = .text
+    let place = imagePlace(e)
+    // Clicked left of the image: the canvas grows to the text box at once, the image stays put.
+    e.canvas.onMouse?(.down(CGPoint(x: -200, y: 60), shift: false, clicks: 1))
+    guard let editor = e.textEditorForTests else { Issue.record("no text entry"); return }
+    #expect(e.canvas.canvasRect.minX <= -200)
+    #expect(imagePlace(e) == place)
+    let tv = editor.textView
+    #expect(e.canvas.bounds.contains(tv.frame))
+    #expect(tv.frame.minX == e.canvas.viewPoint(fromImage: CGPoint(x: -200, y: 60)).x)
+    // Typing on, to the right: still inside the canvas, which grows with it.
+    tv.insertText("A long line of text typed beside the image", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(tv.frame.width > 200)   // the box grows with the text
+    #expect(e.canvas.bounds.maxX >= tv.frame.maxX + 1)   // caret included
+    #expect(e.canvas.bounds.contains(tv.frame))
+    #expect(imagePlace(e) == place)
+    e.finishTextEditing()
+    #expect(e.editorDocument.annotations.count == 1 && e.canvas.canvasRect == e.editorDocument.canvasRect)
+    #expect(e.editorDocument.canvasRect.minX <= -200)
+    // An empty entry past the image leaves nothing behind: the canvas shrinks back.
+    e.editorUndo(nil)
+    e.canvas.onMouse?(.down(CGPoint(x: 600, y: 60), shift: false, clicks: 1))
+    #expect(e.canvas.canvasRect.maxX > 600)
+    e.finishTextEditing()
+    #expect(e.canvas.canvasRect == CGRect(x: 0, y: 0, width: 400, height: 300))
+}
+
+@Test @MainActor func rasterizeAfterACropKeepsTheCutPixelsCut() {
+    var outs: [CGImage] = []
+    let e = makeEditor { outs.append($0) }
+    e.apply(.crop(old: e.editorDocument.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 300)))
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 280, y: 100, width: 40, height: 40)), style: .default)))
+    e.copyImage(nil)
+    e.rasterize(nil)
+    e.copyImage(nil)
+    guard outs.count == 2 else { Issue.record("expected two exports"); return }
+    #expect(PixelReader.color(outs[1], at: CGPoint(x: 250, y: 200))?.a == 0)
+    #expect(TestImages.pixelsEqual(outs[0], outs[1]))
+}
+
+@Test @MainActor func aCutAnnotationShowsOnlyInsideItsCrop() {
+    let e = makeEditor()
+    let a = Annotation(id: UUID(), shape: .rect(CGRect(x: 150, y: 100, width: 200, height: 40)), style: .default)
+    e.apply(.add(a))
+    e.apply(.crop(old: e.editorDocument.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 300)))
+    #expect(e.canvas.layer(for: a.id)?.container.mask?.frame == CGRect(x: 0, y: 0, width: 200, height: 300))
+    // Something drawn past the crop extends the canvas; the cut one stays cut.
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 380, y: 100, width: 40, height: 40)), style: .default)))
+    #expect(e.canvas.canvasRect.maxX > 400 && e.canvas.layer(for: a.id)?.container.mask != nil)
+    e.editorUndo(nil); e.editorUndo(nil)
+    #expect(e.canvas.layer(for: a.id)?.container.mask == nil)
+    e.editorRedo(nil)
+    #expect(e.canvas.layer(for: a.id)?.container.mask != nil)
+    // Dragged, it's whole again.
+    e.currentTool = .crop
+    e.canvas.onMouse?(.down(CGPoint(x: 160, y: 100), shift: false, clicks: 1))
+    e.canvas.onMouse?(.dragged(CGPoint(x: 170, y: 110), shift: false))
+    #expect(e.canvas.layer(for: a.id)?.container.mask == nil)
+    e.canvas.onMouse?(.up(CGPoint(x: 170, y: 110), command: true))
+    #expect(e.editorDocument.clips.isEmpty && e.canvas.layer(for: a.id)?.container.mask == nil)
+}
+
+@Test @MainActor func backdropShadowIsMaskedOffUnderTheScreenshotAsInTheExport() {
+    let e = makeEditor()
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 450, y: 50, width: 40, height: 40)), style: .default)))
+    e.apply(.backdrop(old: nil, new: Backdrop(fill: .solid(RGBAColor(r: 0, g: 0, b: 1, a: 1)), padding: 40, shadow: 0.5)))
+    let c = e.canvas
+    // The transparent extended area (right of the image, below the box): no shadow there.
+    #expect(!c.shadowCovers(c.viewPoint(fromImage: CGPoint(x: 440, y: 250))))
+    #expect(!c.shadowCovers(c.viewPoint(fromImage: CGPoint(x: 100, y: 100))))
+    // Around the framed screenshot, and in its rounded-off corner: shadow.
+    #expect(c.shadowCovers(c.viewPoint(fromImage: CGPoint(x: -20, y: 150))))
+    let corner = c.viewPoint(fromImage: CGPoint(x: 0, y: 300))
+    #expect(c.shadowCovers(CGPoint(x: corner.x + 0.5, y: corner.y + 0.5)))
+}
+
+@Test @MainActor func checkerboardSquaresKeepTheirScreenSizeAndStayOnTheImage() {
+    let e = makeEditor()
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 450, y: 50, width: 40, height: 40)), style: .default)))
+    for m in [0.1, 0.15, 0.5, 1, 4] as [CGFloat] {
+        e.scrollView.magnification = m
+        e.canvas.setMagnification(m, backingScale: 2)
+        guard let g = e.canvas.checkerGrid else { Issue.record("no checkerboard"); return }
+        #expect(abs(g.side * m - 8) < 0.001)
+    }
+    func phase() -> CGPoint? {
+        guard let g = e.canvas.checkerGrid else { return nil }
+        let o = e.canvas.viewPoint(fromImage: .zero), p = 2 * g.side
+        func r(_ v: CGFloat) -> CGFloat { let x = v.truncatingRemainder(dividingBy: p); return abs(x) < 0.001 || abs(abs(x) - p) < 0.001 ? 0 : x }
+        return CGPoint(x: r(o.x - g.corner.x), y: r(o.y - g.corner.y))
+    }
+    #expect(phase() == .zero)
+    // The canvas grows left and down: the squares stay anchored to the image.
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -333, y: 377, width: 40, height: 40)), style: .default)))
+    #expect(e.canvas.canvasRect.minX < -333 && phase() == .zero)
+    // It covers only what's visible: a handful of tiles at any zoom.
+    #expect(e.canvas.checkerGrid.map { $0.side * 64 * 8 >= e.scrollView.contentView.bounds.width / 8 } == true)
+}
+
+@Test @MainActor func aChangedReserveLetsGoOfAHeldPlace() {
+    let e = makeEditor()
+    let clip = e.scrollView.contentView as! CenteringClipView
+    clip.hold(at: CGPoint(x: -100, y: -100))
+    #expect(clip.holdsPlacement)
+    clip.topReserve = 120
+    #expect(!clip.holdsPlacement)
+    // A resize with nothing past the crop centres the image again.
+    clip.hold(at: CGPoint(x: -100, y: -100))
+    e.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+    #expect(!clip.holdsPlacement)
+    // While something extends the canvas the image keeps its place.
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 450, y: 50, width: 40, height: 40)), style: .default)))
+    clip.hold(at: clip.bounds.origin)
+    e.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+    #expect(clip.holdsPlacement)
+}
+
+@Test @MainActor func aCopyOverTheOutputCapNeverReachesTheClipboard() {
+    // Counted at the copy action itself: the one that would clear the clipboard.
+    var copied = 0
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    let e = EditorWindowController(image: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), scale: 1, escCopies: false,
+                                   actions: EditorActions(copy: { _ in copied += 1; return Task { true } }, save: noop, saveAs: noop, pin: noop))
+    e.apply(.resize(old: 1, new: 30))   // 108 MP
+    e.copyImage(nil)
+    #expect(copied == 0)
+    e.apply(.resize(old: 30, new: 1))
+    e.copyImage(nil)
+    #expect(copied == 1)
+}
+
+@Test @MainActor func magnifierRingGoesPastTheImageEdge() {
+    let e = makeEditor()
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 450, y: 50, width: 40, height: 40)), style: .default)))
+    let m = Annotation(id: UUID(), shape: .magnifier(center: CGPoint(x: 390, y: 150), radius: 40, zoom: 2), style: .default)
+    e.apply(.add(m))
+    let rings = e.canvas.layer(for: m.id)?.container.sublayers?.compactMap { ($0 as? CAShapeLayer)?.path?.boundingBoxOfPath } ?? []
+    #expect(rings.contains { $0.maxX >= 430 })
+}

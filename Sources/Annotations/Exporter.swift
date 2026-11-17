@@ -41,9 +41,11 @@ public enum Exporter {
             BackdropRenderer.drawFill(backdrop, layout: layout, scale: scale, wallpaper: wallpaper, in: ctx)
             if let shadow {
                 ctx.saveGState()
-                // Not under the content: an extended canvas shows the fill through it.
+                // Not under the (rounded) content: an extended canvas shows the fill through it. Its
+                // rounded-off corners do get the shadow, as on screen.
+                let r = min(backdrop.innerRadius * scale, layout.content.width / 2, layout.content.height / 2)
                 ctx.addRect(CGRect(origin: .zero, size: layout.canvas))
-                ctx.addRect(layout.content)
+                ctx.addPath(CGPath(roundedRect: layout.content, cornerWidth: r, cornerHeight: r, transform: nil))
                 ctx.clip(using: .evenOdd)
                 ctx.interpolationQuality = .high
                 AnnotationRenderer.drawUpright(shadow.image, in: shadow.rect, ctx: ctx)
@@ -59,17 +61,7 @@ public enum Exporter {
         ctx.clip(to: imageRect)
         // Image pixels, positioned so the canvas lands on `imageRect`.
         ctx.translateBy(x: imageRect.minX - content.minX, y: imageRect.minY - content.minY)
-        if !shown.isNull {
-            ctx.saveGState()
-            ctx.clip(to: shown)
-            AnnotationRenderer.drawUpright(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: ctx)
-            ctx.restoreGState()
-        }
-        let context = RenderContext(base: base, assets: assets)
-        AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: context)
-        if !shown.isNull {
-            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
-        }
+        drawPicture(base: base, document: document, scale: scale, assets: assets, shown: shown, in: ctx) { $0.clip(to: shown) }
         ctx.restoreGState()
         if let backdrop, let layout {
             // Round the screenshot's corners (frame colour inside an inset, else the backdrop),
@@ -80,6 +72,49 @@ public enum Exporter {
             BackdropRenderer.forEachCorner(of: CGRect(origin: .zero, size: layout.canvas), radius: backdrop.outerRadius * scale, in: ctx) {
                 ctx.clear(CGRect(origin: .zero, size: layout.canvas))
             }
+        }
+        return ctx.makeImage()
+    }
+
+    /// The base (within what `clipBase` leaves), every annotation (each cut one only inside its
+    /// crop) and the spotlights' dim over `shown`, into a context in image pixels (y down).
+    private static func drawPicture(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, shown: CGRect,
+                                    in ctx: CGContext, clipBase: (CGContext) -> Void) {
+        if !shown.isNull {
+            ctx.saveGState()
+            clipBase(ctx)
+            AnnotationRenderer.drawUpright(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: ctx)
+            ctx.restoreGState()
+        }
+        AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets), clips: document.clips)
+        if !shown.isNull {
+            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
+        }
+    }
+
+    /// Image ▸ Rasterize: `document.rasterizeRect` (the image and the canvas) with the annotations
+    /// baked in, at native pixels, without the backdrop or the output scale. What the canvas shows
+    /// stays exactly as it was: the image's pixels the crop cut but the canvas covers stay
+    /// transparent; the image outside the canvas (hidden by the new crop) is kept.
+    public static func rasterize(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets) -> CGImage? {
+        let rect = document.rasterizeRect, image = CGRect(origin: .zero, size: document.imageSize)
+        let w = Int(rect.width), h = Int(rect.height)
+        guard w > 0, h > 0, rect.width * rect.height <= document.outputPixelLimit + image.width * image.height else { return nil }
+        let space = base.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.translateBy(x: 0, y: rect.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        let canvas = document.canvasRect, crop = document.cropRect.integral.intersection(canvas)
+        let shown = crop.intersection(image)
+        drawPicture(base: base, document: document, scale: scale, assets: assets, shown: shown, in: ctx) { ctx in
+            // Even-odd over image, canvas and crop (crop ⊂ canvas): the crop, and the image outside the canvas.
+            ctx.addRect(image)
+            ctx.addRect(canvas)
+            if !crop.isNull { ctx.addRect(crop) }
+            ctx.clip(using: .evenOdd)
         }
         return ctx.makeImage()
     }

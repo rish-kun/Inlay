@@ -70,7 +70,7 @@ extension AppDelegate {
                          ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970),
                          ("small-arrow", 320, 180), ("small-blur", 320, 180), ("wide-arrow", 2800, 260), ("wide-blur", 2800, 260),
                          ("backdrop-short", 1686, 970), ("blur-more", 1686, 970), ("light-blur-more", 1686, 970), ("select-still", 1686, 970),
-                         ("strip-arrow", 1686, 100)]
+                         ("strip-arrow", 1686, 100)] + Self.round13a
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -122,6 +122,7 @@ extension AppDelegate {
                     extraNote = " image-origin-before-select=\(before) after=\(after) \(before == after ? "still" : "MOVED")"
                 }
                 if let tool = tools[name] { editor.currentTool = tool }
+                if Self.round13a.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound13a(name, editor) }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 if name.hasSuffix("extended") || name == "extended-backdrop" {
@@ -173,7 +174,8 @@ extension AppDelegate {
                         write(shot, "editor-\(name).png")
                     }
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
-                    if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name),
+                    if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name)
+                        || Self.round13aExports.contains(name),
                        let out = editor.exportImage() {
                         note("  export-\(name).png \(out.width)x\(out.height)px alpha=\(out.alphaInfo.rawValue)")
                         write(out, "export-\(name).png")

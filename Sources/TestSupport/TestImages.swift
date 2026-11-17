@@ -153,4 +153,19 @@ public enum TestImages {
                        space: sRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
+
+    /// Whether two images have the same size and the same pixels (compared as premultiplied sRGBA).
+    public static func pixelsEqual(_ a: CGImage, _ b: CGImage) -> Bool {
+        guard a.width == b.width, a.height == b.height else { return false }
+        func bytes(_ img: CGImage) -> [UInt8] {
+            var out = [UInt8](repeating: 0, count: img.width * img.height * 4)
+            out.withUnsafeMutableBytes { buf in
+                let ctx = CGContext(data: buf.baseAddress, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4,
+                                    space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            }
+            return out
+        }
+        return bytes(a) == bytes(b)
+    }
 }

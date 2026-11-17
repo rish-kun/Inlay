@@ -43,6 +43,17 @@ final class AnnotationLayer {
         apply(a)
     }
 
+    /// Shows the annotation only inside `rect` (image pixels: the crop that cut it), or whole.
+    func setClip(_ rect: CGRect?) {
+        guard let rect else { container.mask = nil; return }
+        if let mask = container.mask, mask.frame == rect { return }
+        let mask = CALayer()
+        mask.actions = Self.noActions
+        mask.backgroundColor = CGColor(gray: 0, alpha: 1)
+        mask.frame = rect
+        container.mask = mask
+    }
+
     /// Re-rasterise text for the current zoom (shapes are vectors and need nothing).
     func setTextContentsScale(_ s: CGFloat) {
         guard let textLayer, textLayer.contentsScale != s else { return }
@@ -91,6 +102,13 @@ final class AnnotationLayer {
             } else {
                 layer.isHidden = true
             }
+            // The patch stops at the image's edge; the magnifier's ring goes on past it, as in export.
+            if case .magnifier = a.shape {
+                stroke.path = AnnotationGeometry.strokePath(a, scale: scale)
+                stroke.lineWidth = 2 * scale
+                stroke.strokeColor = a.style.color.cgColor
+                stroke.lineDashPattern = nil
+            }
             return
         }
         patchLayer?.removeFromSuperlayer()
@@ -125,6 +143,7 @@ final class AnnotationLayer {
         layer.frame = rect
         patchOffset = CGPoint(x: rect.minX - (annotation.shape.box?.minX ?? rect.minX), y: rect.minY - (annotation.shape.box?.minY ?? rect.minY))
         patchSize = rect.size
+        if case .magnifier = annotation.shape { return }   // its ring stays
         stroke.path = nil
         fill.path = nil
     }
@@ -140,7 +159,7 @@ final class AnnotationLayer {
         let layer = CALayer()
         layer.actions = Self.noActions
         layer.magnificationFilter = .nearest
-        container.addSublayer(layer)
+        container.insertSublayer(layer, at: 0)   // under the shape layers (a magnifier's ring)
         patchLayer = layer
         return layer
     }

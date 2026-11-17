@@ -418,6 +418,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public func windowDidResize(_ notification: Notification) {
         guard let window else { return }
         topBar.fit(width: window.frame.width)
+        // The image kept its place while the canvas grew; with nothing past the crop any more, a
+        // resize centres it again.
+        if canvas.canvasRect == editorDocument.cropRect.integral { clipView?.releaseHold() }
     }
 
     /// The user sized the window: it's theirs now, so a backdrop going on or off keeps its height.
@@ -512,6 +515,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onMouse?(.dragged(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), shift: false))
         canvas.onMouse?(.dragged(b, shift: false))
         canvas.onMouse?(.up(b, command: true))
+    }
+
+    /// Clicks with the Text tool at `p` (image pixels; past the image too) and types `text`, leaving
+    /// the entry open, for the UX snapshots.
+    public func typeTextForSelfTest(at p: CGPoint, _ text: String) {
+        currentTool = .text
+        canvas.onMouse?(.down(p, shift: false, clicks: 1))
+        textEditor?.textView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// The canvas as shown (live while text is typed), for the UX report.
+    public var canvasRectForSelfTest: CGRect { canvas.canvasRect }
+
+    /// Image ▸ Rasterize, for the UX snapshots.
+    public func rasterizeForSelfTest() { rasterize(nil) }
+
+    /// The checkerboard's square on screen (points) and its offset from the image's corner in squares, for the UX report.
+    public var checkerSummaryForSelfTest: String {
+        guard let g = canvas.checkerGrid else { return "checker=none" }
+        let o = canvas.viewPoint(fromImage: .zero)
+        return String(format: "checker-square=%.2fpt-on-screen anchor-offset=(%.2f,%.2f)squares", g.side * scrollView.magnification,
+                      (o.x - g.corner.x) / g.side, (o.y - g.corner.y) / g.side)
     }
 
     /// Image pixel (0, 0)'s place in the window, for the UX report (it stays put as the canvas grows).
@@ -691,7 +716,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
                 if a.shape.isSpotlight { canvas.setSpotlights(editorDocument.annotations + [a], darkness: editorDocument.spotlightDarkness) }
             case .moving(let a):
+                // Moved, it counts whole again (a crop no longer cuts it once dropped).
                 canvas.layer(for: a.id)?.update(a)
+                canvas.layer(for: a.id)?.setClip(nil)
                 keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
                 if a.shape.isSpotlight {
                     canvas.setSpotlights(editorDocument.annotations.map { $0.id == a.id ? a : $0 }, darkness: editorDocument.spotlightDarkness)
@@ -878,10 +905,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         editor.onFinish = { [weak self] op in
             guard let self else { return }
             textEditor = nil
-            if let op { apply(op) }
+            if let op { apply(op) } else { keepingImagePlace { canvas.sync(with: editorDocument) } }
             window?.makeFirstResponder(canvas)
         }
+        // Typed past the image, the canvas grows to the text as it's typed, so it shows.
+        editor.onChange = { [weak self] live, box in
+            guard let self else { return }
+            keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: live, reaching: box)) }
+        }
         textEditor = editor
+        editor.refit()
     }
 
     func finishTextEditing() {
@@ -935,8 +968,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Copy Image: on the clipboard at once, composed off the main thread from a snapshot of the
     /// editor as it is now; "Copied" once a paste would get it.
     @objc func copyImage(_ sender: Any?) {
+        // Checked first: a copy that is going to fail never clears the clipboard.
+        guard fitsOutputLimit() else { return }
         guard let written = actions.copy(exportSnapshot()) else { Toast.show("Couldn't copy the image", kind: .error); return }
-        Task { Toast.show(await written.value ? "Copied" : "Couldn't copy the image") }
+        Task {
+            let ok = await written.value
+            Toast.show(ok ? "Copied" : "Couldn't copy the image", kind: ok ? nil : .error)
+        }
+    }
+
+    /// Whether the export fits the output cap (text being typed included); if not, says so.
+    private func fitsOutputLimit() -> Bool {
+        finishTextEditing()
+        guard !editorDocument.fitsOutputLimit else { return true }
+        Toast.show("The image is too large to export — choose a smaller size", kind: .error)
+        return false
     }
 
     /// Edit ▸ Copy Text (OCR): the selection's pixels if there is one, else the whole result.
@@ -952,7 +998,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func pinImage(_ sender: Any?) { exported(actions.pin) }
 
     private func exported(_ action: @MainActor (CGImage) -> Void) {
-        guard let img = exportImage() else { Toast.show("Couldn't export the image"); return }
+        guard fitsOutputLimit() else { return }
+        guard let img = exportImage() else { Toast.show("Couldn't export the image", kind: .error); return }
         action(img)
     }
 
@@ -1050,12 +1097,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func rasterize(_ sender: Any?) {
         finishTextEditing()
         guard !editorDocument.annotations.isEmpty else { return }
-        // Everything on the canvas is kept: past the image, the new image is transparent.
-        var full = editorDocument
-        full.apply(.crop(old: full.cropRect, new: full.rasterizeRect))
-        full.apply(.resize(old: full.outputScale, new: 1))
-        full.apply(.backdrop(old: full.backdrop, new: nil))   // the frame stays a setting, not pixels
-        guard let flat = Exporter.render(base: baseImage, document: full, scale: scale, assets: assets) else {
+        // Everything on the canvas is kept, as it shows: past the image and the crop, the new image
+        // is transparent. The backdrop and output scale stay settings, not pixels.
+        guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets) else {
             Toast.show("Couldn't rasterize the image")
             return
         }
@@ -1186,6 +1230,8 @@ final class CenteringClipView: NSClipView {
     var topReserve: CGFloat = 0 {
         didSet {
             guard topReserve != oldValue, documentView != nil else { return }
+            // A held place ignores the reserve: the Backdrop's panel coming or going places it afresh.
+            holdsPlacement = false
             let origin = constrainBoundsRect(bounds).origin
             guard origin != bounds.origin else { return }
             scroll(to: origin)
@@ -1224,6 +1270,16 @@ final class CenteringClipView: NSClipView {
     func hold(at origin: CGPoint) {
         holdsPlacement = true
         let o = constrainBoundsRect(CGRect(origin: origin, size: bounds.size)).origin
+        guard o != bounds.origin else { return }
+        scroll(to: o)
+        (superview as? NSScrollView)?.reflectScrolledClipView(self)
+    }
+
+    /// Lets go of a held place, centring a smaller document again.
+    func releaseHold() {
+        guard holdsPlacement else { return }
+        holdsPlacement = false
+        let o = constrainBoundsRect(bounds).origin
         guard o != bounds.origin else { return }
         scroll(to: o)
         (superview as? NSScrollView)?.reflectScrolledClipView(self)

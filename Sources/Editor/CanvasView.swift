@@ -26,6 +26,10 @@ final class CanvasView: NSView {
     private let backdropLayer = CALayer()
     private let gradientLayer = CAGradientLayer()
     private let frameLayer = CALayer()
+    /// The framed screenshot's drop shadow, masked off under it: an extended canvas's transparent
+    /// part shows the backdrop's plain fill there, as in the export.
+    private let shadowLayer = CALayer()
+    private let shadowMask = CAShapeLayer()
     private let clipLayer = CALayer()
     private(set) var backdrop: Backdrop?
     /// The desktop picture, prepared (downscaled, blurred) for wallpaper backdrops.
@@ -92,7 +96,7 @@ final class CanvasView: NSView {
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         imageClip.addSublayer(imageLayer)
         contentLayer.addSublayer(imageClip)
-        for l in [backdropLayer, gradientLayer, frameLayer, clipLayer] as [CALayer] {
+        for l in [backdropLayer, gradientLayer, frameLayer, shadowLayer, shadowMask, clipLayer] as [CALayer] {
             l.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
                          "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull(), "hidden": NSNull(),
                          "colors": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "frame": NSNull()]
@@ -102,11 +106,16 @@ final class CanvasView: NSView {
         backdropLayer.contentsGravity = .resizeAspectFill
         backdropLayer.masksToBounds = true
         frameLayer.isHidden = true
-        frameLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        shadowLayer.isHidden = true
+        shadowLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        shadowLayer.anchorPoint = .zero
+        shadowMask.fillRule = .evenOdd
+        shadowLayer.mask = shadowMask
         clipLayer.anchorPoint = .zero
         clipLayer.masksToBounds = true
         clipLayer.addSublayer(contentLayer)
         root.addSublayer(backdropLayer)
+        root.addSublayer(shadowLayer)
         root.addSublayer(frameLayer)
         root.addSublayer(clipLayer)
 
@@ -148,9 +157,11 @@ final class CanvasView: NSView {
     /// Whether the checkerboard shows (for tests).
     var showsChecker: Bool { checker.map { !$0.layer.isHidden } ?? false }
 
-    /// The checkerboard over the whole canvas, under the image, when anything there can be
-    /// transparent; a backdrop shows through instead, as in the export. Built on first need.
-    private func updateChecker(viewSize: CGSize) {
+    /// The checkerboard under the image, when anything on the canvas can be transparent; a
+    /// backdrop shows through instead, as in the export. Built on first need. It covers only the
+    /// visible part of the canvas, in squares of a constant size on screen, anchored to the image's
+    /// top-left corner (so they never slide as the canvas grows): a constant cost at any zoom.
+    private func updateChecker() {
         let shown = cropRect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard backdrop == nil, hasAlpha || canvasRect != shown else { checker?.layer.isHidden = true; return }
         let c = checker ?? {
@@ -161,7 +172,47 @@ final class CanvasView: NSView {
             return c
         }()
         c.layer.isHidden = false
-        c.cover(viewSize)
+        // In the clip layer's space (points, y up, from its bottom-left).
+        let clip = clipLayer.frame
+        let area = visibleRect.intersection(clip).offsetBy(dx: -clip.minX, dy: -clip.minY)
+        let origin = viewPoint(fromImage: .zero)
+        c.cover(area.isNull ? .zero : area, side: Checkerboard.screenSide / zoom, anchor: CGPoint(x: origin.x - clip.minX, y: origin.y - clip.minY))
+    }
+
+    /// The zoom on screen right now: the scroll view's magnification, live during a pinch too.
+    private var zoom: CGFloat {
+        guard let clip = superview as? NSClipView, clip.bounds.width > 0 else { return max(magnification, 0.0001) }
+        return clip.frame.width / clip.bounds.width
+    }
+
+    /// The checkerboard's squares, for tests: their side and one dark square's corner (view points, y up).
+    var checkerGrid: (side: CGFloat, corner: CGPoint)? {
+        guard let checker, !checker.layer.isHidden else { return nil }
+        let o = checker.gridOrigin
+        return (checker.side, CGPoint(x: o.x + clipLayer.frame.minX, y: o.y + clipLayer.frame.minY))
+    }
+
+    private var scrollObserver: NSObjectProtocol?
+
+    /// Scrolling (or a pinch) moves the visible part of the canvas: the checkerboard follows it.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        scrollObserver = nil
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let checker = self.checker, !checker.layer.isHidden else { return }
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                self.updateChecker()
+                CATransaction.commit()
+            }
+        }
+    }
+
+    isolated deinit {
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
     }
 
     /// Selection and crop overlays always sit above the annotations.
@@ -197,7 +248,7 @@ final class CanvasView: NSView {
         imageLayer.contents = newImage
         hasAlpha = Self.hasAlpha(newImage)
         let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
-        guard contentLayer.bounds != full else { updateChecker(viewSize: clipLayer.bounds.size); return }
+        guard contentLayer.bounds != full else { updateChecker(); return }
         contentLayer.bounds = full
         for l in [spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
         rulerLayer?.container.frame = full
@@ -278,6 +329,7 @@ final class CanvasView: NSView {
                 l.container.frame = contentLayer.bounds
                 layers[a.id] = l
             }
+            layers[a.id]?.setClip(doc.clips[a.id])
         }
         if ids != order {
             for id in ids { contentLayer.addSublayer(layers[id]!.container) }   // re-adding moves to the top, in order
@@ -363,6 +415,11 @@ final class CanvasView: NSView {
     /// Text layers re-rasterise for the zoom level; vector shapes need nothing.
     func setMagnification(_ m: CGFloat, backingScale: CGFloat) {
         magnification = m
+        if checker.map({ !$0.layer.isHidden }) == true {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            updateChecker()
+            CATransaction.commit()
+        }
         if !handlePoints.isEmpty { setHandles(handlePoints) }
         if let selectionRect { setSelection(selectionRect) }
         let s = min(backingScale * m / scale, 4)
@@ -421,11 +478,12 @@ final class CanvasView: NSView {
             imageClip.frame = shown
             imageLayer.frame = contentLayer.bounds.offsetBy(dx: -shown.minX, dy: -shown.minY)
         }
-        updateChecker(viewSize: clipLayer.bounds.size)
+        updateChecker()
         let root = layer!
         guard let b = backdrop, let layout else {
             backdropLayer.isHidden = true
             frameLayer.isHidden = true
+            shadowLayer.isHidden = true
             clipLayer.cornerRadius = 0
             root.cornerRadius = 0
             return
@@ -459,11 +517,26 @@ final class CanvasView: NSView {
         frameLayer.frame = viewFrame(layout.content)
         frameLayer.cornerRadius = b.innerRadius
         frameLayer.backgroundColor = b.inset > 0 && !shown.isNull ? edgeColor(shown) : nil
-        frameLayer.shadowPath = CGPath(roundedRect: frameLayer.bounds, cornerWidth: b.innerRadius, cornerHeight: b.innerRadius, transform: nil)
+        // The shadow, everywhere but under the framed screenshot's rounded shape (as the export).
+        let framed = viewFrame(layout.content), r = min(b.innerRadius, framed.width / 2, framed.height / 2)
+        let shape = CGPath(roundedRect: framed, cornerWidth: r, cornerHeight: r, transform: nil)
+        shadowLayer.isHidden = b.shadow <= 0
+        shadowLayer.frame = bounds
+        shadowLayer.shadowPath = shape
         // Core Animation's radius is about half Core Graphics' blur.
-        frameLayer.shadowOpacity = Float(0.5 * b.shadow)
-        frameLayer.shadowRadius = 20 * b.shadow
-        frameLayer.shadowOffset = CGSize(width: 0, height: -10 * b.shadow)
+        shadowLayer.shadowOpacity = Float(0.5 * b.shadow)
+        shadowLayer.shadowRadius = 20 * b.shadow
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -10 * b.shadow)
+        shadowMask.frame = bounds
+        let outside = CGMutablePath()
+        outside.addRect(bounds)
+        outside.addPath(shape)
+        shadowMask.path = outside
+    }
+
+    /// Whether the backdrop's shadow shows at a view point (for tests): it's masked off under the screenshot.
+    func shadowCovers(_ p: CGPoint) -> Bool {
+        !shadowLayer.isHidden && (shadowMask.path?.contains(p, using: .evenOdd) ?? false)
     }
 
     override func updateTrackingAreas() {
@@ -519,29 +592,34 @@ final class CanvasView: NSView {
     }
 }
 
-/// A checkerboard of 8 pt squares over any area at a constant cost: one tile of 64×64 squares (a
-/// pixel each, scaled up without smoothing) repeated across and down by two replicators.
+/// A checkerboard over any area at a constant cost: one tile of 64×64 squares (a pixel each,
+/// scaled up without smoothing) repeated across and down by two replicators. Squares are
+/// `screenSide` points on screen at any zoom; the grid is anchored to a point (the image's corner).
 @MainActor
 final class Checkerboard {
     let layer = CAReplicatorLayer()
     private let row = CAReplicatorLayer()
     private let tile = CALayer()
     private static let squares = 64
-    private static let side = CGFloat(squares) * 8
+    /// A square's side on screen, in points.
+    static let screenSide: CGFloat = 8
+    /// A square's side in the layer's own points (the zoom scales it on screen).
+    private(set) var side: CGFloat = 8
+    /// One dark square's corner, in the layer's superlayer's space.
+    var gridOrigin: CGPoint { CGPoint(x: layer.frame.minX + row.position.x, y: layer.frame.minY + row.position.y) }
 
     init() {
         let off: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
-                                           "instanceCount": NSNull(), "frame": NSNull()]
+                                           "instanceCount": NSNull(), "frame": NSNull(), "instanceTransform": NSNull()]
         for l in [layer, row, tile] { l.actions = off }
-        tile.frame = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
+        tile.anchorPoint = .zero
         tile.magnificationFilter = .nearest
         tile.minificationFilter = .nearest
         // Unsmoothed edges: tiles meet without a seam.
         for l in [layer, row, tile] { l.edgeAntialiasingMask = [] }
+        row.anchorPoint = .zero
         row.addSublayer(tile)
-        row.instanceTransform = CATransform3DMakeTranslation(Self.side, 0, 0)
         layer.addSublayer(row)
-        layer.instanceTransform = CATransform3DMakeTranslation(0, Self.side, 0)
         layer.anchorPoint = .zero
         layer.masksToBounds = true
     }
@@ -558,10 +636,20 @@ final class Checkerboard {
         tile.contents = ctx.makeImage()
     }
 
-    /// Covers a `size` area (points) from its origin.
-    func cover(_ size: CGSize) {
-        layer.frame = CGRect(origin: .zero, size: size)
-        row.instanceCount = max(1, Int((size.width / Self.side).rounded(.up)))
-        layer.instanceCount = max(1, Int((size.height / Self.side).rounded(.up)))
+    /// Covers `area` (points in the superlayer) with squares of `side` points whose grid passes
+    /// through `anchor`, a dark square's corner there whatever the area.
+    func cover(_ area: CGRect, side: CGFloat, anchor: CGPoint) {
+        self.side = side
+        let t = CGFloat(Self.squares) * side, period = 2 * side
+        layer.frame = area
+        tile.bounds = CGRect(x: 0, y: 0, width: t, height: t)
+        // The grid's first corner at or before the area's, a whole number of periods from the anchor.
+        let x0 = anchor.x - area.minX - ((anchor.x - area.minX) / period).rounded(.up) * period
+        let y0 = anchor.y - area.minY - ((anchor.y - area.minY) / period).rounded(.up) * period
+        row.position = CGPoint(x: x0, y: y0)
+        row.instanceTransform = CATransform3DMakeTranslation(t, 0, 0)
+        layer.instanceTransform = CATransform3DMakeTranslation(0, t, 0)
+        row.instanceCount = max(1, Int(((area.width - x0) / t).rounded(.up)))
+        layer.instanceCount = max(1, Int(((area.height - y0) / t).rounded(.up)))
     }
 }
