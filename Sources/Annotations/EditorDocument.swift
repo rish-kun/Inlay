@@ -15,9 +15,18 @@ public struct EditorDocument: Sendable {
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
     public private(set) var backdrop: Backdrop?
-    /// Annotations a crop cut through: they no longer push the canvas past the crop, until
-    /// they're edited again (see `canvasRect`).
-    public private(set) var clipped: Set<UUID> = []
+    /// Annotations a crop cut through, each with the crop that cut it (image pixels): they're
+    /// drawn only inside it and no longer push the canvas past the crop, until they're edited
+    /// again (see `canvasRect`).
+    public private(set) var clips: [UUID: CGRect] = [:]
+    /// What the output shows, in image pixels (top-left origin; it can reach past the image): the
+    /// crop, grown to take in every annotation reaching outside it but those the crop cut, within
+    /// `extentLimit` and the output cap. Past the image the canvas is transparent. Kept up to date
+    /// by every edit, so reading it (several times per drag event) costs nothing.
+    public private(set) var canvasRect: CGRect
+    /// Each annotation's `AnnotationGeometry.extent`, kept with the document (text measures
+    /// with Core Text, too slow to repeat for every annotation on every drag event).
+    private var extents: [UUID: CGRect] = [:]
     /// How far the canvas can grow past the image on each side, in points (as in Shottr).
     public static let maxExtension: CGFloat = 6000
     /// Enlarged exports above this many pixels are refused (400% of a 5K capture is ~945 MP).
@@ -29,12 +38,12 @@ public struct EditorDocument: Sendable {
         max(Self.maxOutputPixels, imageSize.width * imageSize.height * 1.5)
     }
 
-    /// `index` remembers where a removed annotation sat, so undo restores z-order; `clipped`,
+    /// `index` remembers where a removed annotation sat, so undo restores z-order; `clips`,
     /// what the crop had cut before a crop or an edit changed that.
     private struct Entry: Sendable {
         var op: EditOp
         var index: Int?
-        var clipped: Set<UUID>?
+        var clips: [UUID: CGRect]?
     }
     private var undoStack: [Entry] = []
     private var redoStack: [Entry] = []
@@ -43,6 +52,7 @@ public struct EditorDocument: Sendable {
         self.imageSize = imageSize
         self.scale = scale
         self.cropRect = CGRect(origin: .zero, size: imageSize)
+        self.canvasRect = cropRect
     }
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -54,6 +64,7 @@ public struct EditorDocument: Sendable {
     public mutating func apply(_ op: EditOp) {
         undoStack.append(perform(op))
         redoStack.removeAll()
+        refreshCanvas()
     }
 
     @discardableResult
@@ -69,8 +80,9 @@ public struct EditorDocument: Sendable {
         case .backdrop(let old, _): backdrop = old
         case .rotate(let clockwise): rotate(clockwise: !clockwise)
         }
-        if let c = entry.clipped { clipped = c }
+        if let c = entry.clips { clips = c }
         redoStack.append(entry)
+        refreshCanvas()
         return entry.op
     }
 
@@ -78,6 +90,7 @@ public struct EditorDocument: Sendable {
     public mutating func redo() -> EditOp? {
         guard let entry = redoStack.popLast() else { return nil }
         undoStack.append(perform(entry.op))
+        refreshCanvas()
         return entry.op
     }
 
@@ -103,21 +116,37 @@ public struct EditorDocument: Sendable {
         return CGRect(origin: .zero, size: imageSize).insetBy(dx: -m, dy: -m)
     }
 
-    /// What the output shows, in image pixels (top-left origin; it can reach past the image): the
-    /// crop, grown to take in every annotation reaching outside it but those the crop cut, within
-    /// `extentLimit`. Past the image the canvas is transparent.
-    public var canvasRect: CGRect { canvasRect(including: nil) }
-
-    /// The canvas with `live` (an annotation being drawn, or a drag's moved copy of one) in it.
-    public func canvasRect(including live: Annotation?) -> CGRect {
-        let image = CGRect(origin: .zero, size: imageSize)
-        var r = cropRect.integral
-        for a in annotations where a.id != live?.id && !clipped.contains(a.id) {
-            r = r.union(AnnotationGeometry.extent(a, scale: scale, imageRect: image))
-        }
-        if let live { r = r.union(AnnotationGeometry.extent(live, scale: scale, imageRect: image)) }
-        return r.intersection(extentLimit).integral
+    /// The canvas with `live` (an annotation being drawn, or a drag's moved copy of one) in it,
+    /// and `extra` (image pixels: text being typed, as its entry box lays it out).
+    public func canvasRect(including live: Annotation?, reaching extra: CGRect = .null) -> CGRect {
+        guard let live else { return canvasRect }
+        return canvas(excluding: live.id).union(AnnotationGeometry.extent(live, scale: scale, imageRect: CGRect(origin: .zero, size: imageSize)))
+            .union(extra).fittingOutput(self)
     }
+
+    /// The crop grown by every annotation's extent but `id`'s and the cut ones' (before the limits).
+    private func canvas(excluding id: UUID?) -> CGRect {
+        var r = cropRect.integral
+        for (k, e) in extents where k != id && clips[k] == nil { r = r.union(e) }
+        return r
+    }
+
+    /// Measures every annotation again and sets `canvasRect`: after each edit.
+    private mutating func refreshCanvas() {
+        let image = CGRect(origin: .zero, size: imageSize)
+        extents = Dictionary(annotations.map { ($0.id, AnnotationGeometry.extent($0, scale: scale, imageRect: image)) }, uniquingKeysWith: { a, _ in a })
+        canvasRect = canvas(excluding: nil).fittingOutput(self)
+    }
+
+    /// The output's pixel count for a canvas of `content` (image pixels), backdrop and output scale included.
+    func outputPixels(content: CGSize) -> CGFloat {
+        let c = backdrop.map { BackdropRenderer.layout(contentSize: content, backdrop: $0, scale: scale).canvas } ?? content
+        return (c.width * outputScale).rounded() * (c.height * outputScale).rounded()
+    }
+
+    /// Whether the export fits `outputPixelLimit`: Copy and Save check this first, so a copy that
+    /// would fail never clears the clipboard.
+    public var fitsOutputLimit: Bool { outputSize.width * outputSize.height <= outputPixelLimit }
 
     /// Whether exporting at `scale` stays within `maxOutputPixels`.
     public func allowsOutputScale(_ scale: CGFloat) -> Bool {
@@ -125,6 +154,7 @@ public struct EditorDocument: Sendable {
     }
 
     /// What Rasterize bakes into the new base image (image pixels): the image and the canvas.
+    /// The image's pixels that the canvas covers but the crop cut stay cut (`Exporter.rasterize`).
     public var rasterizeRect: CGRect { CGRect(origin: .zero, size: imageSize).union(canvasRect) }
 
     /// The document after Rasterize: the caller bakes the image and annotations within
@@ -136,6 +166,7 @@ public struct EditorDocument: Sendable {
         d.cropRect = canvasRect.offsetBy(dx: -rect.minX, dy: -rect.minY)
         d.outputScale = outputScale
         d.backdrop = backdrop
+        d.refreshCanvas()
         return d
     }
 
@@ -163,15 +194,16 @@ public struct EditorDocument: Sendable {
             return Entry(op: op, index: i)
         case .update(_, let new):
             replace(new)
-            let before = clipped
-            return Entry(op: op, index: nil, clipped: clipped.remove(new.id) == nil ? nil : before)
+            let before = clips
+            return Entry(op: op, index: nil, clips: clips.removeValue(forKey: new.id) == nil ? nil : before)
         case .crop(_, let new):
-            let before = clipped
+            let before = clips
             cropRect = new
-            // Whatever reaches outside the new crop is cut by it.
-            let image = CGRect(origin: .zero, size: imageSize), kept = new.integral
-            clipped = Set(annotations.filter { !kept.contains(AnnotationGeometry.extent($0, scale: scale, imageRect: image)) }.map(\.id))
-            return Entry(op: op, index: nil, clipped: before)
+            // Whatever reaches outside the new crop is cut by it, there.
+            let kept = new.integral
+            clips = [:]
+            for a in annotations where !(extents[a.id].map { $0.isNull || kept.contains($0) } ?? true) { clips[a.id] = kept }
+            return Entry(op: op, index: nil, clips: before)
         case .spotlightDarkness(_, let new):
             spotlightDarkness = min(max(new, 1), 9)
             return Entry(op: op, index: nil)
@@ -193,6 +225,7 @@ public struct EditorDocument: Sendable {
         let size = imageSize
         annotations = annotations.map { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size, scale: scale) }
         cropRect = AnnotationEditing.rotated(cropRect, clockwise: clockwise, imageSize: size)
+        clips = clips.mapValues { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size) }
         imageSize = CGSize(width: size.height, height: size.width)
     }
 
@@ -211,13 +244,16 @@ extension EditorDocument {
         public var spotlightDarkness: Int
         public var outputScale: CGFloat
         public var backdrop: Backdrop?
-        /// Absent in snapshots from before the canvas could extend.
+        /// What the crop cut (round 12's snapshots, cut at their crop); absent before the canvas could extend.
         public var clipped: Set<UUID>?
+        /// What the crop cut, each with the crop that cut it.
+        public var clips: [UUID: CGRect]?
     }
 
     public var snapshot: Snapshot {
-        Snapshot(imageSize: imageSize, scale: scale, annotations: annotations, cropRect: cropRect,
-                 spotlightDarkness: spotlightDarkness, outputScale: outputScale, backdrop: backdrop, clipped: clipped.isEmpty ? nil : clipped)
+        let kept = clips.filter { id, _ in annotations.contains { $0.id == id } }
+        return Snapshot(imageSize: imageSize, scale: scale, annotations: annotations, cropRect: cropRect, spotlightDarkness: spotlightDarkness,
+                        outputScale: outputScale, backdrop: backdrop, clipped: nil, clips: kept.isEmpty ? nil : kept)
     }
 
     /// A document as `snapshot` left it, with no undo history.
@@ -228,6 +264,31 @@ extension EditorDocument {
         spotlightDarkness = s.spotlightDarkness
         outputScale = s.outputScale
         backdrop = s.backdrop
-        clipped = s.clipped ?? []
+        clips = s.clips ?? Dictionary((s.clipped ?? []).map { ($0, s.cropRect.integral) }, uniquingKeysWith: { a, _ in a })
+        refreshCanvas()
+    }
+}
+
+extension CGRect {
+    /// The canvas `self` within `doc`'s extent limit and output cap: past the cap, the growth
+    /// around the crop shrinks evenly until the output fits (an export over it is refused).
+    fileprivate func fittingOutput(_ doc: EditorDocument) -> CGRect {
+        let r = intersection(doc.extentLimit).integral
+        let limit = doc.outputPixelLimit
+        guard doc.outputPixels(content: r.size) > limit else { return r }
+        let crop = doc.cropRect.integral.intersection(r)
+        guard !crop.isNull else { return r }
+        func grown(_ t: CGFloat) -> CGRect {
+            // Rounded inwards: still holds the (integral) crop, never over the cap.
+            let x0 = (crop.minX + (r.minX - crop.minX) * t).rounded(.up), y0 = (crop.minY + (r.minY - crop.minY) * t).rounded(.up)
+            let x1 = (crop.maxX + (r.maxX - crop.maxX) * t).rounded(.down), y1 = (crop.maxY + (r.maxY - crop.maxY) * t).rounded(.down)
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<24 {
+            let t = (lo + hi) / 2
+            if doc.outputPixels(content: grown(t).size) <= limit { lo = t } else { hi = t }
+        }
+        return grown(lo)
     }
 }

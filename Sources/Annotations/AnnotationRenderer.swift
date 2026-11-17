@@ -127,10 +127,14 @@ public enum AnnotationRenderer {
     }
 
     /// Draws a stack of annotations in order (spotlights excluded). Each conceal is computed
-    /// from the base plus everything drawn below it, exactly as the canvas shows it.
+    /// from the base plus everything drawn below it, exactly as the canvas shows it. An
+    /// annotation with a rect in `clips` (a crop cut it) is drawn only inside it.
     public static func drawAll(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat, context: RenderContext,
-                               cache: ConcealCache = ConcealCache()) {
+                               cache: ConcealCache = ConcealCache(), clips: [UUID: CGRect] = [:]) {
         for (i, a) in annotations.enumerated() where !a.shape.isSpotlight {
+            let clip = clips[a.id]
+            if let clip { ctx.saveGState(); ctx.clip(to: clip) }
+            defer { if clip != nil { ctx.restoreGState() } }
             if a.shape.isConceal {
                 if let patch = Conceal.render(a, below: Array(annotations[..<i]), context: context, scale: scale, cache: cache) {
                     ctx.saveGState()

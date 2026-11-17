@@ -12,7 +12,12 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
     private weak var canvas: CanvasView?
     private var topLeft: CGPoint = .zero
     var onFinish: ((EditOp?) -> Void)?
+    /// The text as it is being typed, as an annotation and as the entry box covers it (image
+    /// pixels, caret included): the canvas grows to take both in.
+    var onChange: ((Annotation, CGRect) -> Void)?
     private var finished = false
+    /// The live annotation's id: the edited one's, so it stands in for it.
+    private let liveID: UUID
 
     /// `origin` is the text box's top-left in image pixels.
     init(canvas: CanvasView, origin: CGPoint, style: AnnotationStyle, existing: Annotation?) {
@@ -20,6 +25,7 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
         self.origin = origin
         self.style = existing?.style ?? style
         self.existing = existing
+        liveID = existing?.id ?? UUID()
         super.init()
         let font = NSFont.systemFont(ofSize: self.style.fontSize)
         textView.font = font
@@ -34,6 +40,8 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
         textView.textContainer?.containerSize = NSSize(width: 100_000, height: 100_000)
         textView.isHorizontallyResizable = true
         textView.isVerticallyResizable = true
+        // Free to grow with the text (the default maximum is the first frame's 20 pt).
+        textView.maxSize = NSSize(width: 100_000, height: 100_000)
         textView.focusRingType = .none
         textView.delegate = self
         if case .text(_, let string)? = existing?.shape { textView.string = string }
@@ -51,6 +59,19 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         textView.sizeToFit()
+        refit()
+    }
+
+    /// Reports the text so far (`onChange`), then keeps the box's top-left on its image point,
+    /// which moves in the view when the canvas grows left or up.
+    func refit() {
+        // Empty, it still takes a line: the caret's.
+        let string = textView.string.isEmpty ? "W" : textView.string
+        if let canvas {
+            let box = CGRect(origin: origin, size: CGSize(width: (textView.frame.width + 2) * canvas.scale, height: textView.frame.height * canvas.scale))
+            onChange?(Annotation(id: liveID, shape: .text(origin: origin, string: string), style: style), box)
+            topLeft = canvas.viewPoint(fromImage: origin)
+        }
         keepTopLeft()
     }
 

@@ -63,9 +63,38 @@ private func box(_ r: CGRect, style: AnnotationStyle = opaque) -> Annotation {
 
 @Test func canvasStopsSixThousandPointsPastTheImage() {
     var d = EditorDocument(imageSize: CGSize(width: 200, height: 100), scale: 2)
+    #expect(d.extentLimit == CGRect(x: -12_000, y: -12_000, width: 24_200, height: 24_100))
+    d.apply(.add(box(CGRect(x: -20, y: -9_000, width: 40, height: 50_000))))
+    let r = d.canvasRect
+    #expect(r.minY < -9_000 && r.maxY == 12_100 && r.minX < -20 && r.maxX == 200)
+}
+
+@Test func canvasGrowthStopsAtTheOutputCap() {
+    // 24,200 × 24,100 px would be 583 MP: the growth shrinks evenly around the crop to fit 100 MP.
+    var d = EditorDocument(imageSize: CGSize(width: 200, height: 100), scale: 2)
     d.apply(.add(box(CGRect(x: -20_000, y: -20_000, width: 50_000, height: 50_000))))
-    #expect(d.canvasRect == CGRect(x: -12_000, y: -12_000, width: 24_200, height: 24_100))
-    #expect(d.extentLimit == d.canvasRect)
+    let r = d.canvasRect
+    #expect(r.contains(CGRect(x: 0, y: 0, width: 200, height: 100)) && d.extentLimit.contains(r))
+    #expect(r.width * r.height <= d.outputPixelLimit && r.width * r.height > 0.98 * d.outputPixelLimit)
+    #expect(d.fitsOutputLimit)
+    // Also with a backdrop and a resize: what's exported fits.
+    d.apply(.backdrop(old: nil, new: Backdrop(fill: .solid(RGBAColor(r: 0, g: 0, b: 1, a: 1)), padding: 100, shadow: 0)))
+    #expect(d.outputSize.width * d.outputSize.height <= d.outputPixelLimit && d.fitsOutputLimit)
+    d.apply(.resize(old: 1, new: 0.5))
+    #expect(d.canvasRect.width > r.width)   // half the size: room for twice the growth each way
+    #expect(d.outputSize.width * d.outputSize.height <= d.outputPixelLimit)
+    // A drag far out is capped the same way.
+    let live = d.canvasRect(including: box(CGRect(x: 30_000, y: 0, width: 10, height: 10)))
+    #expect(live.width * live.height <= d.outputPixelLimit * 4)
+}
+
+@Test func exportOverTheCapIsKnownBeforehand() {
+    // Only the crop itself can be too big now: refused before anything is composed.
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 300))
+    #expect(d.fitsOutputLimit)
+    d.apply(.resize(old: 1, new: 30))   // 108 MP
+    #expect(!d.fitsOutputLimit)
+    #expect(Exporter.render(base: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), document: d, scale: 1) == nil)
 }
 
 @Test func effectsOnTheImageNeverReachPastIt() {
@@ -219,4 +248,97 @@ private func box(_ r: CGRect, style: AnnotationStyle = opaque) -> Annotation {
     #expect(flat.annotations.isEmpty && !flat.canUndo)
     #expect(flat.cropRect == CGRect(origin: .zero, size: rect.size))
     #expect(flat.outputSize == d.outputSize)
+}
+
+// MARK: Crop cuts
+
+@Test func whatACropCutStaysCutWhenTheCanvasGrowsPastIt() {
+    // Drawn, cropped, then the canvas extended past the cut: the cut part stays cut, on export
+    // and through undo and redo.
+    let base = TestImages.solid(width: 400, height: 100, rgba: (255, 255, 255, 255))
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 100))
+    let a = box(CGRect(x: 150, y: 20, width: 200, height: 40))
+    d.apply(.add(a))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 100)))
+    #expect(d.clips[a.id] == CGRect(x: 0, y: 0, width: 200, height: 100))
+    d.apply(.add(box(CGRect(x: 420, y: 20, width: 30, height: 30))))
+    #expect(d.canvasRect.maxX > 450)
+    func pixel(_ x: CGFloat) -> RGBA8? { Exporter.render(base: base, document: d, scale: 1).flatMap { PixelReader.color($0, at: CGPoint(x: x, y: 40)) } }
+    #expect(pixel(180) == RGBA8(r: 255, g: 12, b: 1, a: 255))   // inside the crop: drawn
+    #expect(pixel(300)?.a == 0)                                  // cut by it: neither box nor image
+    _ = d.undo()
+    _ = d.undo()   // before the crop: whole again
+    #expect(d.clips.isEmpty)
+    #expect(pixel(300) == RGBA8(r: 255, g: 12, b: 1, a: 255))
+    _ = d.redo()
+    _ = d.redo()
+    #expect(pixel(300)?.a == 0)
+    // It survives Restore Previous Capture.
+    let back = EditorDocument(restoring: d.snapshot)
+    #expect(back.clips == d.clips && back.canvasRect == d.canvasRect)
+    // A round 12 snapshot (ids only) is cut at its crop.
+    var old = d.snapshot
+    old.clips = nil
+    old.clipped = [a.id]
+    #expect(EditorDocument(restoring: old).clips[a.id] == d.cropRect)
+}
+
+@Test func editingACutAnnotationMakesItWholeAgain() {
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 100))
+    let a = box(CGRect(x: 150, y: 20, width: 200, height: 40))
+    d.apply(.add(a))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 100)))
+    var moved = a
+    moved.shape = .rect(CGRect(x: 150, y: 30, width: 200, height: 40))
+    d.apply(.update(old: a, new: moved))
+    #expect(d.clips.isEmpty && d.canvasRect.maxX > 350)
+    _ = d.undo()
+    #expect(d.clips[a.id] != nil && d.canvasRect.maxX == 200)
+}
+
+@Test func cutsTurnWithTheImage() {
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 100))
+    let a = box(CGRect(x: 150, y: 20, width: 200, height: 40))
+    d.apply(.add(a))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 100)))
+    d.apply(.rotate(clockwise: true))
+    #expect(d.clips[a.id] == d.cropRect)
+}
+
+// MARK: Rasterize
+
+@Test func rasterizeKeepsWhatTheCropCutTransparent() {
+    // Cropped to the left half, then a box drawn past the crop over the cut half: Rasterize must
+    // not bring the cut pixels back. The output is pixel-identical before and after.
+    let base = TestImages.noise(width: 400, height: 100)
+    var d = EditorDocument(imageSize: CGSize(width: 400, height: 100))
+    d.apply(.crop(old: d.cropRect, new: CGRect(x: 0, y: 0, width: 200, height: 100)))
+    d.apply(.add(box(CGRect(x: 280, y: 30, width: 40, height: 40))))
+    d.apply(.add(Annotation(id: UUID(), shape: .spotlight(CGRect(x: 20, y: 20, width: 50, height: 50), oval: false), style: .default)))
+    let before = Exporter.render(base: base, document: d, scale: 1)!
+    let flat = Exporter.rasterize(base: base, document: d, scale: 1, assets: ImageAssets())!
+    let after = Exporter.render(base: flat, document: d.rasterized(), scale: 1)!
+    #expect(before.width == after.width && before.height == after.height)
+    #expect(PixelReader.color(after, at: CGPoint(x: 250, y: 50))?.a == 0)
+    #expect(PixelReader.color(after, at: CGPoint(x: 300, y: 50)) == RGBA8(r: 255, g: 12, b: 1, a: 255))
+    #expect(TestImages.pixelsEqual(before, after))
+    // The image the crop hid outside the canvas is kept (a later Reset Crop shows it).
+    #expect(d.canvasRect.maxX < 380 && flat.width == 400 && PixelReader.color(flat, at: CGPoint(x: 380, y: 50))?.a == 255)
+}
+
+// MARK: Backdrop shadow
+
+@Test func backdropShadowReachesIntoTheRoundedCorners() {
+    // The screenshot's rounded-off corners show the shadow beside them, not the bare fill.
+    let base = TestImages.solid(width: 200, height: 120, rgba: (255, 255, 255, 255))
+    var d = EditorDocument(imageSize: CGSize(width: 200, height: 120))
+    d.apply(.backdrop(old: nil, new: Backdrop(fill: .solid(RGBAColor(r: 0, g: 0, b: 1, a: 1)), padding: 48, shadow: 0.5, innerRadius: 10)))
+    let out = Exporter.render(base: base, document: d, scale: 1)!
+    let c = d.backdropLayout!.content
+    // The bottom-left corner's wedge, and just left of the screenshot at the same height.
+    let wedge = PixelReader.color(out, at: CGPoint(x: c.minX, y: c.maxY - 1))!
+    let beside = PixelReader.color(out, at: CGPoint(x: c.minX - 1, y: c.maxY - 1))!
+    #expect(wedge.b < 235)   // darkened, not the plain fill (255)
+    #expect(abs(Int(wedge.b) - Int(beside.b)) <= 12)
+    #expect(PixelReader.color(out, at: CGPoint(x: c.midX, y: c.midY)) == RGBA8(r: 255, g: 255, b: 255, a: 255))
 }
