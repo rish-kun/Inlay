@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import Imaging
 import SnaplineUI
 
 /// The editor canvas: the base capture plus one layer per annotation.
@@ -37,9 +38,14 @@ final class CanvasView: NSView {
     /// Points from the view's top-left to the canvas's top-left (non-zero with a backdrop).
     private var cropOffset = CGPoint.zero
     private let imageLayer = CALayer()
-    /// Keeps the image to the crop: past it, an extended canvas is transparent.
+    /// Keeps the image to the crop: past it, an extended canvas shows `fillLayer` (or nothing).
     private let imageClip = CALayer()
-    /// Checkerboard behind transparent pixels: an image with alpha, or an extended canvas.
+    /// The extended canvas's fill (`ExtendedCanvas.imageBackground`): a layer per region past the
+    /// image, under it, in image pixels. Its sublayers are reused as the canvas grows and shrinks.
+    private let fillLayer = CALayer()
+    /// What the canvas shows past the image.
+    var extended: ExtendedCanvas = .imageBackground { didSet { if extended != oldValue { layoutContent() } } }
+    /// Checkerboard behind transparent pixels: an image with alpha, or a transparent extended canvas.
     private var checker: Checkerboard?
     private var hasAlpha: Bool
     private var layers: [UUID: AnnotationLayer] = [:]
@@ -95,6 +101,9 @@ final class CanvasView: NSView {
         imageLayer.magnificationFilter = .nearest
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         imageClip.addSublayer(imageLayer)
+        fillLayer.frame = contentLayer.bounds
+        fillLayer.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
+        contentLayer.addSublayer(fillLayer)
         contentLayer.addSublayer(imageClip)
         for l in [backdropLayer, gradientLayer, frameLayer, shadowLayer, shadowMask, clipLayer] as [CALayer] {
             l.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
@@ -157,13 +166,56 @@ final class CanvasView: NSView {
     /// Whether the checkerboard shows (for tests).
     var showsChecker: Bool { checker.map { !$0.layer.isHidden } ?? false }
 
+    /// The part of the image the canvas shows (image pixels).
+    private var shown: CGRect { cropRect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)) }
+
+    private var edgeFillCache: (shown: CGRect, fill: EdgeFill?)?
+
+    /// The image background past `shown` (the crop's edge colours), kept while the base and crop
+    /// stay: measured once per crop (~0.1 ms, a few thousand edge pixels), shared with exports.
+    func edgeFill(for shown: CGRect) -> EdgeFill? {
+        if let c = edgeFillCache, c.shown == shown { return c.fill }
+        let fill = EdgeFill.measure(image, in: shown)
+        edgeFillCache = (shown, fill)
+        return fill
+    }
+
+    /// The regions the image background fills right now (for tests): rect (image pixels) and colour.
+    private(set) var fillRegions: [(rect: CGRect, color: RGBA8)] = []
+
+    /// Paints the canvas past the image with its background (or nothing, when transparent).
+    private func updateFill() {
+        let shown = shown
+        let regions = extended == .imageBackground && !shown.isNull && canvasRect != shown
+            ? edgeFill(for: shown)?.regions(canvas: canvasRect, image: shown) ?? [] : []
+        fillRegions = regions
+        var layers = fillLayer.sublayers ?? []
+        while layers.count < regions.count {
+            let l = CALayer()
+            l.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+            fillLayer.addSublayer(l)
+            layers.append(l)
+        }
+        let space = rgbColorSpace(for: image)
+        for (i, l) in layers.enumerated() {
+            l.isHidden = i >= regions.count
+            guard i < regions.count else { continue }
+            l.frame = regions[i].rect
+            l.backgroundColor = EdgeFill.cgColor(regions[i].color, space: space)
+        }
+    }
+
+    /// Whether the extension past the image is painted over completely (nothing shows through it).
+    private var fillCoversExtension: Bool {
+        extended == .imageBackground && !shown.isNull && edgeFill(for: shown)?.isOpaque == true
+    }
+
     /// The checkerboard under the image, when anything on the canvas can be transparent; a
     /// backdrop shows through instead, as in the export. Built on first need. It covers only the
     /// visible part of the canvas, in squares of a constant size on screen, anchored to the image's
     /// top-left corner (so they never slide as the canvas grows): a constant cost at any zoom.
     private func updateChecker() {
-        let shown = cropRect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard backdrop == nil, hasAlpha || canvasRect != shown else { checker?.layer.isHidden = true; return }
+        guard backdrop == nil, hasAlpha || (canvasRect != shown && !fillCoversExtension) else { checker?.layer.isHidden = true; return }
         let c = checker ?? {
             let c = Checkerboard()
             c.setColors(light: SLTheme.cgColor(SLTheme.checkerLight, in: self), dark: SLTheme.cgColor(SLTheme.checkerDark, in: self))
@@ -242,15 +294,16 @@ final class CanvasView: NSView {
     func replaceImage(_ newImage: CGImage) {
         image = newImage
         edgeColorCache = nil
+        edgeFillCache = nil
         renderContext = RenderContext(base: newImage, assets: renderContext.assets)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         imageLayer.contents = newImage
         hasAlpha = Self.hasAlpha(newImage)
         let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
-        guard contentLayer.bounds != full else { updateChecker(); return }
+        guard contentLayer.bounds != full else { updateFill(); updateChecker(); return }
         contentLayer.bounds = full
-        for l in [spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
+        for l in [fillLayer, spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
         rulerLayer?.container.frame = full
         previewLayer?.container.frame = full
         layoutContent()
@@ -478,6 +531,7 @@ final class CanvasView: NSView {
             imageClip.frame = shown
             imageLayer.frame = contentLayer.bounds.offsetBy(dx: -shown.minX, dy: -shown.minY)
         }
+        updateFill()
         updateChecker()
         let root = layer!
         guard let b = backdrop, let layout else {

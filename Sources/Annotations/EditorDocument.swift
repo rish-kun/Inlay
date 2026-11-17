@@ -153,6 +153,12 @@ public struct EditorDocument: Sendable {
         canvasSize.width * scale * canvasSize.height * scale <= outputPixelLimit
     }
 
+    /// The part of the image the output shows (image pixels): the crop within the image. Past it,
+    /// the canvas is extension (`ExtendedCanvas`).
+    public var shownRect: CGRect {
+        cropRect.integral.intersection(CGRect(origin: .zero, size: imageSize)).intersection(canvasRect)
+    }
+
     /// What Rasterize bakes into the new base image (image pixels): the image and the canvas.
     /// The image's pixels that the canvas covers but the crop cut stay cut (`Exporter.rasterize`).
     public var rasterizeRect: CGRect { CGRect(origin: .zero, size: imageSize).union(canvasRect) }

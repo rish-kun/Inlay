@@ -54,14 +54,17 @@ public struct EditorPreferences: Sendable {
     public var convertToSRGB: Bool
     /// The backdrop the Backdrop tool starts with (the last one used).
     public var lastBackdrop: Backdrop?
+    /// What the canvas shows past the image, on screen and in every export.
+    public var extendedCanvas: ExtendedCanvas
 
     public init(escCopies: Bool = true, colorFormat: ColorFormat = .hex, contrastMode: ContrastMode = .wcag, convertToSRGB: Bool = true,
-                lastBackdrop: Backdrop? = nil) {
+                lastBackdrop: Backdrop? = nil, extendedCanvas: ExtendedCanvas = .imageBackground) {
         self.escCopies = escCopies
         self.colorFormat = colorFormat
         self.contrastMode = contrastMode
         self.convertToSRGB = convertToSRGB
         self.lastBackdrop = lastBackdrop
+        self.extendedCanvas = extendedCanvas
     }
 }
 
@@ -82,7 +85,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
-    let preferences: EditorPreferences
+    private(set) var preferences: EditorPreferences
     var escCopies: Bool { preferences.escCopies }
     let actions: EditorActions
     let canvas: CanvasView
@@ -160,6 +163,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         FlowTrace.mark("  init: stored properties (toolbar, bars) built")
         #endif
         canvas = CanvasView(image: image, scale: scale, assets: assets)
+        canvas.extended = preferences.extendedCanvas
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("  init: canvas built")
         #endif
@@ -539,6 +543,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                       (o.x - g.corner.x) / g.side, (o.y - g.corner.y) / g.side)
     }
 
+    /// Switches what the canvas shows past the image (on screen and in exports), for the UX snapshots.
+    public func setExtendedCanvasForSelfTest(_ e: ExtendedCanvas) {
+        preferences.extendedCanvas = e
+        canvas.extended = e
+    }
+
+    /// What fills the extended canvas, region by region, for the UX report.
+    public var fillSummaryForSelfTest: String {
+        let regions = canvas.fillRegions
+        guard !regions.isEmpty else { return "fill=none checker=\(canvas.showsChecker ? "shown" : "hidden")" }
+        return "fill=" + regions.map { r in
+            String(format: "%.0fx%.0f@(%.0f,%.0f)#%02X%02X%02X", r.rect.width, r.rect.height, r.rect.minX, r.rect.minY, r.color.r, r.color.g, r.color.b)
+        }.joined(separator: ",") + " checker=\(canvas.showsChecker ? "shown" : "hidden")"
+    }
+
     /// Image pixel (0, 0)'s place in the window, for the UX report (it stays put as the canvas grows).
     public var imageOriginInWindowForSelfTest: CGPoint { canvas.convert(canvas.viewPoint(fromImage: .zero), to: nil) }
 
@@ -629,7 +648,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// first, so the image holds what the user sees.
     public func exportImage() -> CGImage? {
         finishTextEditing()
-        return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper)
+        return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper,
+                               extended: preferences.extendedCanvas, edges: edgeFill)
+    }
+
+    /// The image background past the crop, as the canvas shows it (nil when transparent).
+    var edgeFill: EdgeFill? {
+        preferences.extendedCanvas == .imageBackground ? canvas.edgeFill(for: editorDocument.shownRect) : nil
     }
 
     private func toolChanged() {
@@ -1098,8 +1123,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         finishTextEditing()
         guard !editorDocument.annotations.isEmpty else { return }
         // Everything on the canvas is kept, as it shows: past the image and the crop, the new image
-        // is transparent. The backdrop and output scale stay settings, not pixels.
-        guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets) else {
+        // has the image background (or is transparent). The backdrop and output scale stay settings, not pixels.
+        guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets,
+                                            extended: preferences.extendedCanvas, edges: edgeFill) else {
             Toast.show("Couldn't rasterize the image")
             return
         }

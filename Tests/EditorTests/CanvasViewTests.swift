@@ -95,6 +95,7 @@ import Annotations
 
 @Test @MainActor func extendedCanvasGrowsTheViewAndShowsTheCheckerboard() {
     let canvas = CanvasView(image: opaqueImage(width: 200, height: 100), scale: 2)
+    canvas.extended = .transparent
     #expect(!canvas.showsChecker)   // an opaque image needs none
     var doc = EditorDocument(imageSize: CGSize(width: 200, height: 100), scale: 2)
     doc.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -60, y: 10, width: 20, height: 20)), style: .default)))
@@ -112,6 +113,23 @@ import Annotations
     doc.undo(); doc.undo()
     canvas.sync(with: doc)
     #expect(!canvas.showsChecker && canvas.bounds.size == CGSize(width: 100, height: 50))
+}
+
+@Test @MainActor func imageBackgroundReplacesTheCheckerboardPastAnOpaqueImage() {
+    let canvas = CanvasView(image: opaqueImage(width: 200, height: 100), scale: 2)
+    var doc = EditorDocument(imageSize: CGSize(width: 200, height: 100), scale: 2)
+    doc.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -60, y: 10, width: 20, height: 20)), style: .default)))
+    canvas.sync(with: doc)
+    #expect(!canvas.showsChecker && canvas.fillRegions.map(\.rect) == [CGRect(x: doc.canvasRect.minX, y: 0, width: -doc.canvasRect.minX, height: 100)])
+    #expect(canvas.fillRegions.first?.color == RGBA8(r: 255, g: 255, b: 255, a: 255))
+    // Switched to Transparent: the checkerboard, no fill.
+    canvas.extended = .transparent
+    #expect(canvas.showsChecker && canvas.fillRegions.isEmpty)
+    canvas.extended = .imageBackground
+    #expect(!canvas.showsChecker && canvas.fillRegions.count == 1)
+    // During a drag the fill follows the live canvas.
+    canvas.setCanvasRect(CGRect(x: doc.canvasRect.minX, y: 0, width: 300, height: 140))
+    #expect(canvas.fillRegions.count == 5)   // left, right, below and the two corners
 }
 
 @Test @MainActor func liveCanvasFollowsADragUntilTheNextSync() {

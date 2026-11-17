@@ -8,7 +8,7 @@ import Imaging
 // The editor's side of the auto-extending canvas: drawing and moving past the image, keeping
 // the image where it is on screen, and what export, crop and undo make of it.
 
-@MainActor private func makeEditor(exported: ((CGImage) -> Void)? = nil) -> EditorWindowController {
+@MainActor private func makeEditor(_ extended: ExtendedCanvas = .transparent, exported: ((CGImage) -> Void)? = nil) -> EditorWindowController {
     _ = NSApplication.shared
     let copy: @MainActor (SharedPNG) -> Task<Bool, Never>? = { png in
         png.file().flatMap { try? Data(contentsOf: $0) }.flatMap { NSBitmapImageRep(data: $0)?.cgImage }.map { exported?($0) }
@@ -16,7 +16,8 @@ import Imaging
     }
     let noop: @MainActor (CGImage) -> Void = { _ in }
     let e = EditorWindowController(image: TestImages.solid(width: 400, height: 300, rgba: (255, 255, 255, 255)), scale: 1,
-                                   escCopies: false, actions: EditorActions(copy: copy, save: noop, saveAs: noop, pin: noop))
+                                   preferences: EditorPreferences(escCopies: false, extendedCanvas: extended),
+                                   actions: EditorActions(copy: copy, save: noop, saveAs: noop, pin: noop))
     e.scrollView.frame = CGRect(x: 0, y: 0, width: 1000, height: 800)   // zoomed out: room around the image
     e.scrollView.contentView.scroll(to: e.scrollView.contentView.constrainBoundsRect(e.scrollView.contentView.bounds).origin)
     return e
@@ -285,4 +286,32 @@ import Imaging
     e.apply(.add(m))
     let rings = e.canvas.layer(for: m.id)?.container.sublayers?.compactMap { ($0 as? CAShapeLayer)?.path?.boundingBoxOfPath } ?? []
     #expect(rings.contains { $0.maxX >= 430 })
+}
+
+// MARK: Image background
+
+@Test @MainActor func imageBackgroundFillsTheExtensionOnScreenAndInTheCopy() {
+    var out: CGImage?
+    let e = makeEditor(.imageBackground) { out = $0 }
+    let white = RGBA8(r: 255, g: 255, b: 255, a: 255)
+    #expect(e.canvas.fillRegions.isEmpty)
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -80, y: 50, width: 40, height: 40)), style: .default)))
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 100, y: 340, width: 40, height: 40)), style: .default)))
+    // Left, below and the corner between: filled with the image's white.
+    #expect(e.canvas.fillRegions.count == 3 && e.canvas.fillRegions.allSatisfy { $0.color == white })
+    e.copyImage(nil)
+    guard let out else { Issue.record("nothing exported"); return }
+    let o = e.editorDocument.canvasRect.origin
+    #expect(PixelReader.color(out, at: CGPoint(x: -20 - o.x, y: 360 - o.y)) == white)
+    // Undo takes the extension and its fill away.
+    e.editorUndo(nil); e.editorUndo(nil)
+    #expect(e.canvas.fillRegions.isEmpty)
+    e.editorRedo(nil)
+    #expect(e.canvas.fillRegions.count == 1)
+}
+
+@Test @MainActor func transparentSettingLeavesTheExtensionUnfilled() {
+    let e = makeEditor(.transparent)
+    e.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: -80, y: 50, width: 40, height: 40)), style: .default)))
+    #expect(e.canvas.fillRegions.isEmpty && e.canvas.showsChecker && e.edgeFill == nil)
 }

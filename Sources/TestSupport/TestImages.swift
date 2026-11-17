@@ -122,6 +122,27 @@ public enum TestImages {
         }
     }
 
+    /// An app window: a `dark` sidebar `sidebar` pixels wide down the left, `light` content beside it.
+    public static func sidebar(width: Int, height: Int, sidebar: Int, dark: (UInt8, UInt8, UInt8), light: (UInt8, UInt8, UInt8)) -> CGImage {
+        make(width: width, height: height) { ctx in
+            ctx.setFillColor(color(light.0, light.1, light.2, 255))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(color(dark.0, dark.1, dark.2, 255))
+            ctx.fill(CGRect(x: 0, y: 0, width: sidebar, height: height))
+        }
+    }
+
+    /// Black at the left to white at the right, one grey per column (`width` up to 256 for distinct greys).
+    public static func horizontalGradient(width: Int, height: Int) -> CGImage {
+        make(width: width, height: height) { ctx in
+            for x in 0..<width {
+                let v = UInt8(x * 255 / max(1, width - 1))
+                ctx.setFillColor(color(v, v, v, 255))
+                ctx.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
+        }
+    }
+
     /// Flat "UI-like" content: blocks of at most 16 distinct colours.
     public static func flatUI(width: Int, height: Int) -> CGImage {
         make(width: width, height: height) { ctx in

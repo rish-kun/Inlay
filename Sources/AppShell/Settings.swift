@@ -51,6 +51,8 @@ public final class Settings {
     public var colorFormat: ColorFormat { get { raw("colorFormat", .hex) } set { set(newValue.rawValue, "colorFormat") } }
     public var contrastMode: ContrastMode { get { raw("contrastMode", .wcag) } set { set(newValue.rawValue, "contrastMode") } }
     public var convertToSRGB: Bool { get { bool("convertToSRGB", true) } set { set(newValue, "convertToSRGB") } }
+    /// What the editor's canvas shows past the image when annotations extend it.
+    public var extendedCanvas: ExtendedCanvas { get { raw("extendedCanvas", .imageBackground) } set { set(newValue.rawValue, "extendedCanvas") } }
     /// Solid Color window background, "#RRGGBB".
     public var windowSolidColor: String {
         get { defaults.string(forKey: "windowSolidColor") ?? "#E9E9EB" }
@@ -65,7 +67,7 @@ public final class Settings {
     /// What the editor needs to know from these settings.
     public var editorPreferences: EditorPreferences {
         EditorPreferences(escCopies: escCopies, colorFormat: colorFormat, contrastMode: contrastMode, convertToSRGB: convertToSRGB,
-                          lastBackdrop: lastBackdrop)
+                          lastBackdrop: lastBackdrop, extendedCanvas: extendedCanvas)
     }
 
     public var fileNameTemplate: String {

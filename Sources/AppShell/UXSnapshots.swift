@@ -70,7 +70,7 @@ extension AppDelegate {
                          ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970),
                          ("small-arrow", 320, 180), ("small-blur", 320, 180), ("wide-arrow", 2800, 260), ("wide-blur", 2800, 260),
                          ("backdrop-short", 1686, 970), ("blur-more", 1686, 970), ("light-blur-more", 1686, 970), ("select-still", 1686, 970),
-                         ("strip-arrow", 1686, 100)] + Self.round13a
+                         ("strip-arrow", 1686, 100)] + Self.round13a + Self.round14f
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -82,7 +82,7 @@ extension AppDelegate {
             let args = CommandLine.arguments
             let onlyToasts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "toast" } ?? false
             for (name, w, h) in onlyToasts ? [] : cases + extra {
-                let img = Self.mockUI(width: w, height: h)
+                let img = Self.round14fImage(name, w, h) ?? Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
                 if name.hasPrefix("light-") { editor.window?.appearance = NSAppearance(named: .aqua) }
@@ -123,6 +123,7 @@ extension AppDelegate {
                 }
                 if let tool = tools[name] { editor.currentTool = tool }
                 if Self.round13a.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound13a(name, editor) }
+                if Self.round14f.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound14f(name, editor) }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 if name.hasSuffix("extended") || name == "extended-backdrop" {
@@ -135,7 +136,8 @@ extension AppDelegate {
                     let after = editor.imageOriginInWindowForSelfTest
                     editor.currentTool = name == "extended-backdrop" ? .backdrop : .crop
                     let d = editor.editorDocument
-                    extraNote = " canvas=\(d.canvasRect) output=\(d.outputSize) image-origin-before-drawing=\(before) after=\(after)"
+                    extraNote = " canvas=\(d.canvasRect) output=\(d.outputSize) image-origin-before-drawing=\(before) after=\(after) "
+                        + editor.fillSummaryForSelfTest
                 }
                 // The mock's yellow button: x 1152…1637, y 824…922 px.
                 if name == "removed" { editor.removeAreaForSelfTest(CGRect(x: 1140, y: 812, width: 510, height: 122)) }
@@ -175,7 +177,7 @@ extension AppDelegate {
                     }
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
                     if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name)
-                        || Self.round13aExports.contains(name),
+                        || Self.round13aExports.contains(name) || Self.round14f.contains(where: { $0.0 == name }),
                        let out = editor.exportImage() {
                         note("  export-\(name).png \(out.width)x\(out.height)px alpha=\(out.alphaInfo.rawValue)")
                         write(out, "export-\(name).png")
@@ -433,8 +435,9 @@ extension AppDelegate {
         editor.selectForSelfTest(rect)
     }
 
-    /// A made-up app window (sidebar, title, text lines, a card, buttons) at any size.
-    static func mockUI(width: Int, height: Int) -> CGImage {
+    /// A made-up app window (a dark sidebar unless `sidebar` is false, title, text lines, a card,
+    /// buttons on light grey) at any size.
+    static func mockUI(width: Int, height: Int, sidebar: Bool = true) -> CGImage {
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -445,9 +448,11 @@ extension AppDelegate {
         let W = CGFloat(width), H = CGFloat(height), u = max(4, min(W, H) / 40)
         fill(CGRect(x: 0, y: 0, width: W, height: H), 0xF4F5F7)
         let side = min(W * 0.22, 26 * u)
-        fill(CGRect(x: 0, y: 0, width: side, height: H), 0x22263A)
         var y = H - 3 * u
-        while y > u { fill(CGRect(x: u, y: y, width: side - 2 * u, height: u * 0.7), 0x4A5070, radius: u * 0.3); y -= 2 * u }
+        if sidebar {
+            fill(CGRect(x: 0, y: 0, width: side, height: H), 0x22263A)
+            while y > u { fill(CGRect(x: u, y: y, width: side - 2 * u, height: u * 0.7), 0x4A5070, radius: u * 0.3); y -= 2 * u }
+        }
         fill(CGRect(x: side + 2 * u, y: H - 4 * u, width: min(W * 0.4, 30 * u), height: 1.6 * u), 0x1E1E2E, radius: u * 0.4)
         y = H - 7 * u
         var i = 0

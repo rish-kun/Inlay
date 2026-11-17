@@ -13,6 +13,7 @@ import Testing
     #expect(s.saveFormat == .auto && s.areaPresentation == .thumbnail && s.thumbnailHide == .auto)
     #expect(s.captureCursor == .exclude && s.windowBackground == .transparent && s.escCopies)
     #expect(!s.hideMenuBarIcon && !s.launchAtLogin && !s.downscaleRetina && s.lastArea == nil)
+    #expect(s.extendedCanvas == .imageBackground && s.editorPreferences.extendedCanvas == .imageBackground)
 }
 
 @Test @MainActor func roundTripsLastArea() {

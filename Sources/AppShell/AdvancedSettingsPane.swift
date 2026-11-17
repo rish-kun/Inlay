@@ -3,14 +3,17 @@ import Editor
 import Imaging
 import SnaplineUI
 
-/// Settings → Advanced: colour picking, text recognition, the scrolling permission and
-/// Restore Previous Capture's history.
+/// Settings → Advanced: colour picking, the extended canvas, text recognition, the scrolling
+/// permission and Restore Previous Capture's history.
 @MainActor
 final class AdvancedSettingsPane: NSView {
     private let settings: Settings
     let colorFormat = SLDropdown(options: ["HEX  #FFC200", "HEX  FFC200", "CSS  rgba(255, 194, 0, 1)", "RGB  255, 194, 0", "OKLCH  oklch(84.6% 0.173 85.6)"])
     let contrast = SLRadioGroup(options: ["WCAG 2", "APCA"])
     let convertToSRGB = SLCheckbox(title: "Convert colors to sRGB")
+    /// In `ExtendedCanvas.allCases` order.
+    let extendedCanvas = SLRadioGroup(options: ["Image background", "Transparent"])
+    let extendedNote = SLLabel("Shown past the image's edges.", style: .small)
     let ocrLanguage: SLDropdown
     let removeLineBreaks = SLCheckbox(title: "Remove line breaks")
     let accessibilityStatus = SLLabel("", style: .body)
@@ -45,6 +48,7 @@ final class AdvancedSettingsPane: NSView {
         colorFormat.select(ColorFormat.allCases.firstIndex(of: settings.colorFormat) ?? 0, fromUser: false)
         contrast.select(ContrastMode.allCases.firstIndex(of: settings.contrastMode) ?? 0, fromUser: false)
         convertToSRGB.isOn = settings.convertToSRGB
+        extendedCanvas.select(ExtendedCanvas.allCases.firstIndex(of: settings.extendedCanvas) ?? 0, fromUser: false)
         ocrLanguage.select(settings.ocrLanguage.flatMap { Self.languages.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, fromUser: false)
         removeLineBreaks.isOn = settings.ocrRemoveLineBreaks
         keepHistory.isOn = settings.keepCaptureHistory
@@ -57,6 +61,7 @@ final class AdvancedSettingsPane: NSView {
         colorFormat.onChange = { s.colorFormat = ColorFormat.allCases[$0] }
         contrast.onChange = { s.contrastMode = ContrastMode.allCases[$0] }
         convertToSRGB.onChange = { s.convertToSRGB = $0 }
+        extendedCanvas.onChange = { s.extendedCanvas = ExtendedCanvas.allCases[$0] }
         ocrLanguage.onChange = { s.ocrLanguage = $0 == 0 ? nil : Self.languages[$0 - 1] }
         removeLineBreaks.onChange = { s.ocrRemoveLineBreaks = $0 }
         // Turning it off forgets what's kept.
@@ -105,14 +110,19 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
-        historyNote.color = SLTheme.info
-        historyNote.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
+        for note in [historyNote, extendedNote] {
+            note.color = SLTheme.info
+            note.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
+        }
         let access = NSStackView(views: [accessibilityStatus, openAccessibility])
         access.spacing = 10
         let rows: [[NSView]] = [
             [label("Color format"), colorFormat],
             [label("Contrast"), contrast],
             [label("Color space"), convertToSRGB],
+            [SLSeparator(), NSGridCell.emptyContentView],
+            [label("Extended canvas"), extendedCanvas],
+            [NSGridCell.emptyContentView, extendedNote],
             [SLSeparator(), NSGridCell.emptyContentView],
             [label("Text recognition"), ocrLanguage],
             [NSGridCell.emptyContentView, removeLineBreaks],

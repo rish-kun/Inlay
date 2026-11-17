@@ -59,8 +59,11 @@ extension EditorWindowController {
     func exportSnapshot() -> SharedPNG {
         finishTextEditing()
         let base = baseImage, document = editorDocument, scale = scale, wallpaper = canvas.wallpaper
+        let extended = preferences.extendedCanvas, edges = edgeFill
         let images = assets.snapshot(document.annotations.compactMap { if case .image(let id, _) = $0.shape { id } else { nil } })
-        return SharedPNG { Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper) }
+        return SharedPNG {
+            Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper, extended: extended, edges: edges)
+        }
     }
 
     /// ⌘V: a copied annotation if there is one, 10 pt further on with each paste of the same copy,

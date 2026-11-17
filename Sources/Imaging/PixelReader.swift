@@ -39,9 +39,14 @@ public enum PixelReader {
         let rect = pixelRect.integral.intersection(bounds)
         guard !rect.isNull, rect.width >= 1, rect.height >= 1, maxSide > 0,
               let cropped = image.cropping(to: rect) else { return [] }
-        let k = min(1, CGFloat(maxSide) / max(rect.width, rect.height))
-        let w = max(1, Int((rect.width * k).rounded())), h = max(1, Int((rect.height * k).rounded()))
+        let (w, h) = fittedSize(rect, maxSide: maxSide)
         return draw(cropped, width: w, height: h, interpolation: smooth ? .high : .none, space: convertToSRGB ? sRGB : rgbColorSpace(for: image))
+    }
+
+    /// The width and height `sample(_:pixelRect:fitting:)` returns for `rect` (already within the image).
+    public static func fittedSize(_ rect: CGRect, maxSide: Int) -> (width: Int, height: Int) {
+        let k = min(1, CGFloat(maxSide) / max(rect.width, rect.height))
+        return (max(1, Int((rect.width * k).rounded())), max(1, Int((rect.height * k).rounded())))
     }
 
     public static func color(_ image: CGImage, at pixel: CGPoint) -> RGBA8? {

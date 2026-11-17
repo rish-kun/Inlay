@@ -1,17 +1,20 @@
 import CoreGraphics
+import Imaging
 
 public enum Exporter {
     /// The canvas (the crop, grown to take in annotations past it) of `base` with every
-    /// annotation drawn on top, at native pixel size. Past the crop it's transparent.
-    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat) -> CGImage? {
-        render(base: base, document: document, scale: scale, assets: ImageAssets())
+    /// annotation drawn on top, at native pixel size. Past the crop it's `extended`.
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, extended: ExtendedCanvas = .transparent) -> CGImage? {
+        render(base: base, document: document, scale: scale, assets: ImageAssets(), extended: extended)
     }
 
     /// Everything renders straight into one context of the final size: the backdrop (if
     /// any), then the screenshot with its annotations, then the resize scale. No full-size
-    /// intermediates.
-    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage? = nil) -> CGImage? {
-        let crop = document.cropRect.integral, content = document.canvasRect
+    /// intermediates. Past the crop, the canvas shows `extended`: with `.imageBackground`, the
+    /// crop's `edges` (measured here when not given).
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage? = nil,
+                              extended: ExtendedCanvas = .transparent, edges: EdgeFill? = nil) -> CGImage? {
+        let content = document.canvasRect
         let backdrop = document.backdrop
         let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale) }
         let canvas = layout?.canvas ?? content.size
@@ -33,7 +36,7 @@ public enum Exporter {
 
         var imageRect = CGRect(origin: .zero, size: content.size)
         let shadow = backdrop.flatMap { b in layout.flatMap { BackdropRenderer.shadowImage(for: $0.content, backdrop: b, scale: scale) } }
-        let shown = crop.intersection(CGRect(origin: .zero, size: document.imageSize))
+        let shown = document.shownRect
         let edge = backdrop.flatMap { $0.inset > 0 && !shown.isNull ? BackdropRenderer.edgeColor(of: base, crop: shown) : nil }
         /// Everything behind the screenshot (also repainted into its rounded-off corners).
         func paintBehind() {
@@ -61,6 +64,7 @@ public enum Exporter {
         ctx.clip(to: imageRect)
         // Image pixels, positioned so the canvas lands on `imageRect`.
         ctx.translateBy(x: imageRect.minX - content.minX, y: imageRect.minY - content.minY)
+        fillExtension(content, base: base, shown: shown, extended: extended, edges: edges, in: ctx)
         drawPicture(base: base, document: document, scale: scale, assets: assets, shown: shown, in: ctx) { $0.clip(to: shown) }
         ctx.restoreGState()
         if let backdrop, let layout {
@@ -74,6 +78,18 @@ public enum Exporter {
             }
         }
         return ctx.makeImage()
+    }
+
+    /// The canvas past the image (`canvas` but `shown`, image pixels) in the image's background
+    /// colours, for `.imageBackground`; transparent otherwise (or with no image showing).
+    private static func fillExtension(_ canvas: CGRect, base: CGImage, shown: CGRect, extended: ExtendedCanvas, edges: EdgeFill?, in ctx: CGContext) {
+        guard extended == .imageBackground, !shown.isNull, canvas != shown,
+              let fill = edges ?? EdgeFill.measure(base, in: shown) else { return }
+        let space = rgbColorSpace(for: base)
+        for (rect, color) in fill.regions(canvas: canvas, image: shown) {
+            ctx.setFillColor(EdgeFill.cgColor(color, space: space))
+            ctx.fill(rect)
+        }
     }
 
     /// The base (within what `clipBase` leaves), every annotation (each cut one only inside its
@@ -94,9 +110,10 @@ public enum Exporter {
 
     /// Image ▸ Rasterize: `document.rasterizeRect` (the image and the canvas) with the annotations
     /// baked in, at native pixels, without the backdrop or the output scale. What the canvas shows
-    /// stays exactly as it was: the image's pixels the crop cut but the canvas covers stay
-    /// transparent; the image outside the canvas (hidden by the new crop) is kept.
-    public static func rasterize(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets) -> CGImage? {
+    /// stays exactly as it was: past the crop, `extended` (the image's pixels the crop cut but the
+    /// canvas covers stay cut); the image outside the canvas (hidden by the new crop) is kept.
+    public static func rasterize(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets,
+                                 extended: ExtendedCanvas = .transparent, edges: EdgeFill? = nil) -> CGImage? {
         let rect = document.rasterizeRect, image = CGRect(origin: .zero, size: document.imageSize)
         let w = Int(rect.width), h = Int(rect.height)
         guard w > 0, h > 0, rect.width * rect.height <= document.outputPixelLimit + image.width * image.height else { return nil }
@@ -108,7 +125,8 @@ public enum Exporter {
         ctx.scaleBy(x: 1, y: -1)
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         let canvas = document.canvasRect, crop = document.cropRect.integral.intersection(canvas)
-        let shown = crop.intersection(image)
+        let shown = document.shownRect
+        fillExtension(canvas, base: base, shown: shown, extended: extended, edges: edges, in: ctx)
         drawPicture(base: base, document: document, scale: scale, assets: assets, shown: shown, in: ctx) { ctx in
             // Even-odd over image, canvas and crop (crop ⊂ canvas): the crop, and the image outside the canvas.
             ctx.addRect(image)
