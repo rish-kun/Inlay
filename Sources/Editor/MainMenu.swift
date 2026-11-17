@@ -63,6 +63,7 @@ public enum MainMenu {
             item("Zoom to Selection", #selector(EditorWindowController.zoomToSelection(_:)), "2"),
             .separator(),
             item("Hide Tool Options", #selector(EditorWindowController.toggleToolOptions(_:)), "o", [.command, .option]),
+            item("Focus Tool Options", #selector(EditorWindowController.focusToolOptions(_:)), "\t", [.option]),
         ]))
         NSApp.mainMenu = main
     }

@@ -1,6 +1,7 @@
 import AppKit
 
-/// A text button. `.primary` is filled with the accent colour; `.secondary` is a quiet fill.
+/// A text button. `.primary` is filled with the accent colour; `.secondary` is a quiet fill, edged
+/// with a hairline in light mode as fields are (its fill is as white as the panels it sits on).
 public final class SLButton: SLControl {
     public enum Style: Sendable { case primary, secondary }
     public var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
@@ -40,6 +41,7 @@ public final class SLButton: SLControl {
             (stateFill() ?? .clear).setFill()
         }
         path.fill()
+        if style == .secondary { SLFieldDrawing.strokeLight(path) }
         drawKeyFocusRing(path)
         let s = (title as NSString).size(withAttributes: attrs)
         (title as NSString).draw(at: NSPoint(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2), withAttributes: attrs)

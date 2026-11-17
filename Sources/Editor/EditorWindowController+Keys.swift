@@ -30,6 +30,10 @@ extension EditorWindowController {
         case 48 where mods.isEmpty:
             copyColor(hoverColor)
             return true
+        case 48 where mods == .option:
+            // ⌥Tab: the keyboard into the options panel (View ▸ Focus Tool Options).
+            focusToolOptions(nil)
+            return true
         case 48 where mods == .shift:
             // Shift-Tab: the darkest colour near the pointer — the text colour.
             copyColor(hoverPoint.flatMap { ColorTools.darkest(baseImage, around: $0, convertToSRGB: preferences.convertToSRGB) })

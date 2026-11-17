@@ -193,15 +193,22 @@ extension AppDelegate {
                         }
                     }
                     if name.hasSuffix("blur-more") {
-                        // Blur's "…" menu, drawn from its own view (a window capture of a child window
-                        // comes back as the whole window group, scaled down).
+                        // Blur's "…" menu open under its segment: drawn from its own view (a window
+                        // capture of a child window comes back as the whole window group, scaled
+                        // down), on its own and into the editor's shot at its place.
                         editor.pressConcealMoreForSelfTest()
                         try? await Task.sleep(for: .milliseconds(300))
                         if let menu = win.childWindows?.first, let view = menu.contentView,
                            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                            note("blur-more-menu frame=\(menu.frame)")
                             view.cacheDisplay(in: view.bounds, to: rep)
-                            if let shot = rep.cgImage { write(shot, "editor-\(name)-menu.png") }
+                            note("blur-more-menu frame=\(menu.frame) panel=\(editor.optionsPanelFrameForSelfTest ?? .zero) in window=\(win.frame)")
+                            if let menuShot = rep.cgImage {
+                                write(menuShot, "editor-\(name)-menu.png")
+                                if let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false),
+                                   let open = Self.drawing(menuShot, at: menu.frame, into: shot, of: win.frame) {
+                                    write(open, "editor-\(name).png")
+                                }
+                            }
                         }
                     }
                     if name == "folded" { editor.foldOptionsForSelfTest(false) }   // one choice per session
@@ -324,10 +331,36 @@ extension AppDelegate {
                     if let crop = shot.cropping(to: px) { crops.append(crop) }
                 }
                 if let stacked = Self.stack(crops) { write(stacked, sheet) }
+                if !minimum {
+                    // The keyboard in the panel (⌥Tab, then → to the second arrow kind): its focus ring.
+                    editor.currentTool = .arrow
+                    editor.focusOptionsForSelfTest(steps: 3)
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if let panel = editor.optionsPanelFrameForSelfTest,
+                       let shot = try? await capture.captureWindow(id: CGWindowID(win.windowNumber), ignoreShadow: true, showsCursor: false) {
+                        let k = CGFloat(shot.width) / win.frame.width, r = panel.insetBy(dx: -6, dy: -6)
+                        let px = CGRect(x: r.minX * k, y: (win.frame.height - r.maxY) * k, width: r.width * k, height: r.height * k).integral
+                        note("panels-\(dark ? "dark" : "light")-keyboard.png \(editor.uxSummary.components(separatedBy: " panel=").last ?? "")")
+                        if let crop = shot.cropping(to: px) { write(crop, "panels-\(dark ? "dark" : "light")-keyboard.png") }
+                    }
+                }
                 win.close()
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
+    }
+
+    /// `shot` (a capture of a window at `windowFrame`, without its shadow) with `child` drawn in at
+    /// `childFrame` (screen points), shadowed as a menu window is: a popover where it opened.
+    private static func drawing(_ child: CGImage, at childFrame: CGRect, into shot: CGImage, of windowFrame: CGRect) -> CGImage? {
+        guard let c = CGContext(data: nil, width: shot.width, height: shot.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let k = CGFloat(shot.width) / windowFrame.width
+        c.draw(shot, in: CGRect(x: 0, y: 0, width: shot.width, height: shot.height))
+        c.setShadow(offset: CGSize(width: 0, height: -3 * k), blur: 12 * k, color: CGColor(gray: 0, alpha: 0.25))
+        c.draw(child, in: CGRect(x: (childFrame.minX - windowFrame.minX) * k, y: (childFrame.minY - windowFrame.minY) * k,
+                                 width: childFrame.width * k, height: childFrame.height * k))
+        return c.makeImage()
     }
 
     /// `images` one above the other, right-aligned (as the panels are), 8 px apart.

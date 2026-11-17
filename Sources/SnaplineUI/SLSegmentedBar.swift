@@ -205,6 +205,15 @@ public final class SLSegmentedBar: SLControl {
                 var attributes = titleAttributes
                 attributes[.foregroundColor] = color
                 let text = NSAttributedString(string: title, attributes: attributes)
+                // A title of no letters ("…") centres its ink, not its line: the dots sit on the baseline.
+                guard title.contains(where: \.isLetter) else {
+                    let line = CTLineCreateWithAttributedString(text)
+                    ctx.textMatrix = .identity
+                    let ink = CTLineGetImageBounds(line, ctx)
+                    ctx.textPosition = CGPoint(x: (rect.midX - ink.midX).rounded(), y: (rect.midY - ink.midY).rounded())
+                    CTLineDraw(line, ctx)
+                    continue
+                }
                 let size = text.size()
                 text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
                 continue

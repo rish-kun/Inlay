@@ -1,6 +1,7 @@
 import AppKit
 
-/// A discrete slider with visible ticks (Shottr's 8-step size control).
+/// A discrete slider with visible ticks (Shottr's 8-step size control), or, without them, a smooth
+/// track and a white knob that still stops on the steps (Shottr's blur strength).
 public final class SLStepSlider: SLControl {
     public let steps: Int
     /// Setting this programmatically doesn't call `onChange`.
@@ -11,7 +12,12 @@ public final class SLStepSlider: SLControl {
         didSet { if preferredWidth != oldValue { invalidateIntrinsicContentSize() } }
     }
 
+    /// Dots on the track for the steps and a knob that grows with the step; off, the track is smooth.
+    public var showsTicks = true { didSet { if showsTicks != oldValue { needsDisplay = true } } }
+
     private let inset: CGFloat = 8
+    /// The smooth look's knob, as `SLSlider`'s but a size smaller for the short track.
+    private let smoothKnob: CGFloat = 14
 
     public init(steps: Int) {
         self.steps = max(2, steps)
@@ -64,6 +70,7 @@ public final class SLStepSlider: SLControl {
 
     public override func draw(_ dirtyRect: NSRect) {
         let midY = bounds.midY
+        guard showsTicks else { return drawSmooth(midY: midY) }
         let track = NSBezierPath(roundedRect: CGRect(x: inset, y: midY - 1.5, width: bounds.width - 2 * inset, height: 3), xRadius: 1.5, yRadius: 1.5)
         SLTheme.controlPressed.setFill()
         track.fill()
@@ -76,5 +83,16 @@ public final class SLStepSlider: SLControl {
         let knob = CGRect(x: tickX(step) - knobSize / 2, y: midY - knobSize / 2, width: knobSize, height: knobSize)
         (isEnabled ? SLTheme.label : SLTheme.info).setFill()
         NSBezierPath(ovalIn: knob).fill()
+    }
+
+    private func drawSmooth(midY: CGFloat) {
+        SLTheme.sliderTrack.setFill()
+        NSBezierPath(roundedRect: CGRect(x: inset - 2, y: midY - 1.5, width: bounds.width - 2 * inset + 4, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 2, color: SLTheme.selectionShadow.cgColor)
+        (isEnabled ? NSColor.white : NSColor(white: 0.85, alpha: 1)).setFill()
+        NSBezierPath(ovalIn: CGRect(x: tickX(step) - smoothKnob / 2, y: midY - smoothKnob / 2, width: smoothKnob, height: smoothKnob)).fill()
+        ctx.restoreGState()
     }
 }

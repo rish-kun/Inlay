@@ -137,6 +137,7 @@ final class OptionsBar: NSView, OptionsPanelContent {
         concealMode.isHidden = tool != .blur
         showConceal(style.conceal)
         sizeSlider.preferredWidth = tool == .blur ? Self.blurSliderWidth : Self.sizeSliderWidth
+        sizeSlider.showsTicks = tool != .blur
         sizeSlider.toolTip = tool == .blur ? "Strength" : tool == .magnifier ? "Zoom" : "Size"
         spotlightShape.isHidden = tool != .spotlight
         rulerUnits.isHidden = tool != .ruler

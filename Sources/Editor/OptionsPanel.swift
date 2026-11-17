@@ -19,7 +19,8 @@ extension OptionsPanelContent {
 /// canvas's top right corner, under the toolbar. A "‹" at its leading end folds it into a tab
 /// showing the tool's icon; clicking the tab opens it again (⌥⌘O does either). It wraps its
 /// options onto more rows in a narrow window rather than ever reaching past the canvas, and folds
-/// itself over a canvas too short for it (`autoFolds`) until it's opened there.
+/// itself over a canvas too short for it (`autoFolds`) until it's opened there. ⌥Tab moves the
+/// keyboard into it (`beginKeyboard`): see "Keyboard" below.
 @MainActor
 final class OptionsPanel: NSView {
     /// From the canvas's edges.
@@ -37,9 +38,11 @@ final class OptionsPanel: NSView {
     nonisolated static let minImageBelow: CGFloat = 60
     /// The fold key, as the tooltips show it.
     static let foldKey = "⌥⌘O"
+    /// The key that moves the keyboard into the panel and back, as the tooltips show it.
+    static let keyboardKey = "⌥⇥"
 
     /// The "‹" that folds the panel.
-    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options (\(foldKey))", side: buttonSide, iconSide: 14)
+    let collapseButton = SLIconButton(icon: .chevronLeft, toolTip: "Hide Options (\(foldKey)) · Keyboard: \(keyboardKey)", side: buttonSide, iconSide: 14)
     /// The folded panel: the tool's icon.
     let expandButton = SLIconButton(icon: .advanced, toolTip: "Show Options (\(foldKey))", side: buttonSide)
     /// The user folded (true) or opened the panel.
@@ -71,6 +74,8 @@ final class OptionsPanel: NSView {
         collapseButton.onPress = { [weak self] in self?.toggleFromUser() }
         expandButton.onPress = { [weak self] in self?.toggleFromUser() }
         for b in [collapseButton, expandButton] { addSubview(b) }
+        ring.isHidden = true
+        addSubview(ring)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Tool Options")
@@ -84,6 +89,7 @@ final class OptionsPanel: NSView {
         for v in subviews where v is OptionsPanelContent { v.isHidden = v !== content || collapsed }
         self.content = content
         expandButton.icon = icon
+        needsLayout = true
     }
 
     /// Folds the open panel or opens the folded one, as its "‹" and tab do (and ⌥⌘O).
@@ -158,6 +164,127 @@ final class OptionsPanel: NSView {
         expandButton.frame = CGRect(x: Self.tabPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
         if !collapsed { content?.frame = contentFrame }
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
+        ring.frame = bounds
+        showKeyStop()
+    }
+
+    // MARK: Keyboard
+
+    /// One place the keyboard can be: a control, or one segment of a segmented bar.
+    struct KeyStop: Equatable {
+        let control: SLControl
+        let segment: Int?
+    }
+
+    /// The stop with the keyboard, an index into `keyStops`; nil while the canvas has it.
+    private(set) var keyStop: Int?
+    /// Keys the panel doesn't take while it has the keyboard (the canvas's: tool letters, Tab's
+    /// colour copy).
+    var onOtherKey: ((NSEvent) -> Bool)?
+    /// Takes the keyboard back when the panel gives it up (the canvas).
+    weak var keyboardReturn: NSView?
+    private let ring = KeyRingView()
+
+    var hasKeyboard: Bool { keyStop != nil && window?.firstResponder === self }
+
+    /// The controls the arrows step through, a row at a time from the top, left to right in a row
+    /// (a segmented bar's segments one by one): the "‹" and the options, or the folded tab.
+    func keyStops() -> [KeyStop] {
+        if collapsed { return [KeyStop(control: expandButton, segment: nil)] }
+        var controls: [SLControl] = []
+        func collect(_ v: NSView) {
+            for sub in v.subviews where !sub.isHidden {
+                if let c = sub as? SLControl { if c.isEnabled { controls.append(c) } } else { collect(sub) }
+            }
+        }
+        if let content { collect(content) }
+        let frames = controls.map { convert($0.bounds, from: $0) }
+        let order = controls.indices.sorted { a, b in
+            abs(frames[a].midY - frames[b].midY) > 8 ? frames[a].midY > frames[b].midY : frames[a].minX < frames[b].minX
+        }
+        return [KeyStop(control: collapseButton, segment: nil)] + order.flatMap { i -> [KeyStop] in
+            guard let bar = controls[i] as? SLSegmentedBar else { return [KeyStop(control: controls[i], segment: nil)] }
+            return bar.items.indices.map { KeyStop(control: bar, segment: $0) }
+        }
+    }
+
+    /// Moves the keyboard into the panel, onto the first option (the tab when folded).
+    func beginKeyboard() {
+        keyStop = collapsed ? 0 : min(1, keyStops().count - 1)
+        if window?.makeFirstResponder(self) != true { keyStop = nil }
+        showKeyStop()
+    }
+
+    /// Gives the keyboard back to `keyboardReturn`.
+    func endKeyboard() {
+        keyStop = nil
+        showKeyStop()
+        if window?.firstResponder === self { window?.makeFirstResponder(keyboardReturn) }
+    }
+
+    override var acceptsFirstResponder: Bool { keyStop != nil }
+
+    /// Hidden (a tool without options) with the keyboard: it goes back first.
+    override var isHidden: Bool {
+        willSet { if newValue, !isHidden, hasKeyboard { endKeyboard() } }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        keyStop = nil
+        showKeyStop()
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !handleKeyboard(event), onOtherKey?(event) != true { super.keyDown(with: event) }
+    }
+
+    /// ← → step through the stops; ↑ ↓ change a slider (else step too); Return or Space presses
+    /// the stop; Esc or ⌥Tab give the keyboard back. False for any other key.
+    func handleKeyboard(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let stops = keyStops()
+        guard let i = keyStop, !stops.isEmpty else { return false }
+        let current = stops[min(i, stops.count - 1)]
+        if event.keyCode == 48, mods == .option { endKeyboard(); return true }
+        guard mods.isEmpty else { return false }
+        switch event.keyCode {
+        case 53: endKeyboard()
+        case 123: move(-1, in: stops)
+        case 124: move(1, in: stops)
+        case 125, 126:
+            let up = event.keyCode == 126
+            let isSlider = current.control is SLSlider || current.control is SLStepSlider
+            if isSlider {
+                _ = up ? current.control.accessibilityPerformIncrement() : current.control.accessibilityPerformDecrement()
+            } else {
+                move(up ? -1 : 1, in: stops)
+            }
+        case 36, 76, 49:
+            if let segment = current.segment, let bar = current.control as? SLSegmentedBar { bar.press(at: segment) } else { current.control.performPress() }
+            // A fold or a new tool changes the stops: keep the keyboard on one that's there.
+            keyStop = min(i, keyStops().count - 1)
+            showKeyStop()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func move(_ step: Int, in stops: [KeyStop]) {
+        guard let i = keyStop else { return }
+        keyStop = min(max(i + step, 0), stops.count - 1)
+        showKeyStop()
+    }
+
+    /// Rings the stop with the keyboard (none while the canvas has it).
+    private func showKeyStop() {
+        let stops = keyStop == nil ? [] : keyStops()
+        guard let i = keyStop, !stops.isEmpty else { ring.isHidden = true; return }
+        let stop = stops[min(i, stops.count - 1)]
+        let local = stop.segment.flatMap { (stop.control as? SLSegmentedBar)?.rect(forItem: $0) } ?? stop.control.bounds
+        ring.ringRect = convert(local, from: stop.control)
+        ring.isHidden = false
     }
 
     // MARK: Surface (the toast's and menus')
@@ -185,6 +312,18 @@ final class OptionsPanel: NSView {
     override func scrollWheel(with event: NSEvent) { scrollTarget?.scrollWheel(with: event) }
     override func magnify(with event: NSEvent) { scrollTarget?.magnify(with: event) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+}
+
+/// The focus ring over the stop with the keyboard; clicks pass through it.
+private final class KeyRingView: NSView {
+    var ringRect = CGRect.zero { didSet { if ringRect != oldValue { needsDisplay = true } } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: ringRect.insetBy(dx: -1.5, dy: -1.5), xRadius: 5, yRadius: 5)
+        path.lineWidth = 2.5
+        NSColor.keyboardFocusIndicatorColor.setStroke()
+        path.stroke()
+    }
 }
 
 /// Rows for a run of items: which row each lands on when laid out left to right.
