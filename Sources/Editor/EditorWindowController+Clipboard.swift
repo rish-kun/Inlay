@@ -28,10 +28,11 @@ struct AnnotationClip: Codable {
 /// ⌘C / ⌘V of annotations and ⌥-drag duplicates.
 extension EditorWindowController {
     /// ⌘C with an annotation selected: one pasteboard item, there at once, with the annotation and
-    /// the composed image (as Copy Image makes it, PNG and TIFF for other apps). Both are promised:
-    /// made from a snapshot of the editor as it is now, the image composed and encoded right away
-    /// off the main thread, so a paste rarely waits and later edits never change it. "Copied" once
-    /// that's done (an error if it failed). The task is for tests to await.
+    /// the composed image (as Copy Image makes it: a PNG, which AppKit converts to TIFF for apps that
+    /// ask). Both are promised: made from a snapshot of the editor as it is now, the annotation (an
+    /// image annotation's pixels encoded with it) and then the image made right away off the main
+    /// thread, so a paste rarely waits and later edits never change it. "Copied" once that's done
+    /// (an error if it failed). The task is for tests to await.
     @discardableResult
     func copyAnnotation(_ a: Annotation) -> Task<Void, Never>? {
         let pixels: CGImage?
@@ -45,7 +46,12 @@ extension EditorWindowController {
         let png = exportSnapshot()
         guard let written = PasteboardWriter.shared.write(png, to: annotationPasteboard, extra: [AnnotationClip.type: { clip.encoded(pixels: pixels) }])
         else { Toast.show("Couldn't copy the image", kind: .error); return nil }
-        return Task { Toast.show(await written.value ? "Copied" : "Couldn't copy the image") }
+        return Task { Self.announceCopy(await written.value) }
+    }
+
+    /// The toast for a copy once its image is ready (or failed).
+    static func announceCopy(_ copied: Bool) {
+        if copied { Toast.show("Copied") } else { Toast.show("Couldn't copy the image", kind: .error) }
     }
 
     /// The image Copy Image would make, composed later (off the main thread) from what the editor

@@ -60,6 +60,25 @@ public final class SLTilePicker: SLControl {
         pressedIndex = nil
     }
 
+    // MARK: Accessibility
+
+    /// VoiceOver: a radio group, one radio button per tile (named by its caption); pressing one
+    /// selects it.
+    public override var accessibilityKind: NSAccessibility.Role? { .radioGroup }
+    private let tileElements = SLItemElements()
+
+    public override func accessibilityChildren() -> [Any]? {
+        tileElements.children(of: self, count: tiles.count, press: { [weak self] i in
+            guard let self, isEnabled else { return false }
+            select(i, fromUser: true)
+            return true
+        }) { i, e in
+            let r = tileRect(i)
+            SLItemElements.choice(e, title: tiles[i].title, selected: i == selectedIndex, enabled: isEnabled,
+                                  frame: CGRect(x: r.minX, y: 0, width: r.width, height: r.maxY))
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: SLTheme.label]

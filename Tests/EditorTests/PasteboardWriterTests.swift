@@ -60,3 +60,34 @@ import Imaging
     #expect(onMain.withLock { $0 } == false)
     writer.fulfillForQuit()
 }
+
+/// An extra type (a copied annotation, say) is made once, off the main thread, alongside the PNG:
+/// a paste inside Snapline and the hand-over at quit read the bytes made then, never make them again.
+@Test @MainActor func extraTypesArePreparedOnceOffTheMainThread() async throws {
+    let writer = PasteboardWriter()
+    let pb = pasteboard()
+    defer { pb.releaseGlobally() }
+    let extraType = NSPasteboard.PasteboardType("dev.snapline.test-extra")
+    let made = Mutex<[Bool]>([])
+    let png = SharedPNG(TestImages.flatUI(width: 60, height: 40))
+    let written = try #require(writer.write(png, to: pb, extra: [extraType: { made.withLock { $0.append(Thread.isMainThread) }; return Data("clip".utf8) }]))
+    #expect(await written.value)
+    #expect(made.withLock { $0 } == [false] && writer.providers.first?.value.provider.isPrepared == true)
+    #expect(pb.data(forType: extraType) == Data("clip".utf8))
+    writer.fulfillForQuit()
+    #expect(made.withLock { $0 } == [false])
+}
+
+/// A paste that comes before the extra type is ready waits for it without making it on the main thread.
+@Test @MainActor func aPasteBeforeTheExtraIsReadyDoesNotMakeItOnTheMainThread() throws {
+    let writer = PasteboardWriter()
+    let pb = pasteboard()
+    defer { pb.releaseGlobally() }
+    let extraType = NSPasteboard.PasteboardType("dev.snapline.test-extra")
+    let made = Mutex<[Bool]>([])
+    let png = SharedPNG(TestImages.flatUI(width: 60, height: 40))
+    writer.write(png, to: pb, extra: [extraType: { made.withLock { $0.append(Thread.isMainThread) }; Thread.sleep(forTimeInterval: 0.05); return Data("clip".utf8) }])
+    #expect(pb.data(forType: extraType) == Data("clip".utf8))
+    #expect(made.withLock { $0 } == [false])
+    writer.fulfillForQuit()
+}

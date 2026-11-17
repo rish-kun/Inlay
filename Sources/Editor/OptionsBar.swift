@@ -217,10 +217,15 @@ final class OptionsBar: NSView, OptionsPanelContent {
         concealMenu.show(content: menu, relativeTo: concealMode, rect: concealMode.rect(forItem: Self.concealModes.count), edge: .below)
     }
 
+    /// What VoiceOver calls the palettes' colours, in order.
+    static let paletteNames = ["Red", "Teal", "Blue", "Navy", "Cream", "Purple", "Yellow", "Pink"]
+    static let highlighterNames = ["Yellow", "Lemon", "Lime", "Mint", "Aqua", "Sky", "Lavender", "Pink"]
+
     private func togglePalette() {
         if popover.isShown { popover.close(); return }
         let colors = palette.map { NSColor(cgColor: $0.cgColor) ?? .black }
-        let view = SLPaletteView(colors: colors, selected: palette.firstIndex(of: style.color))
+        let view = SLPaletteView(colors: colors, selected: palette.firstIndex(of: style.color),
+                                 names: palette == RGBAColor.highlighterPalette ? Self.highlighterNames : Self.paletteNames)
         view.onPick = { [weak self] i in
             guard let self else { return }
             var s = style; s.color = palette[i]; changed(s)

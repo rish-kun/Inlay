@@ -25,6 +25,12 @@ public final class SLPathField: SLControl {
 
     public override var intrinsicContentSize: NSSize { NSSize(width: 216, height: 26) }
 
+    /// VoiceOver: a button whose value is the path; its label is the tooltip unless that's only
+    /// the path again.
+    public override var accessibilityKind: NSAccessibility.Role? { .button }
+    public override func accessibilityValue() -> Any? { text }
+    public override func accessibilityLabel() -> String? { super.accessibilityLabel().flatMap { $0 == text ? nil : $0 } }
+
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
         SLTheme.fieldBackground.setFill()

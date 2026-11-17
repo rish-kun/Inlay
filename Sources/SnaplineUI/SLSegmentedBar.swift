@@ -234,25 +234,20 @@ public final class SLSegmentedBar: SLControl {
 
     /// VoiceOver: a radio group (one segment stays selected) or a group of buttons, one child per segment.
     public override var accessibilityKind: NSAccessibility.Role? { mode == .selectOne ? .radioGroup : .group }
-    private var segmentElements: [SegmentElement] = []
+    private let segmentElements = SLItemElements()
 
     public override func accessibilityChildren() -> [Any]? {
-        if segmentElements.count != items.count { segmentElements = items.indices.map { i in
-            SegmentElement { [weak self] in
-                guard let self, isEnabled, items.indices.contains(i) else { return false }
-                press(at: i)
-                return true
-            }
-        } }
-        for (i, e) in segmentElements.enumerated() {
-            e.setAccessibilityParent(self)
+        segmentElements.children(of: self, count: items.count, press: { [weak self] i in
+            guard let self, isEnabled, items.indices.contains(i) else { return false }
+            press(at: i)
+            return true
+        }) { i, e in
             e.setAccessibilityRole(mode == .selectOne ? .radioButton : .button)
             e.setAccessibilityLabel(items[i].title.map { showsTitles ? $0 : items[i].toolTip } ?? items[i].toolTip)
             e.setAccessibilityValue(mode == .selectOne ? NSNumber(value: selectedIndex == i) : nil)
             e.setAccessibilityEnabled(isEnabled)
             e.setAccessibilityFrameInParentSpace(rect(forItem: i))
         }
-        return segmentElements
     }
 
     private func backing(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor? {
@@ -260,21 +255,5 @@ public final class SLSegmentedBar: SLControl {
         if pressed { return SLTheme.controlPressed }
         if hovered { return SLTheme.controlHover }
         return nil
-    }
-}
-
-/// One segment for VoiceOver: pressing it presses the segment.
-private final class SegmentElement: NSAccessibilityElement {
-    private let pressSegment: @MainActor @Sendable () -> Bool
-
-    init(press: @escaping @MainActor @Sendable () -> Bool) {
-        pressSegment = press
-        super.init()
-    }
-
-    // Accessibility calls come on the main thread.
-    override func accessibilityPerformPress() -> Bool {
-        let press = pressSegment
-        return MainActor.assumeIsolated { press() }
     }
 }

@@ -83,7 +83,8 @@ open class SLControl: NSView {
     // MARK: Accessibility
 
     /// What VoiceOver calls the control; nil keeps it out of the accessibility tree. Buttons, pop-up
-    /// buttons and checkboxes press through `accessibilityPerformPress`; sliders and groups override more.
+    /// buttons, checkboxes and radio buttons press through `accessibilityPerformPress`; sliders and
+    /// groups override more.
     open var accessibilityKind: NSAccessibility.Role? { nil }
 
     open override func isAccessibilityElement() -> Bool { accessibilityKind != nil }
@@ -92,7 +93,7 @@ open class SLControl: NSView {
     open override func isAccessibilityEnabled() -> Bool { isEnabled }
 
     open override func accessibilityPerformPress() -> Bool {
-        guard let kind = accessibilityKind, [.button, .popUpButton, .checkBox].contains(kind), isEnabled else { return false }
+        guard let kind = accessibilityKind, [.button, .popUpButton, .checkBox, .radioButton].contains(kind), isEnabled else { return false }
         performPress()
         return true
     }

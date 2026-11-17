@@ -56,6 +56,23 @@ public final class SLRadioGroup: SLControl {
         if let p = pressedIndex, p == index(at: convert(event.locationInWindow, from: nil)) { select(p, fromUser: true) }
     }
 
+    // MARK: Accessibility
+
+    /// VoiceOver: a radio group, one radio button per option; pressing one selects it.
+    public override var accessibilityKind: NSAccessibility.Role? { .radioGroup }
+    private let optionElements = SLItemElements()
+
+    public override func accessibilityChildren() -> [Any]? {
+        let frames = frames()
+        return optionElements.children(of: self, count: options.count, press: { [weak self] i in
+            guard let self, isEnabled else { return false }
+            select(i, fromUser: true)
+            return true
+        }) { i, e in
+            SLItemElements.choice(e, title: options[i], selected: i == selectedIndex, enabled: isEnabled, frame: frames[i])
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         let b = SLCheckbox.box
         for (i, f) in frames().enumerated() {

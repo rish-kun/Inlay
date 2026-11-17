@@ -14,8 +14,12 @@ public final class SLSwatch: SLControl {
 
     public required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// One of a palette's choices: a radio button for VoiceOver, on while selected; otherwise a button.
+    public var isChoice = false
+
     public override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
-    public override var accessibilityKind: NSAccessibility.Role? { .button }
+    public override var accessibilityKind: NSAccessibility.Role? { isChoice ? .radioButton : .button }
+    public override func accessibilityValue() -> Any? { isChoice ? NSNumber(value: isSelected) : nil }
 
     public override func draw(_ dirtyRect: NSRect) {
         let inset: CGFloat = isSelected || isHovered ? 4 : 3
@@ -37,17 +41,23 @@ public final class SLSwatch: SLControl {
 /// A row of swatches for picking one colour from a palette.
 /// Shown in an `SLPopover`, it takes the keyboard as a menu does: ← and → move the ring, Return
 /// or Space picks the ringed colour, 1–9 pick a colour by its place; Esc (the popover's) closes.
+/// VoiceOver reads it as a radio group of the colours, by `names` (else "Colour 1", "Colour 2", …).
 public final class SLPaletteView: NSView, SLPopoverKeyHandling {
     public var onPick: ((Int) -> Void)?
     private var swatches: [SLSwatch] = []
     /// The ringed swatch: the current colour, moved by the arrow keys.
     public private(set) var highlighted: Int?
 
-    public init(colors: [NSColor], selected: Int?) {
+    public init(colors: [NSColor], selected: Int?, names: [String]? = nil) {
         highlighted = selected.flatMap { colors.indices.contains($0) ? $0 : nil }
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityLabel("Colours")
         swatches = colors.enumerated().map { i, c in
             let s = SLSwatch(color: c, side: 24)
+            s.isChoice = true
+            s.setAccessibilityLabel(names.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? "Colour \(i + 1)")
             s.isSelected = i == selected
             s.onPress = { [weak self] in self?.onPick?(i) }
             return s

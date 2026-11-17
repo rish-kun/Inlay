@@ -137,6 +137,36 @@ final class SLMenuList: NSView, SLPopoverKeyHandling {
         guard i != highlighted else { return }
         highlighted = i
         needsDisplay = true
+        rowElements.announceHighlight(i, in: self)
+    }
+
+    // MARK: Accessibility
+
+    /// VoiceOver: a menu of the options, the chosen one checked, the highlight selected; pressing
+    /// one picks it.
+    private let rowElements = SLItemElements()
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menu }
+
+    override func accessibilityChildren() -> [Any]? {
+        rowElements.children(of: self, count: options.count, press: { [weak self] i in
+            guard let self, options.indices.contains(i) else { return false }
+            onPick?(i)
+            return true
+        }) { i, e in
+            let r = CGRect(x: 0, y: CGFloat(i) * rowHeight, width: bounds.width, height: rowHeight)
+            SLItemElements.menuItem(e, title: options[i], checked: i == selected, selected: highlighted == i, frame: r)
+        }
+    }
+
+    override func accessibilitySelectedChildren() -> [Any]? {
+        _ = accessibilityChildren()
+        return highlighted.map { [rowElements.elements[$0]] } ?? []
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { NSAccessibility.post(element: self, notification: NSAccessibility.Notification(rawValue: "AXMenuOpened")) }
     }
 
     override func draw(_ dirtyRect: NSRect) {

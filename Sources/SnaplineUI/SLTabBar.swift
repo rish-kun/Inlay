@@ -36,6 +36,25 @@ public final class SLTabBar: SLControl {
         pressed = nil
     }
 
+    // MARK: Accessibility
+
+    /// VoiceOver: a tab group, one tab (radio button) per item; pressing one selects it.
+    public override var accessibilityKind: NSAccessibility.Role? { .tabGroup }
+    private let tabElements = SLItemElements()
+
+    public override func accessibilityChildren() -> [Any]? {
+        tabElements.children(of: self, count: items.count, press: { [weak self] i in
+            guard let self, isEnabled else { return false }
+            select(i, fromUser: true)
+            return true
+        }) { i, e in
+            SLItemElements.choice(e, title: items[i].title, selected: i == selectedIndex, enabled: isEnabled,
+                                  frame: CGRect(x: CGFloat(i) * Self.itemWidth, y: 0, width: Self.itemWidth, height: bounds.height))
+        }
+    }
+
+    public override func accessibilityTabs() -> [Any]? { accessibilityChildren() }
+
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         for (i, item) in items.enumerated() {

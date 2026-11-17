@@ -147,6 +147,38 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
         guard i != highlightedRow else { return }
         highlightedRow = i
         needsDisplay = true
+        rowElements.announceHighlight(i, in: self)
+    }
+
+    // MARK: Accessibility
+
+    /// VoiceOver: a menu of menu items (separators left out), each with its title and checkmark,
+    /// pressed to choose it; the highlight is the selected item.
+    private let rowElements = SLItemElements()
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .menu }
+
+    public override func accessibilityChildren() -> [Any]? {
+        let frames = frames()
+        let all = rowElements.children(of: self, count: rows.count, press: { [weak self] i in
+            guard let self else { return false }
+            activate(row: i)
+            return true
+        }) { i, e in
+            guard case .item(let title, _, _, let checked, _) = rows[i] else { return e.setAccessibilityRole(.unknown) }
+            SLItemElements.menuItem(e, title: title, checked: checked, selected: highlightedRow == i, frame: frames[i])
+        }
+        return all.indices.filter { if case .item = rows[$0] { true } else { false } }.map { all[$0] }
+    }
+
+    public override func accessibilitySelectedChildren() -> [Any]? {
+        _ = accessibilityChildren()
+        return highlightedRow.flatMap { rowElements.elements.indices.contains($0) ? [rowElements.elements[$0]] : nil } ?? []
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { NSAccessibility.post(element: self, notification: NSAccessibility.Notification(rawValue: "AXMenuOpened")) }
     }
 
     public override func draw(_ dirtyRect: NSRect) {
