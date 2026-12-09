@@ -71,11 +71,11 @@ Inlay is a student-built alternative to paid macOS screenshot apps, inspired by 
 
 ## For AI agents
 
-The `inlay` command lets Claude Code, Codex, ChatGPT, Gemini CLI — or any agent that can run commands — take and edit screenshots through the running app. An agent can list your screens and their sizes, capture an area between two points, capture another app's window in the background without bringing it forward (even when it is covered), annotate, preview its own work, export and run OCR.
+The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor — or any agent that runs commands on your Mac — take and edit screenshots through the running app. An agent that only runs in the cloud can't reach it. An agent can list your screens and their sizes, capture an area between two points, capture another app's window in the background without bringing it forward (even when it is covered), annotate, preview its own work, export and run OCR.
 
 ### Get your agent using it
 
-1. Open **Settings ▸ Advanced ▸ Command line**, turn on **Allow command-line control**, and click **Install Command-Line Tool**.
+1. Open **Settings ▸ Advanced ▸ Command line**, turn on **Allow command-line control**, and click **Install Command-Line Tool** (it links `inlay` into `~/.local/bin`). If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.
 2. Give your agent the skill: run `inlay describe --skill --install claude` (or `codex`), or paste the output of `inlay describe --skill` into any agent (also in [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md)).
 3. Just ask — for example: *"Take a screenshot of the Figma window, blur the email and save it to my Desktop."*
 

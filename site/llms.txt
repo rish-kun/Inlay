@@ -1,6 +1,6 @@
 # Inlay
 
-> Inlay is a free, open-source screenshot app for macOS. It captures an area, a window, the full screen or a scrolling page, lets you annotate the result, and includes an `inlay` command-line tool so AI agents can take and edit screenshots through the running app.
+> Inlay is a free, open-source screenshot app for macOS. It captures an area, a window, the full screen or a scrolling page, lets you annotate the result, and includes an `inlay` command-line tool so AI agents that run commands on your Mac can take and edit screenshots through the running app.
 
 - Price and license: free and open source under the MIT License. No trial, no paid tier and no account.
 - Requirements: macOS 26 (Tahoe) or later.
@@ -10,7 +10,7 @@
 
 ## For AI agents
 
-The `inlay` command lets ChatGPT, Claude, Gemini, or any agent that can run commands, capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work. It works with Claude Code, Codex, ChatGPT, Gemini CLI, Cursor and any other agent that can run a command.
+The `inlay` command lets Claude Code, Codex, Gemini CLI, or any agent that runs commands on your Mac, capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work. It works with agents that run on your Mac: Claude Code, Codex, Gemini CLI, Cursor and any other agent that runs commands there. An agent that only runs in the cloud can't reach it.
 
 What the agent gets, and what you keep:
 
@@ -21,7 +21,7 @@ What the agent gets, and what you keep:
 
 Set your agent up in three steps:
 
-1. Switch it on. Command-line control stays off by default. Turn on Allow command-line control in Settings ▸ Advanced ▸ Command line and click Install Command-Line Tool.
+1. Switch it on. Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.
 2. Give your agent the skill. `inlay describe --skill` prints a ready-made skill file. Install it with `inlay describe --skill --install claude` or `inlay describe --skill --install codex`.
 3. Just ask, in your own words. For example: "Take a screenshot of the Safari window, blur the email and save it to my Desktop."
 

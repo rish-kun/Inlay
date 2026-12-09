@@ -95,7 +95,7 @@
    "name": "Can my AI agent take screenshots with Inlay?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "Yes. With command-line control turned on, any agent that can run shell commands can capture a screen, window or area with inlay, then annotate, read text or export it. Nothing flashes or steals focus while it works."
+    "text": "Yes. With command-line control turned on, any agent that can run shell commands on your Mac can capture a screen, window or area with inlay, then annotate, read text or export it. Nothing flashes or steals focus while it works. An agent that only runs in the cloud can't reach it."
    }
   },
   {
@@ -111,7 +111,7 @@
    "name": "How do I connect my AI agent?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. Then have your agent run inlay describe --skill."
+    "text": "Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile. Then have your agent run inlay describe --skill."
    }
   },
   {
@@ -198,7 +198,7 @@
    "@type": "HowToStep",
    "position": 1,
    "name": "Switch it on",
-   "text": "Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool.",
+   "text": "Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.",
    "url": "https://rish-kun.github.io/Inlay/#agent-setup"
   },
   {
@@ -292,7 +292,7 @@
   </h1>
   <p class="lede">A free, open-source macOS screenshot app that's quick to capture with, pleasant to annotate in, and quiet the rest of the time.</p>
   <!-- The agent's name changes a few times, then rests. Screen readers get the plain sentence. -->
-  <p class="hero-agent"><a href="#agents">Or let <span class="rot" id="rot" aria-hidden="true"><span class="rot-item is-on"><i class="mono">Cl</i>Claude Code</span><span class="rot-item"><i class="mono">Cx</i>Codex</span><span class="rot-item"><i class="mono">Ch</i>ChatGPT</span><span class="rot-item"><i class="mono">Ge</i>Gemini CLI</span></span><span class="vh">your AI agent</span> take the screenshot.</a></p>
+  <p class="hero-agent"><a href="#agents">Or let <span class="rot" id="rot" aria-hidden="true"><span class="rot-item is-on"><i class="mono">Cl</i>Claude Code</span><span class="rot-item"><i class="mono">Cx</i>Codex</span><span class="rot-item"><i class="mono">Ge</i>Gemini CLI</span><span class="rot-item"><i class="mono">Cu</i>Cursor</span></span><span class="vh">your AI agent</span> take the screenshot.</a></p>
   <div class="actions">
     <a class="btn btn-primary" href="https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip">
       <span class="btn-inlay"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg></span>
@@ -353,7 +353,7 @@
         <p class="eyebrow"><i class="dot" aria-hidden="true"></i>For AI agents</p>
         <h2 class="h-xl" id="agents-title">A shortcut for you, <em>a command for your agents.</em></h2>
       </div>
-      <p class="agent-lede">The <code>inlay</code> command lets ChatGPT, Claude, Gemini — or any agent that can run commands — capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work.</p>
+      <p class="agent-lede">The <code>inlay</code> command lets Claude Code, Codex, Gemini CLI — or any agent that runs commands on your Mac — capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work.</p>
     </header>
 
     <!-- One request per tab: what you asked, what Inlay did, and the file that came back. -->
@@ -447,7 +447,7 @@
 
       <div class="panel session" role="tabpanel" id="panel-s4" aria-labelledby="tab-s4">
         <div class="s-talk">
-          <div class="s-ask"><span class="s-who">You, to ChatGPT</span><p>What does the error in my Terminal window say? Copy it for me.</p></div>
+          <div class="s-ask"><span class="s-who">You, to Cursor</span><p>What does the error in my Terminal window say? Copy it for me.</p></div>
           <div class="s-did">
             <p class="s-by"><img src="assets/icon-dark-96.png" width="20" height="20" alt="" loading="lazy">Inlay</p>
             <ul class="checks">
@@ -471,18 +471,20 @@
     </div>
 
     <div class="agent-row" data-reveal>
-      <h3 class="agent-h">Works with whichever agent <em>you use.</em></h3>
+      <h3 class="agent-h">Works with agents that run <em>on your Mac.</em></h3>
+      <div class="scroller" data-label="Agents Inlay works with, scrolls sideways">
       <ul class="agent-tiles">
         <li><i class="mono" aria-hidden="true">Cl</i>Claude Code</li>
         <li><i class="mono" aria-hidden="true">Cx</i>Codex</li>
-        <li><i class="mono" aria-hidden="true">Ch</i>ChatGPT</li>
         <li><i class="mono" aria-hidden="true">Ge</i>Gemini CLI</li>
         <li><i class="mono" aria-hidden="true">Cu</i>Cursor</li>
-        <li><i class="mono" aria-hidden="true">&gt;_</i>Any agent that can run a command</li>
+        <li><i class="mono" aria-hidden="true">&gt;_</i>Any agent that runs commands on your Mac</li>
       </ul>
+      </div>
     </div>
 
     <h3 class="agent-h agent-h-gap" data-reveal>What your agent can do, <em>and what it won't.</em></h3>
+    <div class="scroller" data-label="What your agent can do, scrolls sideways">
     <ul class="why snap" data-stagger>
       <li data-reveal>
         <svg class="ico" width="22" height="22" aria-hidden="true"><use href="#w-see"/></svg>
@@ -505,14 +507,16 @@
         <p>Off by default, and one switch stops it at once. Only your Mac user can connect — local only, no network, no account. Nothing touches your clipboard or opens a window unasked.</p>
       </li>
     </ul>
+    </div>
 
     <h3 class="agent-h agent-h-gap" id="agent-setup" data-reveal>Connect your agent <em>in three steps.</em></h3>
+    <div class="scroller" data-label="Steps to connect your agent, scrolls sideways">
     <ol class="setup snap" data-stagger>
       <li class="setup-step" data-reveal>
         <span class="num" aria-hidden="true">1</span>
         <div class="setup-body">
           <h4>Switch it on</h4>
-          <p>Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool.</p>
+          <p>Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.</p>
         </div>
         <img class="setting" src="assets/settings-cli.png" width="780" height="228" loading="lazy" alt="Inlay Settings under Command line with Allow command-line control switched on">
       </li>
@@ -534,6 +538,7 @@
         <div class="copy-row copy-row-ask"><q id="cmd-ask">Screenshot the Safari window, blur the email and save it to my Desktop.</q><button class="term-copy" type="button" data-copy="cmd-ask" aria-label="Copy the example request">Copy</button></div>
       </li>
     </ol>
+    </div>
   </div>
 </section>
 
@@ -629,7 +634,8 @@
     </article>
   </div>
 
-  <div class="bento wrap snap" data-stagger>
+  <div class="scroller wrap" data-label="More features, scrolls sideways">
+  <div class="bento snap" data-stagger>
     <article class="card card-share" data-reveal>
       <div class="card-copy">
         <h3 class="pill">Share</h3>
@@ -673,12 +679,14 @@
       </div>
     </article>
   </div>
+  </div>
 
   <div class="small wrap" data-reveal>
     <div class="small-head">
       <h3 class="pill">The small things</h3>
       <p>Quiet touches you appreciate by day two.</p>
     </div>
+    <div class="scroller" data-label="The small things, scrolls sideways">
     <dl class="small-things snap">
       <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-restore"/></svg>Restore recent captures</dt><dd>Closed a screenshot a second too soon? Bring it right back.</dd></div>
       <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-shadow"/></svg>Window shadows, your call</dt><dd>Keep the macOS drop shadow or capture a crisp, shadow-free frame.</dd></div>
@@ -686,6 +694,7 @@
       <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-picker"/></svg>Colour picker</dt><dd>Sample any colour on screen and copy it as HEX, RGB or OKLCH.</dd></div>
       <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-theme"/></svg>Light and dark</dt><dd>Every window, bar and toast adapts to your Mac's appearance.</dd></div>
     </dl>
+    </div>
   </div>
 </section>
 
@@ -780,7 +789,7 @@
     </details>
     <details>
       <summary>Can my AI agent take screenshots with Inlay?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <div class="faq-a"><p>Yes. With command-line control turned on, any agent that can run shell commands can capture a screen, window or area with <code>inlay</code>, then annotate, read text or export it. Nothing flashes or steals focus while it works.</p></div>
+      <div class="faq-a"><p>Yes. With command-line control turned on, any agent that can run shell commands on your Mac can capture a screen, window or area with <code>inlay</code>, then annotate, read text or export it. Nothing flashes or steals focus while it works. An agent that only runs in the cloud can't reach it.</p></div>
     </details>
     <details>
       <summary>Does it send my screenshots anywhere?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
@@ -788,7 +797,7 @@
     </details>
     <details>
       <summary>How do I connect my AI agent?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <div class="faq-a"><p>Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. Then have your agent run <code>inlay describe --skill</code>.</p></div>
+      <div class="faq-a"><p>Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile. Then have your agent run <code>inlay describe --skill</code>.</p></div>
     </details>
     <details>
       <summary>Why does macOS block the first launch?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>

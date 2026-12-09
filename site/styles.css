@@ -906,9 +906,6 @@ h2 em { display: block; }
 .term-copy.done { background: color-mix(in srgb, #6FAE79 34%, transparent); }
 .term-copy:focus-visible { outline-color: #9CCFA5; }
 
-/* On phones, a row of cards you swipe through instead of a tall stack. */
-.snap { scrollbar-width: none; }
-.snap::-webkit-scrollbar { display: none; }
 
 /* ---------- Bands: chapters with their own ground, edge to edge ---------- */
 
@@ -1641,27 +1638,37 @@ h3.pill { font-size: 0.8125rem; }
 }
 
 @media (max-width: 860px) {
-  /* The setup steps and the agent names become rows to swipe through, too. */
-  .setup.snap > * { flex-basis: min(84%, 360px); }
-  .agent-tiles { flex-wrap: nowrap; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
-  .agent-tiles::-webkit-scrollbar { display: none; }
-  .agent-tiles li { flex: none; white-space: nowrap; }
-
-  /* Swipe through the cards instead of scrolling past them. */
-  .snap {
-    display: flex;
-    gap: 12px;
+  /* Swipe through the cards instead of scrolling past them. The wrapper scrolls; the list
+     inside keeps its own role, and main.js makes the wrapper a focusable region while it
+     overflows, so the arrow keys can scroll it. */
+  .scroller {
     margin-inline: -20px;
     padding-inline: 20px;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     scroll-padding-inline: 20px;
+    scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .snap > * { flex: 0 0 min(78%, 340px); scroll-snap-align: start; }
-  .bento.snap { width: auto; margin-inline: 0; }
-  .small-things.snap > * { flex-basis: min(58%, 230px); }
-  .band .snap { margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
+  .scroller::-webkit-scrollbar { display: none; }
+  .scroller.wrap { width: auto; margin-inline: 0; }
+  .band .scroller { margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
+  .scroller > .snap { display: flex; gap: 12px; width: max-content; }
+  .snap > * { flex: none; width: min(78vw, 340px); scroll-snap-align: start; }
+  .setup.snap > * { width: min(84vw, 360px); }
+  .small-things.snap > * { width: min(58vw, 230px); }
+  .scroller > .agent-tiles { flex-wrap: nowrap; width: max-content; }
+  .agent-tiles li { flex: none; white-space: nowrap; scroll-snap-align: start; }
+  /* A fade at whichever edge has more to see. */
+  .scroller.can-scroll {
+    --fade-l: 0px;
+    --fade-r: 30px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  }
+  .scroller.can-scroll:not(.at-start) { --fade-l: 30px; }
+  .scroller.can-scroll.at-end { --fade-r: 0px; }
+  .scroller:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; border-radius: 16px; }
   /* Cards waiting off to the side are never hidden: a swipe should not meet a blank one. */
   .motion .snap [data-reveal] { opacity: 1; transform: none; }
 }

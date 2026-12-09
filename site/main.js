@@ -619,11 +619,12 @@
     var items = Array.prototype.slice.call(box.children);
     if (items.length < 2) return;
     var link = box.closest('a');
-    var at = 0, turns = 0, timer = 0, held = false;
+    var at = 0, turns = 0, timer = 0;
+    var hovered = false, focused = false; // either one holds the name still
     var TURNS = 3;
 
     function step() {
-      if (held || document.hidden) return;
+      if (hovered || focused || document.hidden) return;
       var from = items[at];
       at = (at + 1) % items.length;
       var to = items[at];
@@ -649,13 +650,57 @@
       at = 0;
     }
     if (link) {
-      link.addEventListener('mouseenter', function () { held = true; });
-      link.addEventListener('mouseleave', function () { held = false; });
-      link.addEventListener('focusin', function () { held = true; });
-      link.addEventListener('focusout', function () { held = false; });
+      link.addEventListener('mouseenter', function () { hovered = true; });
+      link.addEventListener('mouseleave', function () { hovered = false; });
+      link.addEventListener('focusin', function () { focused = true; });
+      link.addEventListener('focusout', function () { focused = false; });
     }
     onChange(calmQuery, function () { if (calmQuery.matches) rest(); else start(); });
     start();
+  })();
+
+  // ---------- Rows that scroll sideways on small screens. While a row overflows it is a named,
+  // focusable region, so the arrow keys scroll it; when everything fits it is left alone and
+  // the tab order is unchanged ----------
+
+  (function scrollers() {
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.scroller'));
+    if (!rows.length) return;
+
+    function edges(row) {
+      row.classList.toggle('at-start', row.scrollLeft <= 2);
+      row.classList.toggle('at-end', row.scrollLeft + row.clientWidth >= row.scrollWidth - 2);
+    }
+    function check(row) {
+      var overflows = row.scrollWidth > row.clientWidth + 1;
+      row.classList.toggle('can-scroll', overflows);
+      if (overflows) {
+        row.tabIndex = 0;
+        row.setAttribute('role', 'region');
+        row.setAttribute('aria-label', row.getAttribute('data-label') || 'Scrolls sideways');
+        edges(row);
+      } else {
+        row.removeAttribute('tabindex');
+        row.removeAttribute('role');
+        row.removeAttribute('aria-label');
+      }
+    }
+    rows.forEach(function (row) {
+      var queued = false;
+      row.addEventListener('scroll', function () {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(function () { queued = false; edges(row); });
+      }, { passive: true });
+      check(row);
+    });
+    var timer = 0;
+    function recheck() {
+      clearTimeout(timer);
+      timer = setTimeout(function () { rows.forEach(check); }, 150);
+    }
+    window.addEventListener('resize', recheck);
+    window.addEventListener('load', recheck);
   })();
 
   // ---------- Questions open and close at the toast's pace ----------
