@@ -1,7 +1,20 @@
 import CoreGraphics
 import Foundation
 import Imaging
+import os
 import ScreenCaptureKit
+
+/// Capture settings the app changes while captures may be running on the service's actor.
+public final class CaptureOptions: Sendable {
+    private let hideIcons = OSAllocatedUnfairLock(initialState: false)
+    public init() {}
+
+    /// Leave Finder's desktop icons out of display and area captures (and the frozen overlay).
+    public var hidesDesktopIcons: Bool {
+        get { hideIcons.withLock { $0 } }
+        set { hideIcons.withLock { $0 = newValue } }
+    }
+}
 
 /// A captured display image plus the display it came from.
 public struct CapturedImage: @unchecked Sendable {
@@ -26,6 +39,7 @@ public struct CapturedWindow: @unchecked Sendable {
 
 /// Screenshots via the macOS 26 `SCScreenshotManager.captureScreenshot` API only.
 public actor CaptureService {
+    public nonisolated let options = CaptureOptions()
     private var content: SCShareableContent?
     private var fetchedAt: Date?
     private static let contentTTL: TimeInterval = 2
@@ -40,10 +54,15 @@ public actor CaptureService {
         config.dynamicRange = .sdr
         config.displayIntent = .canonical
 
-        var image = try await screenshot(rect: d.cgBounds, config: config)
+        let filter = options.hidesDesktopIcons ? await desktopIconsFilter(display: d.id) : nil
+        func shoot() async throws(CaptureError) -> CGImage {
+            if let filter { return try await screenshot(filter: filter, config: config) }
+            return try await screenshot(rect: d.cgBounds, config: config)
+        }
+        var image = try await shoot()
         if Self.isLikelyUnpainted(image) {
             // A partly painted frame can come back right after wake; a black screen is legitimate, so retry once only.
-            image = try await screenshot(rect: d.cgBounds, config: config)
+            image = try await shoot()
         }
         return CapturedImage(image: image, display: d)
     }
@@ -56,7 +75,51 @@ public actor CaptureService {
         config.showsCursor = showsCursor
         config.dynamicRange = .sdr
         config.displayIntent = .canonical
+        if options.hidesDesktopIcons, let filter = await desktopIconsFilter(display: display.id) {
+            // The display's filter takes the region in its own points, from its top left.
+            let origin = display.cgBounds.origin
+            config.sourceRect = cgRect.offsetBy(dx: -origin.x, dy: -origin.y)
+            return try await screenshot(filter: filter, config: config)
+        }
         return try await screenshot(rect: cgRect, config: config)
+    }
+
+    /// The display without Finder's desktop icons: Finder's windows below the normal level are the
+    /// desktop's icons (its browser windows sit at the normal level and stay). The wallpaper shows
+    /// where they were, exactly as it is (dynamic and aerial ones too); nothing changes on screen and
+    /// Finder is never restarted. Nil when there are no such windows, or the list can't be had: the
+    /// plain capture is used then.
+    private func desktopIconsFilter(display id: CGDirectDisplayID) async -> SCContentFilter? {
+        guard let content = try? await shareableContent(),
+              let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+        let icons = content.windows.filter(Self.isDesktopIconWindow)
+        guard !icons.isEmpty else { return nil }
+        return SCContentFilter(display: display, excludingWindows: icons)
+    }
+
+    nonisolated static func isDesktopIconWindow(_ w: SCWindow) -> Bool {
+        isDesktopIconWindow(bundleID: w.owningApplication?.bundleIdentifier, layer: w.windowLayer)
+    }
+
+    /// Finder's windows under the normal window level: its desktop, which holds the icons.
+    nonisolated public static func isDesktopIconWindow(bundleID: String?, layer: Int) -> Bool {
+        bundleID == "com.apple.finder" && layer < 0
+    }
+
+    private func screenshot(filter: SCContentFilter, config: SCScreenshotConfiguration) async throws(CaptureError) -> CGImage {
+        #if SNAPLINE_SELFTEST
+        FlowTrace.mark("capture start (no desktop icons) \(config.width)x\(config.height)")
+        defer { FlowTrace.mark("capture end") }
+        #endif
+        do {
+            let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
+            guard let image = output.sdrImage else { throw CaptureError.failed("no image") }
+            return image
+        } catch let e as CaptureError {
+            throw e
+        } catch {
+            throw Self.mapError(error)
+        }
     }
 
     public func captureWindow(id: CGWindowID, ignoreShadow: Bool, showsCursor: Bool) async throws(CaptureError) -> CGImage {

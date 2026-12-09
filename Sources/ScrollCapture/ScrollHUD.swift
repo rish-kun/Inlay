@@ -27,26 +27,25 @@ final class ScrollHUD {
         let screen = NSScreen.screens.first { $0.frame.intersects(region) } ?? NSScreen.main
         let vf = screen?.visibleFrame ?? region
         let h = min(max(region.height, 220), 420)
-        let x = region.maxX + 12 + Self.sideWidth <= vf.maxX ? region.maxX + 12 : max(vf.minX, region.minX - 12 - Self.sideWidth)
+        // A gap as wide as the card's shadow margin, so the panel's edge stays off the region being scrolled.
+        let gap = SurfaceCard.shadowMargin
+        let x = region.maxX + gap + Self.sideWidth <= vf.maxX ? region.maxX + gap : max(vf.minX, region.minX - gap - Self.sideWidth)
         let y = min(max(region.maxY - h, vf.minY), vf.maxY - h)
-        side = NSPanel(contentRect: CGRect(x: x, y: y, width: Self.sideWidth, height: h), styleMask: [.borderless, .nonactivatingPanel],
-                       backing: .buffered, defer: false)
+        // The panel leaves room round the card for the toast's shadows, which the card draws itself.
+        let m = SurfaceCard.shadowMargin
+        side = NSPanel(contentRect: CGRect(x: x, y: y, width: Self.sideWidth, height: h).insetBy(dx: -m, dy: -m),
+                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         side.isOpaque = false
         side.backgroundColor = .clear
         side.level = .statusBar
-        side.hasShadow = true
+        side.hasShadow = false
         side.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.backgroundColor = SLTheme.cardBackground.cgColor
-        card.layer?.cornerRadius = 12
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = SLTheme.cardBorder.cgColor
+        let card = SurfaceCard()
         status.text = manual ? "Scroll the page, then click Done" : "Scrolling… Esc to cancel"
-        status.color = SLTheme.hudText.withAlphaComponent(0.8)
+        status.color = SLTheme.info
         status.maxWidth = Self.sideWidth - 24
-        heightLabel.color = SLTheme.hudText
+        heightLabel.color = SLTheme.label
         let done = SLButton(title: "Done", style: .primary)
         done.onPress = onDone
         let cancel = SLButton(title: "Cancel")
@@ -57,7 +56,7 @@ final class ScrollHUD {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 8
-        column.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        column.edgeInsets = NSEdgeInsets(top: 12 + m, left: 12 + m, bottom: 12 + m, right: 12 + m)
         column.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(column)
         NSLayoutConstraint.activate([
@@ -69,6 +68,7 @@ final class ScrollHUD {
         update(height: 0, strip: nil, direction: .down)
         frame.orderFrontRegardless()
         side.orderFrontRegardless()
+        card.appear()
     }
 
     var windowNumbers: [Int] { [frame.windowNumber, side.windowNumber] }
@@ -94,8 +94,15 @@ private final class PreviewStack: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor(white: 0, alpha: 0.25).cgColor
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+        updateWell()
+    }
+
+    override func viewDidChangeEffectiveAppearance() { updateWell() }
+
+    private func updateWell() {
+        layer?.backgroundColor = SLTheme.cgColor(SLTheme.controlFill, in: self)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -145,13 +152,67 @@ private final class PreviewStack: NSView {
     }
 }
 
-/// A 2 pt dashed accent outline just outside the captured region.
+/// The side panel's card: the toast's floating surface (in the system's appearance), drawn by a
+/// layer of its own behind the card's controls, `shadowMargin` in from the panel's edges.
+@MainActor
+private final class SurfaceCard: NSView {
+    static let shadowMargin: CGFloat = 20
+    private let back = SurfaceBack()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        back.autoresizingMask = [.width, .height]
+        addSubview(back)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        back.frame = bounds
+    }
+
+    func appear() { back.surface.appear(motion: !SLCaptureSurface.reduceMotion) }
+}
+
+@MainActor
+private final class SurfaceBack: NSView {
+    let surface = SLCaptureSurfaceLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = CALayer()
+        wantsLayer = true
+        layer?.addSublayer(surface.layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        surface.setFrame(bounds.insetBy(dx: SurfaceCard.shadowMargin, dy: SurfaceCard.shadowMargin))
+        restyle()
+    }
+
+    override func viewDidChangeEffectiveAppearance() { restyle() }
+    override func viewDidChangeBackingProperties() { restyle() }
+
+    private func restyle() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        surface.apply(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, scale: window?.backingScaleFactor ?? 2)
+        CATransaction.commit()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// A 2 pt dashed outline in the accent just outside the captured region.
 private final class DashedFrame: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
         path.lineWidth = 2
         path.setLineDash([6, 4], count: 2, phase: 0)
-        SLTheme.accent.setStroke()
+        SLTheme.accentOnImage.setStroke()
         path.stroke()
     }
 }

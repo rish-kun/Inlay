@@ -12,7 +12,7 @@ final class HotkeysSettingsPane: NSView {
     private var observer: NSObjectProtocol?
 
     static let actions: [(HotkeyAction, String)] = [
-        (.fullscreen, "Fullscreen Screenshot"), (.area, "Area Capture"), (.repeatArea, "Repeat Area Capture"),
+        (.allInOne, "All-in-One Capture"), (.fullscreen, "Fullscreen Screenshot"), (.area, "Area Capture"), (.repeatArea, "Repeat Area Capture"),
         (.activeWindow, "Capture Active Window"), (.anyWindow, "Capture Any Window"), (.delayed, "Delayed Screenshot (3s)"),
         (.ocr, "Recognize Text/QR"), (.scrolling, "Scrolling Capture"), (.scrollingUp, "Scrolling Capture (Up)"),
         (.manualScrolling, "Manual Scrolling Capture"),
@@ -73,7 +73,7 @@ final class HotkeysSettingsPane: NSView {
             rec.widthAnchor.constraint(equalToConstant: 216).isActive = true
             rec.heightAnchor.constraint(equalToConstant: 26).isActive = true
             let err = SLLabel("", style: .small)
-            err.color = SLTheme.accent
+            err.color = SLTheme.statusError
             recorders[action] = rec
             errorLabels[action] = err
             rows.append([l, rec, err])

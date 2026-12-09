@@ -98,9 +98,9 @@ public final class ShortcutRecorderView: NSControl {
 
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
-        (isRecording ? SLTheme.controlAccent.withAlphaComponent(0.18) : SLTheme.fieldBackground).setFill()
+        (isRecording ? SLTheme.accentSoft : SLTheme.fieldBackground).setFill()
         path.fill()
-        (isRecording ? SLTheme.controlAccent : SLTheme.separator).setStroke()
+        (isRecording ? SLTheme.focusRing : SLTheme.separator).setStroke()
         path.lineWidth = isRecording ? 1.5 : 1
         path.stroke()
 

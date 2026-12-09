@@ -4,7 +4,26 @@ import Imaging
 import os
 import SnaplineUI
 
-public enum OverlayMode: Sendable { case area, window }
+/// What the overlay selects: an area, a window, or (all-in-one only) a whole display.
+public enum OverlayMode: Sendable { case area, window, fullscreen }
+
+/// An area to offer again (the all-in-one bar's Previous): display-local points on that display.
+public struct PreviousArea: Sendable, Equatable {
+    public var displayID: CGDirectDisplayID
+    public var rect: CGRect
+    public init(displayID: CGDirectDisplayID, rect: CGRect) {
+        self.displayID = displayID
+        self.rect = rect
+    }
+}
+
+/// How an all-in-one run ended: the selection, and the bar's mode and timer at that moment.
+/// A Fullscreen pick comes back as an `.area` of the whole display (its frozen image).
+public struct AllInOneResult: Sendable {
+    public var result: OverlayResult
+    public var mode: CaptureMode
+    public var timer: CaptureTimer
+}
 
 public enum OverlayResult: Sendable {
     /// The selected region, copied out of the frozen capture (no second capture), and where
@@ -29,6 +48,10 @@ public final class OverlayController {
 
     /// The loupe is shown (L toggles it); kept for the app's life, not saved.
     private static var loupeOn = true
+    /// Thin lines across the whole display through the pointer (Settings ▸ Capture).
+    public var showsCrosshairLines = false
+    /// The mode bar as the last all-in-one run left it.
+    private var lastBar: ModeBarState?
 
     /// Latency of the most recent run, hotkey → frozen overlay committed (ms).
     public private(set) var lastLatencyMs: Double?
@@ -65,6 +88,18 @@ public final class OverlayController {
         #endif
         let primaryHeight: CGFloat
         let presentsBeneath: Bool
+        /// All-in-one only: the mode bar's state, the bar button under the pointer and the one
+        /// pressed, and the area its Previous recalls.
+        var bar: ModeBarState?
+        var barHover: ModeBarItem?
+        var barPressed: ModeBarItem?
+        /// The button went down on the bar (on a button or between them): no selection starts.
+        var barDown = false
+        var previous: PreviousArea?
+        /// The pointer's last place, for noticing it leave the bar.
+        var barCursorPoint: CGPoint?
+        /// The system appearance when the run began (the bar and the size pill follow it).
+        var dark = false
 
         init(mode: OverlayMode, showsCursor: Bool, primaryHeight: CGFloat, presentsBeneath: Bool, commandHeld: Bool) {
             self.mode = mode
@@ -79,6 +114,8 @@ public final class OverlayController {
         let display: DisplayInfo
         let image: CGImage
         var selection: SelectionModel
+        /// Where the mode bar's bottom goes: above the Dock when it's on this display's bottom edge.
+        var barBottom: CGFloat = 28
         var bounds: CGRect { CGRect(origin: .zero, size: display.appKitFrame.size) }
     }
 
@@ -95,10 +132,31 @@ public final class OverlayController {
     /// single step. Ordering out the key panel takes 8–14 ms; paid first, it held the card back.
     public func run(mode: OverlayMode, showsCursor: Bool, triggeredAt: ContinuousClock.Instant,
                     presentsBeneath: Bool = false) async -> OverlayResult {
+        await start(mode: mode, bar: nil, previous: nil, showsCursor: showsCursor, triggeredAt: triggeredAt, presentsBeneath: presentsBeneath)
+    }
+
+    /// The all-in-one capture: the overlay with the mode bar, starting in `mode` (Area draws at
+    /// once). `previous`: the area the bar's Previous (R) selects again. The bar is a layer over the
+    /// frozen screen, so it is never in a capture.
+    public func runAllInOne(mode: CaptureMode, previous: PreviousArea?, showsCursor: Bool, triggeredAt: ContinuousClock.Instant,
+                            presentsBeneath: Bool = false) async -> AllInOneResult {
+        let bar = ModeBarState(mode: mode, timer: .off, canRecall: previous != nil)
+        lastBar = bar
+        let result = await start(mode: mode.interaction, bar: bar, previous: previous, showsCursor: showsCursor, triggeredAt: triggeredAt,
+                                 presentsBeneath: presentsBeneath)
+        let end = lastBar ?? bar
+        return AllInOneResult(result: result, mode: end.mode, timer: end.timer)
+    }
+
+    private func start(mode: OverlayMode, bar: ModeBarState?, previous: PreviousArea?, showsCursor: Bool,
+                       triggeredAt: ContinuousClock.Instant, presentsBeneath: Bool) async -> OverlayResult {
         guard session == nil else { return .cancelled }
         if pool.panels.isEmpty { pool.rebuild() }
         let s = Session(mode: mode, showsCursor: showsCursor, primaryHeight: DisplayInfo.primaryHeight, presentsBeneath: presentsBeneath,
                         commandHeld: NSEvent.modifierFlags.contains(.command))
+        s.bar = bar
+        s.previous = previous
+        s.dark = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         if mode == .window { s.windowList = WindowHitTester.candidates() }
         session = s
         s.deactivation = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
@@ -155,7 +213,20 @@ public final class OverlayController {
     public var pointerForSelfTest: CGPoint? { session?.lastPoint }
     public var stateForSelfTest: String {
         guard let s = session else { return "no run" }
-        return "mode=\(s.mode) zoomed=\(s.zoomed) loupe=\(Self.loupeOn) precision=\(s.precision.isEngaged)"
+        let bar = s.bar.map { " bar=\($0.mode.rawValue) timer=\($0.timer.rawValue)" } ?? ""
+        return "mode=\(s.mode) zoomed=\(s.zoomed) loupe=\(Self.loupeOn) precision=\(s.precision.isEngaged)\(bar)"
+    }
+
+    /// Self-test: the bar's frame on the active display (local points), when it shows.
+    public var barFrameForSelfTest: CGRect? {
+        guard let s = session, let id = s.activeID, let bar = pool.panels[id]?.layers.bar, !bar.layer.isHidden else { return nil }
+        return bar.surface.frame
+    }
+
+    /// Self-test: where the crosshair lines cross, when they show.
+    public var crosshairForSelfTest: CGPoint? {
+        guard let id = session?.activeID else { return nil }
+        return pool.panels[id]?.layers.crosshairPoint
     }
 
     /// Self-test: a key going down (`up` false) or up on the active display, as if typed;
@@ -194,7 +265,10 @@ public final class OverlayController {
         FlowTrace.mark("overlay show begin display \(cap.display.id)")
         defer { FlowTrace.mark("overlay show end") }
         #endif
-        let screen = Screen(display: cap.display, image: cap.image, selection: SelectionModel(bounds: CGRect(origin: .zero, size: cap.display.appKitFrame.size)))
+        var screen = Screen(display: cap.display, image: cap.image, selection: SelectionModel(bounds: CGRect(origin: .zero, size: cap.display.appKitFrame.size)))
+        if s.bar != nil, let ns = NSScreen.screens.first(where: { $0.frame == cap.display.appKitFrame }) {
+            screen.barBottom = (ns.visibleFrame.minY - ns.frame.minY) + 28
+        }
         s.screens[cap.display.id] = screen
         entry.panel.setFrame(cap.display.appKitFrame, display: false)
 
@@ -214,9 +288,19 @@ public final class OverlayController {
         }
         entry.layers.setFrozen(cap.image, bounds: screen.bounds, scale: cap.display.scale)
         entry.layers.setZoom(cursor: nil, bounds: screen.bounds)
+        entry.layers.setAppearance(dark: s.dark)
         refresh(cap.display.id, in: s)
         entry.layers.loupe.isHidden = true
+        entry.layers.setCrosshair(nil, bounds: screen.bounds)
         CATransaction.commit()
+        // The dim comes in over the frozen screen rather than snapping on (the frozen screen itself is
+        // up at once). In a transaction of its own: the one above reports the overlay up when it is
+        // committed, and would otherwise wait for the fade to finish.
+        if !SLCaptureSurface.reduceMotion {
+            CATransaction.begin()
+            entry.layers.fadeInDim()
+            CATransaction.commit()
+        }
 
         entry.panel.overlayView.onInput = { [weak self] input in self?.handle(input, displayID: cap.display.id) }
         entry.panel.ignoresMouseEvents = false
@@ -229,6 +313,7 @@ public final class OverlayController {
             let mouse = NSEvent.mouseLocation
             let local = CGPoint(x: mouse.x - cap.display.appKitFrame.minX, y: mouse.y - cap.display.appKitFrame.minY)
             handle(.moved(local, delta: .zero, flags: NSEvent.modifierFlags.intersection([.shift, .command, .option])), displayID: cap.display.id)
+            refreshBar(in: s)
         }
     }
 
@@ -247,38 +332,52 @@ public final class OverlayController {
         #endif
         switch input {
         case .moved(let raw, let delta, let flags):
+            let refocused = s.activeID != id
             focus(id, in: s)
             command(flags, in: s)
             s.shift = flags.contains(.shift)
             let p = pointer(raw, delta: delta, on: id, in: s)
             s.lastPoint = p
+            if s.bar != nil, barHover(p, on: id, in: s) { return }
             if s.mode == .window { hover(p, on: id, in: s) }
+            if s.mode == .fullscreen, refocused { for other in s.screens.keys { refresh(other, in: s) } }
             moveLoupe(to: p, on: id, in: s)
         case .down(let p, let flags):
             focus(id, in: s)
             command(flags, in: s)
             s.shift = flags.contains(.shift)
             s.lastPoint = p
+            if let bar = pool.panels[id]?.layers.bar, bar.contains(p) {
+                // A press on the bar works the bar; it starts no selection, even between buttons.
+                s.barDown = true
+                s.barPressed = bar.item(at: p)
+                refreshBar(in: s)
+                return
+            }
             s.buttonDown = true
-            if s.mode == .window {
+            if s.mode == .window || s.mode == .fullscreen {
                 s.windowDownPoint = p
-                hover(p, on: id, in: s)   // the window clicked, even if the pointer never moved
+                if s.mode == .window { hover(p, on: id, in: s) }   // the window clicked, even if the pointer never moved
             } else {
                 clearOtherSelections(except: id, in: s)
                 s.screens[id]!.selection.mouseDown(at: p)
             }
         case .dragged(let raw, let flags, let delta):
+            if s.barDown { return }
             command(flags, in: s)
             let shift = flags.contains(.shift)
             let p = pointer(raw, delta: delta, on: id, in: s)
             s.shift = shift
-            if s.mode == .window, let start = s.windowDownPoint, hypot(p.x - start.x, p.y - start.y) > SelectionModel.minimumDrag {
-                // Dragging in window mode starts an area selection instead.
+            if s.mode != .area, let start = s.windowDownPoint, hypot(p.x - start.x, p.y - start.y) > SelectionModel.minimumDrag {
+                // Dragging in window (or fullscreen) mode starts an area selection instead.
+                let wasWindow = s.mode == .window
                 s.mode = .area
+                if s.bar != nil, !(s.bar!.mode.isAreaLike) { s.bar!.mode = .area }
                 s.hovered = nil
                 s.windowDownPoint = nil
                 setCursor(in: s)
                 clearOtherSelections(except: id, in: s)
+                if !wasWindow { for other in s.screens.keys where other != id { refresh(other, in: s) } }
                 s.screens[id]!.selection.mouseDown(at: start)
             }
             s.lastPoint = p
@@ -287,8 +386,16 @@ public final class OverlayController {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             refresh(id, in: s)
             moveLoupe(to: p, on: id, in: s)
+            if s.bar != nil { refreshBar(in: s) }   // out of the way while drawing
             CATransaction.commit()
         case .up(let raw, let flags):
+            if s.barDown {
+                let pressed = s.barPressed
+                s.barDown = false
+                s.barPressed = nil
+                if let pressed, pool.panels[id]?.layers.bar.item(at: raw) == pressed { choose(pressed, in: s) } else { refreshBar(in: s) }
+                return
+            }
             // While ⌘ slows the pointer, the release lands where the slowed pointer is.
             let p = s.precision.point ?? raw
             command(flags, in: s)
@@ -298,6 +405,11 @@ public final class OverlayController {
                 s.windowDownPoint = nil
                 hover(p, on: id, in: s)
                 if let w = s.hovered { finish(.window(w.id)) }
+                return
+            }
+            if s.mode == .fullscreen {
+                s.windowDownPoint = nil
+                finishFullscreen(id, end: p, in: s)
                 return
             }
             s.screens[id]!.selection.mouseUp(at: p)
@@ -335,6 +447,7 @@ public final class OverlayController {
         if let screen = s.screens[id] { pool.panels[id]?.layers.setZoom(cursor: nil, bounds: screen.bounds) }
         if let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) }
         refresh(id, in: s)
+        if s.bar != nil { refreshBar(in: s) }
         CATransaction.commit()
     }
 
@@ -382,7 +495,7 @@ public final class OverlayController {
 
     /// The pointer for the mode: a drawn crosshair for an area, a camera for a window.
     private func setCursor(in s: Session) {
-        let c = s.mode == .window ? SLCursor.window : SLCursor.crosshair
+        let c = s.mode == .area ? SLCursor.crosshair : SLCursor.window
         for entry in pool.panels.values { entry.panel.overlayView.cursor = c }
         c.set()
     }
@@ -390,15 +503,26 @@ public final class OverlayController {
     /// `letter`: the letter the key types on the user's layout (`SLKeys.letter`).
     private func key(_ code: UInt16, letter: Character?, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
         guard let id = s.activeID else { return }
+        // The all-in-one bar's keys: 1–5 pick a mode, T steps the timer, R recalls the previous area.
+        if s.bar != nil, !isRepeat, !s.buttonDown, flags.isDisjoint(with: [.command, .control, .option]),
+           let item = ModeBarKeys.item(keyCode: code, letter: letter) {
+            choose(item, in: s)
+            return
+        }
         switch (code, letter) {
         case (53, _): finish(.cancelled)                                // Esc
         case (36, _), (76, _):                                           // Return, Enter
             if s.mode == .window {
                 if let w = s.hovered ?? s.lastPoint.flatMap({ hitTest($0, on: id, in: s) }) { finish(.window(w.id)) }
-            }
-            else if let rect = s.screens[id]?.selection.rect, let frame = s.screens[id]?.display.appKitFrame {
+            } else if s.mode == .fullscreen {
                 let mouse = NSEvent.mouseLocation
-                finishArea(id, rect: rect, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s)
+                if let frame = s.screens[id]?.display.appKitFrame { finishFullscreen(id, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s) }
+            }
+            // The active display's selection, or a recalled one on another display.
+            else if let sid = s.screens[id]?.selection.rect != nil ? id : s.screens.first(where: { $0.value.selection.rect != nil })?.key,
+                    let rect = s.screens[sid]?.selection.rect, let frame = s.screens[sid]?.display.appKitFrame {
+                let mouse = NSEvent.mouseLocation
+                finishArea(sid, rect: rect, end: CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY), in: s)
             }
         case (49, _):                                                    // Space
             guard !isRepeat else { return }
@@ -406,6 +530,11 @@ public final class OverlayController {
                 // Mid-drag, Space moves the selection while it's held (as macOS's own tool does);
                 // it never switches modes with a button down.
                 if s.mode == .area, let p = s.lastPoint { s.screens[id]?.selection.beginMove(at: p) }
+                return
+            }
+            if let bar = s.bar {
+                // With the bar: Window, or back to Area from any other mode.
+                choose(.mode(bar.mode == .window ? .area : .window), in: s)
                 return
             }
             s.mode = s.mode == .area ? .window : .area
@@ -421,7 +550,7 @@ public final class OverlayController {
             guard !isRepeat else { return }
             Self.loupeOn.toggle()
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            if Self.loupeOn, let p = s.lastPoint { moveLoupe(to: p, on: id, in: s) } else { pool.panels[id]?.layers.loupe.isHidden = true }
+            if Self.loupeOn, let p = s.lastPoint, !overBar(p, on: id) { moveLoupe(to: p, on: id, in: s) } else { pool.panels[id]?.layers.loupe.isHidden = true }
             refresh(id, in: s)
             CATransaction.commit()
         case (_, "z"):                                                   // Z held: magnify
@@ -430,7 +559,9 @@ public final class OverlayController {
             s.zoomKey = code
             CATransaction.begin(); CATransaction.setDisableActions(true)
             pool.panels[id]?.layers.loupe.isHidden = true
+            pool.panels[id]?.layers.setCrosshair(nil, bounds: .zero)
             moveLoupe(to: p, on: id, in: s)
+            if s.bar != nil { refreshBar(in: s) }
             CATransaction.commit()
         default:
             // ← → ↓ ↑ and W A S D: 1 pt, or 10 pt with ⌥; Shift resizes (the right or top edge) instead of moving.
@@ -446,12 +577,15 @@ public final class OverlayController {
         if let old = s.activeID {
             pool.panels[old]?.layers.loupe.isHidden = true
             pool.panels[old]?.layers.setZoom(cursor: nil, bounds: .zero)
+            pool.panels[old]?.layers.setCrosshair(nil, bounds: .zero)
         }
         s.precision.release()
         s.zoomed = false   // the zoom was the old display's
         s.zoomKey = nil
         s.activeID = id
+        s.barHover = nil
         entry.panel.makeKey()
+        if s.bar != nil { refreshBar(in: s) }   // the bar follows the pointer to its display
     }
 
     private func clearOtherSelections(except id: CGDirectDisplayID, in s: Session) {
@@ -477,6 +611,11 @@ public final class OverlayController {
     /// The loupe follows the pointer; while Z is held, the magnified screen does instead.
     private func moveLoupe(to p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
+        if showsCrosshairLines {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            entry.layers.setCrosshair(s.mode == .area && !s.zoomed ? p : nil, bounds: screen.bounds)
+            CATransaction.commit()
+        }
         if s.zoomed {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             entry.layers.setZoom(cursor: p, bounds: screen.bounds)
@@ -501,7 +640,10 @@ public final class OverlayController {
 
     private func refresh(_ id: CGDirectDisplayID, in s: Session) {
         guard let screen = s.screens[id], let entry = pool.panels[id] else { return }
-        if s.mode == .window {
+        if s.mode == .fullscreen {
+            // The display under the pointer, highlighted whole; the others dimmed.
+            entry.layers.update(bounds: screen.bounds, selection: id == s.activeID ? screen.bounds : nil, pixelSize: nil, highlight: true)
+        } else if s.mode == .window {
             var local: CGRect?
             if let w = s.hovered {
                 let r = ScreenGeometry.cgToAppKit(w.cgFrame, primaryHeight: s.primaryHeight)
@@ -522,6 +664,79 @@ public final class OverlayController {
         }
     }
 
+    // MARK: - Mode bar
+
+    /// The pointer over the bar: its button lights up and the pointer is an arrow; the loupe and
+    /// crosshair lines step aside. Returns true while the pointer is on the bar.
+    private func barHover(_ p: CGPoint, on id: CGDirectDisplayID, in s: Session) -> Bool {
+        guard let layers = pool.panels[id]?.layers else { return false }
+        let on = layers.bar.contains(p)
+        let item = on ? layers.bar.item(at: p) : nil
+        if item != s.barHover {
+            s.barHover = item
+            refreshBar(in: s)
+        }
+        if on {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layers.loupe.isHidden = true
+            layers.setCrosshair(nil, bounds: .zero)
+            CATransaction.commit()
+            NSCursor.arrow.set()
+        } else if layers.bar.contains(s.barCursorPoint ?? .init(x: -1, y: -1)) {
+            setCursor(in: s)
+        }
+        s.barCursorPoint = p
+        return on
+    }
+
+    private func overBar(_ p: CGPoint, on id: CGDirectDisplayID) -> Bool {
+        pool.panels[id]?.layers.bar.contains(p) ?? false
+    }
+
+    /// A bar button chosen (clicked, or by its key).
+    private func choose(_ item: ModeBarItem, in s: Session) {
+        guard let bar = s.bar else { return }
+        let next = ModeBarKeys.apply(item, to: bar)
+        s.bar = next
+        if item == .recall { recall(in: s) }
+        let mode = next.mode.interaction
+        if mode != s.mode {
+            s.mode = mode
+            s.hovered = nil
+            if mode == .window {
+                if s.windowList.isEmpty { s.windowList = WindowHitTester.candidates() }
+                if let p = s.lastPoint, let id = s.activeID { s.hovered = hitTest(p, on: id, in: s) }
+            }
+            if mode != .area, let id = s.activeID { pool.panels[id]?.layers.setCrosshair(nil, bounds: .zero) }
+            if let p = s.lastPoint, let id = s.activeID, !overBar(p, on: id) { setCursor(in: s) } else { setCursor(in: s); NSCursor.arrow.set() }
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for other in s.screens.keys { refresh(other, in: s) }
+        refreshBar(in: s)
+        CATransaction.commit()
+    }
+
+    /// Selects the previous area again, on its display, to adjust or take (Return, or a click in it).
+    private func recall(in s: Session) {
+        guard let prev = s.previous, s.screens[prev.displayID] != nil else { return }
+        clearOtherSelections(except: prev.displayID, in: s)
+        var sel = SelectionModel(bounds: s.screens[prev.displayID]!.bounds)
+        sel.select(prev.rect)
+        s.screens[prev.displayID]!.selection = sel
+    }
+
+    /// Puts the bar on the active display (and off the others): hidden while a selection is being
+    /// drawn and while Z magnifies. Re-renders only when its look changes.
+    private func refreshBar(in s: Session) {
+        guard let bar = s.bar else { return }
+        let drawing = s.buttonDown && s.mode == .area && !s.barDown
+        for (id, entry) in pool.panels {
+            guard id == s.activeID, let screen = s.screens[id], !drawing, !s.zoomed else { entry.layers.bar.hide(); continue }
+            let look = ModeBarRenderer.Look(state: bar, hovered: s.barHover, pressed: s.barPressed, dark: s.dark, scale: screen.display.scale)
+            entry.layers.bar.show(look, bounds: screen.bounds, bottom: screen.barBottom, motion: !SLCaptureSurface.reduceMotion)
+        }
+    }
+
     // MARK: - Finishing
 
     private func finishArea(_ id: CGDirectDisplayID, rect: CGRect, end: CGPoint, in s: Session) {
@@ -535,8 +750,15 @@ public final class OverlayController {
         finish(.area(copy, screen.display, localRect: rect, end: end))
     }
 
+    /// A Fullscreen pick: the display's whole frozen image, as it was when the overlay came up.
+    private func finishFullscreen(_ id: CGDirectDisplayID, end: CGPoint, in s: Session) {
+        guard let screen = s.screens[id] else { return finish(.cancelled) }
+        finish(.area(screen.image, screen.display, localRect: screen.bounds, end: end))
+    }
+
     private func finish(_ result: OverlayResult) {
         guard let s = session else { return }
+        if s.bar != nil { lastBar = s.bar }
         #if SNAPLINE_SELFTEST
         // One line per result: a CGImage's description runs to several and names the display's colour profile.
         let summary = switch result {
@@ -553,6 +775,8 @@ public final class OverlayController {
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
             entry.layers.setZoom(cursor: nil, bounds: .zero)   // a held frozen screen shows unmagnified
+            entry.layers.bar.hide()
+            entry.layers.setCrosshair(nil, bounds: .zero)
         }
         s.screens = [:]
         probe.reset()
@@ -583,7 +807,10 @@ public final class OverlayController {
     private func releaseFrozenImages() {
         guard session == nil else { return }   // a new run has put up its own
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for entry in pool.panels.values { entry.layers.setFrozen(nil, bounds: .zero, scale: 1) }
+        for entry in pool.panels.values {
+            entry.layers.setFrozen(nil, bounds: .zero, scale: 1)
+            entry.layers.bar.reset()
+        }
         CATransaction.commit()
     }
 }
@@ -596,7 +823,10 @@ extension OverlayController {
 
     /// Self-test (`make uxshots`): the overlay's layers over a drawn mock image, in a window of
     /// their own (never over real screen content), laid out as the live overlay lays them out.
-    public static func mockWindow(image: CGImage, scale: CGFloat, on screen: NSScreen, scene: MockScene = .drag) -> NSWindow {
+    /// `bar`: the all-in-one mode bar, `hovered` over one of its buttons; `dark`: the bar's and the
+    /// size pill's appearance (the system's when nil); `crosshair`: the crosshair lines at the pointer.
+    public static func mockWindow(image: CGImage, scale: CGFloat, on screen: NSScreen, scene: MockScene = .drag, bar: ModeBarState? = nil,
+                                  hovered: ModeBarItem? = nil, dark: Bool? = nil, crosshair: Bool = false) -> NSWindow {
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         let vf = screen.visibleFrame
         let panel = OverlayPanel(frame: CGRect(x: (vf.midX - size.width / 2).rounded(), y: (vf.midY - size.height / 2).rounded(),
@@ -626,6 +856,13 @@ extension OverlayController {
         let loupe = OverlayGeometry.loupeFrame(cursor: cursor, size: LoupeLayer.size, bounds: bounds, safeTop: 0)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layers.setFrozen(image, bounds: bounds, scale: scale)
+        let isDark = dark ?? (NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        layers.setAppearance(dark: isDark)
+        if let bar {
+            layers.bar.show(ModeBarRenderer.Look(state: bar, hovered: hovered, pressed: nil, dark: isDark, scale: scale), bounds: bounds,
+                            bottom: 28, motion: false)
+        }
+        if crosshair, scene != .zoom, scene != .window { layers.setCrosshair(cursor, bounds: bounds) }
         let px = highlight ? nil : sel.map { ScreenGeometry.pixelRect(forLocal: $0, in: display).size }
         layers.update(bounds: bounds, selection: sel, pixelSize: px, highlight: highlight, cursor: cursor, avoid: loupe)
         if scene == .zoom {

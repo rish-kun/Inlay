@@ -108,6 +108,14 @@ enum OverlayGeometry {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
+    /// The crosshair lines through `p`: one device pixel wide, each centred on the pixel under the
+    /// pointer, across the whole of `bounds`.
+    static func crosshairLines(at p: CGPoint, bounds b: CGRect, scale s: CGFloat) -> (vertical: CGRect, horizontal: CGRect) {
+        let x = (min(max(p.x, b.minX), b.maxX) * s).rounded(.down) / s
+        let y = (min(max(p.y, b.minY), b.maxY) * s).rounded(.down) / s
+        return (CGRect(x: x, y: b.minY, width: 1 / s, height: b.height), CGRect(x: b.minX, y: y, width: b.width, height: 1 / s))
+    }
+
     /// `p` moved to the nearest device-pixel corner at `scale`.
     static func pixelSnapped(_ p: CGPoint, scale s: CGFloat) -> CGPoint {
         CGPoint(x: (p.x * s).rounded() / s, y: (p.y * s).rounded() / s)

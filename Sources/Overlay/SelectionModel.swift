@@ -89,6 +89,14 @@ public struct SelectionModel: Sendable {
         drag = .creating(anchor: CGPoint(x: anchor.x + moved.minX - r.minX, y: anchor.y + moved.minY - r.minY))
     }
 
+    /// Selects `r` (kept inside `bounds`), as if just drawn: the all-in-one bar's Previous.
+    public mutating func select(_ r: CGRect) {
+        let clipped = r.standardized.intersection(bounds)
+        drag = nil
+        moveFrom = nil
+        rect = clipped.isNull || clipped.width < Self.minimumDrag || clipped.height < Self.minimumDrag ? nil : clipped
+    }
+
     /// Arrow-key step: 1 pt, or 10 pt with ⌥ held. (Shift makes the arrows resize instead of move.)
     public static func nudgeStep(option: Bool) -> CGFloat { option ? 10 : 1 }
 

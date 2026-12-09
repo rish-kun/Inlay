@@ -14,7 +14,7 @@ final class GlyphLabel {
     private(set) var width: CGFloat = 0
 
     private let font: NSFont
-    private let color: NSColor
+    private var color: NSColor
     private let characters: [Character]
     private(set) var scale: CGFloat = 0
     private(set) var strip: GlyphStrip?
@@ -46,6 +46,15 @@ final class GlyphLabel {
         let t = text
         text = ""
         set(t)
+    }
+
+    /// Draws the glyphs in `color` from now on (the strip is rendered again, if one was).
+    func setColor(_ color: NSColor) {
+        guard color != self.color else { return }
+        self.color = color
+        let s = scale
+        scale = 0
+        if s > 0 { setScale(s) }
     }
 
     /// Shows `text`, left-aligned at x = 0; characters outside the set are skipped.

@@ -18,6 +18,8 @@ final class StatusMenu {
         var showSettings: () -> Void
         var restorePrevious: () -> Void = {}
         var clearHistory: () -> Void = {}
+        /// The all-in-one capture (frozen screen with the mode bar).
+        var allInOne: () -> Void = {}
     }
 
     init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
@@ -51,6 +53,10 @@ final class StatusMenu {
             .item(title: "Clear Capture History…", shortcut: nil, checked: nil) { [weak self] in self?.confirmClearHistory() },
         ] : []
         let menu = SLMenuPanel(rows: [
+            .item(title: "All-in-One Capture", shortcut: hk[.allInOne]?.displayString, checked: nil) { [weak self] in
+                // As the other captures: the menu leaves the screen first.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.allInOne() }
+            },
             capture("Fullscreen Screenshot", .fullscreen, .fullscreen),
             capture("Area Capture", .area, .area),
             capture("Repeat Area Capture", .repeatArea, .repeatArea),
