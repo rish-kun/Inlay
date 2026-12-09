@@ -46,14 +46,23 @@ final class DragOutFile: @unchecked Sendable {
         return cleaned.isEmpty ? "Inlay" : cleaned
     }
 
-    private static func sweep(_ directory: URL, olderThan age: TimeInterval) {
+    /// Removes the drag folders (only those: `<pid>-<UUID>`, real folders, not links) older than `age`.
+    static func sweep(_ directory: URL, olderThan age: TimeInterval) {
         let fm = FileManager.default
-        let folders = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for folder in folders {
-            guard let date = try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                  -date.timeIntervalSinceNow > age else { continue }
+        let folders = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isSymbolicLinkKey, .isDirectoryKey])) ?? []
+        for folder in folders where isDragFolderName(folder.lastPathComponent) {
+            guard let values = try? folder.resourceValues(forKeys: [.contentModificationDateKey, .isSymbolicLinkKey, .isDirectoryKey]),
+                  values.isSymbolicLink != true, values.isDirectory == true,
+                  let date = values.contentModificationDate, -date.timeIntervalSinceNow > age else { continue }
             try? fm.removeItem(at: folder)
         }
+    }
+
+    /// `<pid>-<UUID>`, as `init` names a drag's folder.
+    static func isDragFolderName(_ name: String) -> Bool {
+        guard let dash = name.firstIndex(of: "-") else { return false }
+        let pid = name[..<dash]
+        return !pid.isEmpty && pid.allSatisfy(\.isASCII) && pid.allSatisfy(\.isNumber) && UUID(uuidString: String(name[name.index(after: dash)...])) != nil
     }
 }
 

@@ -63,7 +63,7 @@ public final class CLIServer {
     /// The deadline for a request: what the client sent, else the command's default (raised for
     /// interactive, delayed and manual-scroll captures), within 1 ms … 2 h.
     nonisolated static func deadlineMilliseconds(_ request: Request, command: Command) -> Int {
-        if let ms = request.timeoutMs, ms > 0 { return min(ms, 7_200_000) }
+        if let ms = request.timeoutMs, ms > 0 { return min(ms, WireLimits.maxTimeoutMs) }
         var seconds = command.timeoutSeconds
         for flag in Commands.longTimeoutFlags {
             switch request.args[Arg.wireName(flag)] {
@@ -75,13 +75,15 @@ public final class CLIServer {
         return seconds * 1000
     }
 
-    /// What a request line comes to before any handler runs: the command and its handler, or the
-    /// error to answer with.
+    /// What a request line comes to before any handler runs: the command, its handler and the
+    /// request with its args checked against the command table, or the error to answer with.
     enum Route {
-        case run(Command, CLIHandler)
+        case run(Command, CLIHandler, Request)
         case fail(ErrorInfo)
     }
 
+    /// Every request is checked here as the CLI checks it (`Validate`), whatever sent it: a raw
+    /// socket client gets the same `usage` errors, and handlers only ever see values in range.
     static func route(_ request: Request, handlers: [String: CLIHandler], enabled: Bool) -> Route {
         guard request.v == protocolVersion else {
             return .fail(ErrorInfo(code: .protocolMismatch,
@@ -98,7 +100,14 @@ public final class CLIServer {
         guard let handler = handlers[command.wire] else {
             return .fail(ErrorInfo(code: .internal, message: "This version of Inlay can't do \(command.name) yet."))
         }
-        return .run(command, handler)
+        var checked = request
+        do throws(ArgError) {
+            // No cwd or home: the CLI has made paths absolute; `-` (stdin) never reaches the app.
+            checked.args = try Validate.args(request.args, for: command, context: ValidationContext())
+        } catch {
+            return .fail(error.info)
+        }
+        return .run(command, handler, checked)
     }
 
     // MARK: - Start and stop
@@ -198,30 +207,46 @@ public final class CLIServer {
 
     private final class ConnectionState {
         let channel: Channel
-        /// Lines not yet started, oldest first.
-        var lines: [String] = []
+        /// Lines not yet started, oldest first, with their sizes (the channel stops reading while
+        /// too many or too large are waiting here, `Channel.consumed` lets it go on).
+        var lines: [(text: String, bytes: Int)] = []
         /// A request of this connection is being answered.
         var inFlight: Job?
         init(channel: Channel) { self.channel = channel }
     }
 
+    /// Lines read but not yet started, across every connection (I/O queue only).
+    private let budget = ChannelBudget()
+
+    /// Connections open now (tests).
+    var connectionCount: Int { connections.count }
+
     private func accepted(_ fd: Int32) {
+        let channel = Channel(fd: fd, queue: io, maxLine: WireLimits.maxLineBytes, budget: budget)
+        guard listenSource != nil, connections.count < WireLimits.maxConnections else {
+            // Too many clients at once: this one is told so and closed, never registered.
+            channel.start(onLine: { _, _ in }, onOversize: {}, onClose: {})
+            channel.send(Response.failure("", CLIError.busy("Too many command-line connections are open.", hint: "Retry in a moment").info).line)
+            channel.closeAfterFlush()
+            return
+        }
         nextConnectionID += 1
         let id = nextConnectionID
-        let channel = Channel(fd: fd, queue: io, maxLine: WireLimits.maxLineBytes)
         connections[id] = ConnectionState(channel: channel)
-        channel.start(onLine: { [weak self] line in
-            Task { @MainActor in self?.received(line, on: id) }
+        channel.start(onLine: { [weak self] line, bytes in
+            Task { @MainActor in self?.received(line, bytes: bytes, on: id) }
         }, onOversize: { [weak self] in
             Task { @MainActor in self?.oversize(on: id) }
         }, onClose: { [weak self] in
+            // Every way a channel ends (hang-up, a write error, an oversize line, a client that
+            // won't read its replies, stop) comes here exactly once.
             Task { @MainActor in self?.dropConnection(id) }
         })
     }
 
-    private func received(_ line: String, on id: Int) {
+    private func received(_ line: String, bytes: Int, on id: Int) {
         guard let conn = connections[id] else { return }
-        conn.lines.append(line)
+        conn.lines.append((line, bytes))
         pump(id)
     }
 
@@ -250,7 +275,8 @@ public final class CLIServer {
     /// Starts the connection's next line, unless one is already being answered.
     private func pump(_ id: Int) {
         guard let conn = connections[id], conn.inFlight == nil, !conn.lines.isEmpty else { return }
-        let line = conn.lines.removeFirst()
+        let (line, bytes) = conn.lines.removeFirst()
+        conn.channel.consumed(bytes)
         let request: Request
         do {
             request = try Request(line: line)
@@ -263,7 +289,7 @@ public final class CLIServer {
         case .fail(let info):
             reply(.failure(request.id, info), to: id)
             pump(id)
-        case .run(let command, let handler):
+        case .run(let command, let handler, let request):
             let job = Job(connection: id, request: request, command: command, handler: handler,
                           deadlineMs: Self.deadlineMilliseconds(request, command: command))
             conn.inFlight = job
@@ -447,22 +473,52 @@ public final class CLIServer {
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
     }
 
-    /// Images left in the default output folder for more than a day go (spec §1.6). Never a
-    /// folder the user named with `INLAY_OUT_DIR`.
+    /// Images left in the default output folder for more than a day go (spec §1.6). Only that
+    /// folder (Inlay's own, in the per-user temp dir), never one named with `INLAY_OUT_DIR`, and
+    /// only files Inlay names there itself (`isGeneratedOutput`): no folders, links or anything else.
     private static var swept = false
     private static func sweepOutputDirectory() {
         guard !swept else { return }
         swept = true
-        let dir = URL(fileURLWithPath: WirePaths.outDirectory(environment: [:]))
+        let dir = URL(fileURLWithPath: WirePaths.outDirectory(environment: [:]), isDirectory: true)
         DispatchQueue.global(qos: .background).async {
-            let fm = FileManager.default
-            let cutoff = Date().addingTimeInterval(-24 * 3600)
-            for url in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-                if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date < cutoff {
-                    try? fm.removeItem(at: url)
-                }
-            }
+            sweepOutputDirectory(dir, olderThan: 24 * 3600, now: Date())
         }
+    }
+
+    /// Deletes the generated output files in `dir` last modified more than `age` before `now`.
+    @discardableResult
+    nonisolated static func sweepOutputDirectory(_ dir: URL, olderThan age: TimeInterval, now: Date) -> [String] {
+        var st = stat()
+        // The folder itself must be a real folder, not a link to somewhere else.
+        guard lstat(dir.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return [] }
+        var removed: [String] = []
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where isGeneratedOutput(name) {
+            let path = dir.appending(path: name).path
+            guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { continue }
+            let modified = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+            guard now.timeIntervalSince(modified) > age, unlink(path) == 0 else { continue }
+            removed.append(name)
+        }
+        return removed
+    }
+
+    /// A name Inlay gives an output file: `d<N>-<n>.<ext>` and `d<N>-preview-<n>.png` (captures,
+    /// exports, previews), or the hidden `.<that>.<8>.tmp` of one being written.
+    nonisolated static func isGeneratedOutput(_ name: String) -> Bool {
+        var name = Substring(name)
+        if name.hasPrefix(".") {
+            guard name.hasSuffix(".tmp") else { return false }
+            name = name.dropFirst().dropLast(4)
+            guard let dot = name.lastIndex(of: "."), name.distance(from: dot, to: name.endIndex) == 9 else { return false }
+            name = name[..<dot]
+        }
+        guard let dot = name.lastIndex(of: "."), ["png", "jpg", "jpeg", "heic"].contains(name[name.index(after: dot)...]) else { return false }
+        let parts = name[..<dot].split(separator: "-", omittingEmptySubsequences: false)
+        func digits(_ s: Substring) -> Bool { !s.isEmpty && s.allSatisfy { $0 >= "0" && $0 <= "9" } }
+        guard parts.count == 2 || (parts.count == 3 && parts[1] == "preview"), let first = parts.first, first.first == "d",
+              digits(first.dropFirst()), let last = parts.last, digits(last) else { return false }
+        return true
     }
 }
 
@@ -496,15 +552,36 @@ extension CLIServer {
 
 // MARK: - One connection's bytes
 
+/// Bytes of request lines read but not yet started, across every channel of one server. Touched
+/// only on the server's I/O queue, which all its channels share.
+final class ChannelBudget: @unchecked Sendable {
+    let maxBytes: Int
+    var bytes = 0
+    /// Channels that stopped reading for want of room, to try again when some frees up.
+    var waiting: [ObjectIdentifier: Channel] = [:]
+
+    init(maxBytes: Int = WireLimits.maxPendingBytesTotal) { self.maxBytes = maxBytes }
+}
+
 /// A client socket: reads lines, writes replies. Everything here runs on the server's I/O queue;
 /// callbacks hop to the main actor themselves.
+///
+/// Bounded: a line handed over counts against this channel (lines and bytes) and the server's
+/// budget until the server starts it (`consumed`); while either is full the channel stops reading,
+/// so a client that pipelines faster than it's answered just waits in its socket buffer. Replies
+/// a client doesn't read pile up only to `maxUnsent`; past that it's disconnected.
 final class Channel: @unchecked Sendable {
     private let fd: Int32
     private let queue: DispatchQueue
     private let maxLine: Int
+    private let maxLines: Int
+    private let maxBytes: Int
+    private let maxUnsent: Int
+    private let budget: ChannelBudget
     private var readSource: DispatchSourceRead?
     private var writeSource: DispatchSourceWrite?
-    private var writing = false
+    /// The read source is suspended: no room for more lines.
+    private var suspended = false
     private var inBuffer: [UInt8] = []
     private var outBuffer: [UInt8] = []
     private var outOffset = 0
@@ -512,54 +589,132 @@ final class Channel: @unchecked Sendable {
     private var closeWhenFlushed = false
     /// Past an oversize line: the rest is ignored.
     private var discarding = false
+    /// Lines handed over and not yet started, and their bytes.
+    private var pendingLines = 0
+    private var pendingBytes = 0
+    private var onLine: (@Sendable (String, Int) -> Void)?
+    private var onOversize: (@Sendable () -> Void)?
+    private var onClose: (@Sendable () -> Void)?
 
-    init(fd: Int32, queue: DispatchQueue, maxLine: Int) {
+    init(fd: Int32, queue: DispatchQueue, maxLine: Int, budget: ChannelBudget = ChannelBudget(),
+         maxLines: Int = WireLimits.maxPendingLinesPerConnection, maxBytes: Int = WireLimits.maxPendingBytesPerConnection,
+         maxUnsent: Int = WireLimits.maxUnsentReplyBytes) {
         self.fd = fd
         self.queue = queue
         self.maxLine = maxLine
+        self.budget = budget
+        self.maxLines = maxLines
+        self.maxBytes = maxBytes
+        self.maxUnsent = maxUnsent
     }
 
-    func start(onLine: @escaping @Sendable (String) -> Void, onOversize: @escaping @Sendable () -> Void,
+    /// Starts reading. `onLine` gets each line and its size in bytes (pass that to `consumed`);
+    /// `onClose` runs once, whichever way the channel ends.
+    func start(onLine: @escaping @Sendable (String, Int) -> Void, onOversize: @escaping @Sendable () -> Void,
                onClose: @escaping @Sendable () -> Void) {
         queue.async { [self] in
+            guard !closed else { onClose(); return }
+            self.onLine = onLine
+            self.onOversize = onOversize
+            self.onClose = onClose
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-            source.setEventHandler { [self] in readAvailable(onLine: onLine, onOversize: onOversize, onClose: onClose) }
+            source.setEventHandler { [self] in readAvailable() }
             readSource = source
             source.resume()
         }
     }
 
-    private func readAvailable(onLine: @Sendable (String) -> Void, onOversize: @Sendable () -> Void, onClose: @Sendable () -> Void) {
+    /// The server started a line of `bytes`: room for another.
+    func consumed(_ bytes: Int) {
+        queue.async { [self] in
+            guard !closed else { return }
+            pendingLines -= 1
+            pendingBytes -= bytes
+            budget.bytes -= bytes
+            resumeIfRoom()
+            // Room in the shared budget may let another channel go on.
+            for other in budget.waiting.values where other !== self { other.resumeIfRoom() }
+        }
+    }
+
+    private var hasRoom: Bool {
+        pendingLines < maxLines && pendingBytes < maxBytes && budget.bytes < budget.maxBytes
+    }
+
+    private func readAvailable() {
+        guard !closed, !suspended else { return }
+        guard drainLines() else { pause(); return }
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while !closed {
             let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if n > 0 {
                 guard !discarding else { continue }
                 inBuffer.append(contentsOf: chunk[0..<n])
-                while let nl = inBuffer.firstIndex(of: UInt8(ascii: "\n")) {
-                    var line = Array(inBuffer[..<nl])
-                    inBuffer.removeSubrange(...nl)
-                    if line.last == UInt8(ascii: "\r") { line.removeLast() }
-                    if line.count > maxLine { discarding = true; inBuffer.removeAll(); onOversize(); return }
-                    if !line.isEmpty { onLine(String(decoding: line, as: UTF8.self)) }
-                }
-                if inBuffer.count > maxLine { discarding = true; inBuffer.removeAll(); onOversize(); return }
+                guard drainLines() else { pause(); return }
+                if discarding { return }
+                if inBuffer.count > maxLine { oversize(); return }
             } else if n < 0, errno == EAGAIN || errno == EINTR {
                 return
             } else {
                 // EOF or an error: the peer is gone.
-                readSource?.cancel()
-                readSource = nil
-                onClose()
+                shutDown()
                 return
             }
         }
     }
 
-    /// Queues `line` and a newline for the peer.
+    /// Hands over the complete lines buffered, while there's room. False if it had to stop with
+    /// lines (or the start of one) still buffered.
+    private func drainLines() -> Bool {
+        var start = 0
+        defer { if start > 0 { inBuffer.removeSubrange(..<start) } }
+        while !discarding, let nl = inBuffer[start...].firstIndex(of: UInt8(ascii: "\n")) {
+            var end = nl
+            if end > start, inBuffer[end - 1] == UInt8(ascii: "\r") { end -= 1 }
+            let count = end - start
+            if count > maxLine { start = 0; oversize(); return true }
+            if count == 0 { start = nl + 1; continue }
+            guard hasRoom else { return false }
+            let line = String(decoding: inBuffer[start..<end], as: UTF8.self)
+            start = nl + 1
+            pendingLines += 1
+            pendingBytes += count
+            budget.bytes += count
+            onLine?(line, count)
+        }
+        return true
+    }
+
+    private func oversize() {
+        discarding = true
+        inBuffer.removeAll()
+        onOversize?()
+    }
+
+    private func pause() {
+        guard !suspended, let readSource else { return }
+        readSource.suspend()
+        suspended = true
+        budget.waiting[ObjectIdentifier(self)] = self
+    }
+
+    private func resumeIfRoom() {
+        guard suspended, !closed, drainLines() else { return }
+        suspended = false
+        budget.waiting[ObjectIdentifier(self)] = nil
+        readSource?.resume()
+    }
+
+    /// Queues `line` and a newline for the peer. A peer with more than `maxUnsent` bytes of
+    /// replies it hasn't read is disconnected.
     func send(_ line: String) {
         queue.async { [self] in
             guard !closed else { return }
+            if outBuffer.count - outOffset + line.utf8.count + 1 > maxUnsent { shutDown(); return }
+            if outOffset > 0 {
+                outBuffer.removeSubrange(..<outOffset)
+                outOffset = 0
+            }
             outBuffer.append(contentsOf: line.utf8)
             outBuffer.append(UInt8(ascii: "\n"))
             flush()
@@ -595,7 +750,7 @@ final class Channel: @unchecked Sendable {
     func closeAfterFlush() {
         queue.async { [self] in
             closeWhenFlushed = true
-            if outBuffer.isEmpty { shutDown() }
+            if outBuffer.count == outOffset { shutDown() }
         }
     }
 
@@ -603,14 +758,31 @@ final class Channel: @unchecked Sendable {
         queue.async { [self] in shutDown() }
     }
 
+    /// The one way a channel ends: sources cancelled, its pending lines returned to the budget,
+    /// the fd closed, and `onClose` told (once).
     private func shutDown() {
         guard !closed else { return }
         closed = true
+        // A suspended source must be resumed before it's cancelled and released.
+        if suspended, let readSource { readSource.resume() }
+        suspended = false
+        budget.waiting[ObjectIdentifier(self)] = nil
         readSource?.cancel()
         writeSource?.cancel()
         readSource = nil
         writeSource = nil
+        budget.bytes -= pendingBytes
+        pendingBytes = 0
+        pendingLines = 0
+        inBuffer = []
+        outBuffer = []
+        outOffset = 0
         Darwin.close(fd)
+        let notify = onClose
+        onLine = nil
+        onOversize = nil
+        onClose = nil
+        notify?()
     }
 }
 

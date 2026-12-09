@@ -16,6 +16,23 @@ public enum WireLimits {
     public static let maxLineBytes = 1 << 20
     /// Queued (non-control) requests waiting behind the one running; more get `busy`.
     public static let maxQueued = 16
+    /// Request lines one connection may have read but not yet started (it's answered in order);
+    /// past this the server stops reading from it until it catches up.
+    public static let maxPendingLinesPerConnection = 32
+    /// Bytes of those lines, per connection and across all connections.
+    public static let maxPendingBytesPerConnection = 4 << 20
+    public static let maxPendingBytesTotal = 16 << 20
+    /// Reply bytes buffered for a client that isn't reading; past this it's disconnected.
+    public static let maxUnsentReplyBytes = 32 << 20
+    /// Connections open at once; more are closed at once.
+    public static let maxConnections = 64
+    /// Coordinates, offsets and sizes (points, rects, `points`), in points or pixels: at most this
+    /// far from zero. Far beyond any screen or image, small enough for any integer conversion.
+    public static let maxCoordinate: Double = 1_000_000
+    /// Any number arg without its own bound (window and display ids are 32-bit).
+    public static let maxNumber: Double = 4_294_967_295
+    /// `timeout_ms` the CLI and batch accept (and the app's clamp): 2 h.
+    public static let maxTimeoutMs = 7_200_000
     /// Largest image `--base64` will inline.
     public static let maxBase64Bytes = 8 << 20
     /// Default deadline for most commands, and for interactive/scrolling/delayed ones.

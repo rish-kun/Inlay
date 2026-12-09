@@ -188,3 +188,43 @@ private func isRed(_ p: RGBA8?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.
     #expect(rig.sessions.count == 0)
     }
 }
+
+@Test @MainActor func aCancelledTextBlurChangesNothing() async throws {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    let d = try await rig.open()
+    _ = try await rig.run("doc.info", ["doc": .string(d)])
+    // Cancelled before it runs (as by a timeout or a hang-up while the words are being found):
+    // it says so, and the document is left alone.
+    let task = Task { @MainActor () -> ErrorCode? in
+        do throws(CLIError) {
+            _ = try await rig.run("doc.add", ["doc": .string(d), "type": "blur", "rect": [10, 10, 100, 40], "mode": "blur-text"])
+            return nil
+        } catch {
+            return error.code
+        }
+    }
+    task.cancel()
+    #expect(await task.value == .cancelled)
+    #expect(rig.editor(d)?.editorDocument.annotations.count == 0)
+}
+
+@Test @MainActor func aHiddenDocumentsUnreadablePictureIsReportedNotToasted() async throws {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    var toasts: [String] = []
+    Toast.observer = { text, _, _ in if text.contains("open that picture") { toasts.append(text) } }
+    defer { Toast.observer = nil }
+    let d = try await rig.open()
+    _ = try await rig.run("doc.info", ["doc": .string(d)])
+    let e = try #require(rig.editor(d))
+    // A picture that has gone since (a restored capture's, say): set past the CLI's own check.
+    var b = Backdrop.default
+    b.fill = .image(path: rig.dir.appending(path: "gone.png").path)
+    e.scriptSetBackdrop(b)
+    let ex = try await rig.run("doc.export", ["doc": .string(d), "out": .string(rig.dir.appending(path: "p.png").path)])
+    #expect(ex["warnings"]?.array?.count == 1)
+    #expect(e.scriptBackdropPictureUnreadable)
+    try await Task.sleep(for: .milliseconds(200))   // the load's own callback, on the main queue
+    #expect(toasts.isEmpty, "a hidden editor never toasts: \(toasts)")
+}

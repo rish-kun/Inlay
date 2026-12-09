@@ -14,6 +14,7 @@ extension CLIHandlers {
             },
             "history.restore": { req, ctx throws(CLIError) in
                 let entry = try await ctx.coordinator.cliLoadHistory(req.argString("id") ?? "latest")
+                try CLIFileWrite.checkCancelled()   // timed out or hung up while reading: open nothing
                 let show = req.argBool("show") ?? false
                 let doc = ctx.sessions.register(image: entry.image, scale: entry.scale, historyID: entry.id, source: "history",
                                                 restoring: entry.document.map { ($0, entry.images) }, show: show)
@@ -25,12 +26,14 @@ extension CLIHandlers {
                     throw .notFound("Capture history is off.", hint: "inlay settings set keep-capture-history true")
                 }
                 let id = try CaptureCoordinator.cliResolveHistory(req.argString("id") ?? "", ids: await CLIHistoryStore.ids(store))
+                try CLIFileWrite.checkCancelled()
                 store.remove(id)
                 return ["deleted": .array([.string(id)])]
             },
             "history.clear": { req, ctx throws(CLIError) in
                 guard req.argBool("yes") == true else { throw .usage("history clear deletes every kept capture: pass --yes.") }
                 let count = if let store = ctx.coordinator.history { await CLIHistoryStore.ids(store).count } else { 0 }
+                try CLIFileWrite.checkCancelled()
                 ctx.coordinator.clearCaptureHistory()
                 return ["deleted": JSON(count)]
             },

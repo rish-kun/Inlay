@@ -37,10 +37,12 @@ public enum ImageEncoder {
     /// Encodes straight into the file at `url`, never holding the encoded bytes in memory. It's
     /// written beside `url` and renamed into place (replacing what was there), so nobody sees half
     /// a file. Returns the concrete format written.
+    /// `replace: false`: see `placeAtomically`.
     @discardableResult
-    public static func write(_ image: CGImage, as format: SaveFormat, downscaleTo1x: Bool, scale: CGFloat, to url: URL) throws -> SaveFormat {
+    public static func write(_ image: CGImage, as format: SaveFormat, downscaleTo1x: Bool, scale: CGFloat, to url: URL,
+                             replace: Bool = true) throws -> SaveFormat {
         let concrete = resolvedFormat(format, for: image)
-        try placeAtomically(at: url) { temp in
+        try placeAtomically(at: url, replace: replace) { temp in
             guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, concrete.utType.identifier as CFString, 1, nil) else {
                 throw ImageEncoderError.encodeFailed
             }
@@ -50,14 +52,38 @@ public enum ImageEncoder {
     }
 
     /// Runs `make` on a hidden name beside `url`, then renames it to `url`; the hidden file goes on failure.
-    public static func placeAtomically(at url: URL, _ make: (URL) throws -> Void) throws {
-        let temp = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+    /// `replace: false` never replaces a file that's there (even one made meanwhile): `CocoaError(.fileWriteFileExists)`.
+    public static func placeAtomically(at url: URL, replace: Bool = true, _ make: (URL) throws -> Void) throws {
+        let temp = temporaryURL(beside: url)
         do {
             try make(temp)
-            guard rename(temp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
         } catch {
             try? FileManager.default.removeItem(at: temp)
             throw error
+        }
+        do {
+            try commit(temp, to: url, replace: replace)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// The hidden name a file for `url` is written under before `commit`.
+    public static func temporaryURL(beside url: URL) -> URL {
+        url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+    }
+
+    /// Renames the finished `temp` to `url` in one step. Without `replace` it's exclusive
+    /// (`RENAME_EXCL`): if anything is at `url` by then, nothing is replaced and it throws
+    /// `CocoaError(.fileWriteFileExists)`. On failure `temp` is left for the caller (to try another
+    /// name, or delete).
+    public static func commit(_ temp: URL, to url: URL, replace: Bool) throws {
+        let ok = replace ? rename(temp.path, url.path) == 0 : renamex_np(temp.path, url.path, UInt32(RENAME_EXCL)) == 0
+        guard ok else {
+            let e = errno
+            if e == EEXIST { throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path]) }
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)])
         }
     }
 

@@ -193,6 +193,18 @@ private func inlay(_ args: [String], stdin: String? = nil, cwd: String = "/tmp",
     #expect(keepGoing.status == 6 && keepGoing.stdout.split(separator: "\n").count == 5)
 }
 
+@Test func batchRejectsATimeoutThatIsntAFewMilliseconds() throws {
+    let app = try FakeApp { req in .success(req.id, [:]) }
+    defer { app.stop() }
+    // 1e100 used to trap converting to Int; now it's a usage error and never reaches the app.
+    for bad in ["1e100", "-5", "\"soon\""] {
+        let r = try inlay(["batch", "--socket", app.path], stdin: "{\"cmd\":\"status\",\"timeout_ms\":\(bad)}")
+        #expect(r.status == 2, "timeout_ms \(bad): \(r.stderr)")
+        #expect(try JSON.parse(String(r.stdout.split(separator: "\n").first ?? ""))["error"]?["code"] == "usage")
+    }
+    #expect(app.received.isEmpty)
+}
+
 @Test func describeRunsWithoutTheApp() throws {
     let r = try inlay(["describe", "doc", "add"])
     #expect(r.status == 0)

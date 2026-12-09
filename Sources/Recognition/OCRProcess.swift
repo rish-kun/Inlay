@@ -56,7 +56,11 @@ public enum OCRProcess {
     private static func run(_ header: Header, image: CGImage, limit: Duration) async -> Outcome {
         guard let exe = Bundle.main.executableURL, Bundle.main.bundleURL.pathExtension == "app" else { return .unavailable }
         guard let request = Request(header, image: image) else { return .failed }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Outcome, Never>) in
+        if Task.isCancelled { return .failed }
+        // Cancelling the calling task stops the helper; its closed pipe then ends the read below.
+        let running = RunningHelper()
+        return await withTaskCancellationHandler {
+          await withCheckedContinuation { (cont: CheckedContinuation<Outcome, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 p.executableURL = exe
@@ -66,6 +70,7 @@ public enum OCRProcess {
                 p.standardOutput = output
                 p.standardError = FileHandle.nullDevice
                 do { try p.run() } catch { cont.resume(returning: .failed); return }
+                running.started(p)
                 // A hung helper is stopped; its closed pipe then ends the read below.
                 let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(limit.components.seconds * 1000)), execute: watchdog)
@@ -85,6 +90,32 @@ public enum OCRProcess {
                 let line = buffer.split(separator: UInt8(ascii: "\n"), maxSplits: 1).first.map { Data($0) } ?? Data()
                 cont.resume(returning: (try? JSONDecoder().decode(Reply.self, from: line)).map { .reply($0) } ?? .failed)
             }
+          }
+        } onCancel: {
+            running.cancel()
+        }
+    }
+
+    /// The helper process of one request, for cancelling it from another thread.
+    final class RunningHelper: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        func started(_ p: Process) {
+            let stop = lock.withLock { () -> Bool in
+                process = p
+                return cancelled
+            }
+            if stop, p.isRunning { p.terminate() }
+        }
+
+        func cancel() {
+            let p = lock.withLock { () -> Process? in
+                cancelled = true
+                return process
+            }
+            if let p, p.isRunning { p.terminate() }
         }
     }
 

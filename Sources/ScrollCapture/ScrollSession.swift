@@ -55,6 +55,9 @@ public final class ScrollSession {
 
     /// Shows the HUD and its region frame; true by default (the self-test can skip it).
     public var showsHUD = true
+    /// Leaves every window of this app out of the frames (editors, cards, pins, toasts, including
+    /// ones that open mid-capture), as the command line's other captures do. Off: only the HUD.
+    public var excludesOwnWindows = false
 
     public func run() async -> ScrollOutcome {
         if showsHUD {
@@ -65,7 +68,8 @@ public final class ScrollSession {
         defer { hud?.close(); hud = nil }
         let stream: FrameStream
         do {
-            stream = try await FrameStream.start(region: region, display: display, excluding: hud?.windowNumbers ?? [])
+            stream = try await FrameStream.start(region: region, display: display, excluding: hud?.windowNumbers ?? [],
+                                                 excludingOwnApp: excludesOwnWindows)
         } catch {
             log.error("scroll stream failed: \(String(describing: error), privacy: .public)")
             return .failed("Couldn't start the scrolling capture")
@@ -209,15 +213,22 @@ final class FrameStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
 
     var frameCount: Int { state.withLock { $0.count } }
 
-    /// `excluding`: window numbers to leave out of the frames (the HUD).
-    static func start(region: CGRect, display: DisplayInfo, excluding: [Int]) async throws -> FrameStream {
+    /// `excluding`: window numbers to leave out of the frames (the HUD). `excludingOwnApp`: every
+    /// window of this process, now and later.
+    static func start(region: CGRect, display: DisplayInfo, excluding: [Int], excludingOwnApp: Bool = false) async throws -> FrameStream {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
             throw CaptureError.failed("display not found")
         }
-        // Never film our own HUD.
-        let own = content.windows.filter { excluding.contains(Int($0.windowID)) }
-        let filter = SCContentFilter(display: scDisplay, excludingWindows: own)
+        let filter: SCContentFilter
+        if excludingOwnApp, let me = content.applications.first(where: { $0.processID == getpid() }) {
+            // By application, so windows that appear mid-capture (a toast, a card) stay out too.
+            filter = SCContentFilter(display: scDisplay, excludingApplications: [me], exceptingWindows: [])
+        } else {
+            // Never film our own HUD.
+            let own = content.windows.filter { excluding.contains(Int($0.windowID)) || (excludingOwnApp && $0.owningApplication?.processID == getpid()) }
+            filter = SCContentFilter(display: scDisplay, excludingWindows: own)
+        }
         let config = SCStreamConfiguration()
         let local = region.offsetBy(dx: -display.cgBounds.minX, dy: -display.cgBounds.minY)
         config.sourceRect = local

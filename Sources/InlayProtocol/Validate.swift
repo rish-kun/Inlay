@@ -212,8 +212,10 @@ public enum Validate {
                 throw bad("must be \(arg.type == .int ? "a whole number" : "a number")\(kw)")
             }
             if arg.type == .int, n.rounded(.towardZero) != n { throw bad("must be a whole number") }
-            if let lo = arg.min, n < lo { throw ArgError("\(display(arg)) must be at least \(JSON.format(lo)), not \(JSON.format(n)).", hint: hint) }
-            if let hi = arg.max, n > hi { throw ArgError("\(display(arg)) must be at most \(JSON.format(hi)), not \(JSON.format(n)).", hint: hint) }
+            // Args without a bound of their own still get one, so no value can overflow a conversion.
+            let lo = arg.min ?? -WireLimits.maxNumber, hi = arg.max ?? WireLimits.maxNumber
+            if n < lo { throw ArgError("\(display(arg)) must be at least \(JSON.format(lo)), not \(JSON.format(n)).", hint: hint) }
+            if n > hi { throw ArgError("\(display(arg)) must be at most \(JSON.format(hi)), not \(JSON.format(n)).", hint: hint) }
             return .number(n)
 
         case .string:
@@ -304,6 +306,10 @@ public enum Validate {
         }
         guard out.count == count, out.allSatisfy(\.isFinite) else {
             throw ArgError("\(display(arg)) must be \(form), not \(describe(value)).", hint: hint)
+        }
+        let limit = WireLimits.maxCoordinate
+        guard out.allSatisfy({ abs($0) <= limit }) else {
+            throw ArgError("\(display(arg)) values must be within ±\(JSON.format(limit)), not \(describe(value)).", hint: hint)
         }
         return out
     }

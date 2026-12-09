@@ -69,6 +69,7 @@ enum DocHandlers {
         case .noText: CLIError(.noText, "No text found in the rect", hint: "Use --mode blur (or pixelate, erase) to cover the whole rect")
         case .invalid(let m): .invalidState(m)
         case .failed(let m): .internal(m)
+        case .cancelled: .cancelled
         }
     }
 
@@ -88,6 +89,7 @@ enum DocHandlers {
     /// A doc command's result, with `export` when `--export [PATH]` asked for one.
     static func finish(_ pairs: Pairs, _ a: DocArgs, _ doc: CLIDocument, _ e: EditorWindowController) async throws(CLIError) -> JSON {
         guard let ex = a.value("export"), ex.bool != false else { return .object(pairs) }
+        try CLIFileWrite.checkCancelled()
         let out = ex.string
         let file = try await exportFile(doc, e, out: out, format: nil, quality: nil, force: true, base64: false)
         return .object(pairs + [("export", file)])
@@ -107,6 +109,13 @@ enum DocHandlers {
         }
     }
 
+    /// A note for output that drew a picture backdrop with its plain fill instead, because the
+    /// picture couldn't be read (a hidden document never toasts; the reply says it instead).
+    static func pictureWarnings(_ e: EditorWindowController) -> Pairs {
+        guard e.scriptBackdropPictureUnreadable else { return [] }
+        return [("warnings", .array(["The backdrop picture couldn't be read; its plain fill was used instead."]))]
+    }
+
     /// `doc update` flags must apply to the annotation's own type (the CLI can't know it).
     static func checkScope(_ wire: String, _ req: Request, type: String) throws(CLIError) {
         guard let cmd = Commands.byWire[wire] else { return }
@@ -118,9 +127,8 @@ enum DocHandlers {
 
     // MARK: Files
 
-    private static var swept = false
-
-    /// The default output directory (created 0700; files older than 24 h swept once a run).
+    /// The default output directory, created 0700. (Its old files are swept by the server when it
+    /// starts, `CLIServer.sweepOutputDirectory`: only names Inlay made, only in the app's own folder.)
     static func outDirectory() throws(CLIError) -> URL {
         let dir = URL(fileURLWithPath: WirePaths.outDirectory(), isDirectory: true)
         do {
@@ -128,22 +136,14 @@ enum DocHandlers {
         } catch {
             throw .io("Couldn't create \(dir.path): \(error.localizedDescription)")
         }
-        if !swept {
-            swept = true
-            let fm = FileManager.default
-            let old = Date.now.addingTimeInterval(-24 * 3600)
-            for url in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-                if let m = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, m < old {
-                    try? fm.removeItem(at: url)
-                }
-            }
-        }
         return dir
     }
 
     /// Where an image goes: `out` (a file, or a folder for the default name), else the output
-    /// directory, as `<doc>-<n>.<ext>`. An existing file is only replaced with `force`.
-    static func destination(_ out: String?, doc: CLIDocument, stem: String = "", ext: String, force: Bool) throws(CLIError) -> URL {
+    /// directory, as `<doc>-<n>.<ext>`. An existing file is only replaced with `force`. `next`:
+    /// for a default name, the next free one (if something takes this one before the write ends).
+    static func destination(_ out: String?, doc: CLIDocument, stem: String = "", ext: String,
+                            force: Bool) throws(CLIError) -> (url: URL, next: (() -> URL?)?) {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         func defaultName(in dir: URL) -> URL {
@@ -154,16 +154,19 @@ enum DocHandlers {
             } while fm.fileExists(atPath: url.path)
             return url
         }
-        guard let out else { return defaultName(in: try outDirectory()) }
+        guard let out else {
+            let dir = try outDirectory()
+            return (defaultName(in: dir), { defaultName(in: dir) })
+        }
         let url = URL(fileURLWithPath: out)
         if fm.fileExists(atPath: url.path, isDirectory: &isDir) {
-            if isDir.boolValue { return defaultName(in: url) }
-            guard force else { throw CLIError(.ioError, "\(url.path) already exists", hint: "Add --force to replace it") }
+            if isDir.boolValue { return (defaultName(in: url), { defaultName(in: url) }) }
+            guard force else { throw CLIImageFile.exists(url) }
         }
         guard fm.fileExists(atPath: url.deletingLastPathComponent().path, isDirectory: &isDir), isDir.boolValue else {
             throw .notFound("No folder \(url.deletingLastPathComponent().path)")
         }
-        return url
+        return (url, nil)
     }
 
     static func format(named name: String?, path: String?) -> SaveFormat {
@@ -175,34 +178,22 @@ enum DocHandlers {
         }
     }
 
-    /// Encodes `image` into `url` off the main thread (atomically); returns the bytes written and
-    /// the concrete format.
+    /// Encodes `image` into `place.url` off the main thread (atomically; replacing a file there only
+    /// with `force`, and never if the command was cancelled meanwhile); returns where it went, the
+    /// bytes written and the concrete format.
     static func write(_ image: CGImage, format: SaveFormat, quality: Double?, downscale: Bool = false, scale: CGFloat = 1,
-                      to url: URL) async throws(CLIError) -> (bytes: Int, format: SaveFormat) {
-        let result: Result<SaveFormat, any Error> = await Task.detached(priority: .userInitiated) {
-            do {
-                guard let quality else {
-                    return .success(try ImageEncoder.write(image, as: format, downscaleTo1x: downscale, scale: scale, to: url))
-                }
-                let concrete = ImageEncoder.resolvedFormat(format, for: image)
-                try ImageEncoder.placeAtomically(at: url) { temp in
-                    guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, concrete.utType.identifier as CFString, 1, nil) else {
-                        throw ImageEncoderError.encodeFailed
-                    }
-                    CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0), 1)] as CFDictionary)
-                    guard CGImageDestinationFinalize(dest) else { throw ImageEncoderError.encodeFailed }
-                }
-                return .success(concrete)
-            } catch {
-                return .failure(error)
+                      to place: (url: URL, next: (() -> URL?)?), force: Bool) async throws(CLIError) -> (url: URL, bytes: Int, format: SaveFormat) {
+        try await CLIFileWrite.write(to: place.url, replace: force && place.next == nil, nextName: place.next) { temp in
+            guard let quality else {
+                return try ImageEncoder.write(image, as: format, downscaleTo1x: downscale, scale: scale, to: temp)
             }
-        }.value
-        switch result {
-        case .success(let f):
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-            return (bytes ?? 0, f)
-        case .failure(let e):
-            throw .io("Couldn't write \(url.path): \(e.localizedDescription)")
+            let concrete = ImageEncoder.resolvedFormat(format, for: image)
+            guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, concrete.utType.identifier as CFString, 1, nil) else {
+                throw ImageEncoderError.encodeFailed
+            }
+            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: min(max(quality, 0), 1)] as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { throw ImageEncoderError.encodeFailed }
+            return concrete
         }
     }
 
@@ -214,11 +205,12 @@ enum DocHandlers {
             throw .invalidState("Couldn't export the image (a backdrop picture may still be loading)")
         }
         let fmt = format(named: name, path: out)
-        let url = try destination(out, doc: doc, ext: fmt.fileExtension, force: force)
-        let written = try await write(image, format: fmt, quality: quality, to: url)
-        var pairs: Pairs = [("path", .string(url.path)), ("width", JSON(image.width)), ("height", JSON(image.height)),
+        let place = try destination(out, doc: doc, ext: fmt.fileExtension, force: force)
+        let written = try await write(image, format: fmt, quality: quality, to: place, force: force)
+        var pairs: Pairs = [("path", .string(written.url.path)), ("width", JSON(image.width)), ("height", JSON(image.height)),
                             ("bytes", JSON(written.bytes)), ("format", .string(written.format.rawValue))]
-        if base64 { pairs.append(("data", try base64Data(url, bytes: written.bytes))) }
+        if base64 { pairs.append(("data", try base64Data(written.url, bytes: written.bytes))) }
+        pairs += pictureWarnings(e)
         return .object(pairs)
     }
 
@@ -529,17 +521,19 @@ enum DocHandlers {
         let grid = try a.int("grid").map { CGFloat($0) }
         guard let p = ScriptPreview.render(image, maxSide: try a.int("max-side") ?? 1600, toExport: e.scriptExportTransform,
                                            labels: labels, grid: grid) else { throw .internal("Couldn't draw the preview") }
-        let url = try destination(try a.string("out"), doc: doc, stem: "-preview", ext: "png", force: try a.flag("force"))
-        let written = try await write(p.image, format: .png, quality: nil, to: url)
-        return .object([("path", .string(url.path)), ("width", JSON(p.image.width)), ("height", JSON(p.image.height)),
+        let force = try a.flag("force")
+        let place = try destination(try a.string("out"), doc: doc, stem: "-preview", ext: "png", force: force)
+        let written = try await write(p.image, format: .png, quality: nil, to: place, force: force)
+        return .object([("path", .string(written.url.path)), ("width", JSON(p.image.width)), ("height", JSON(p.image.height)),
                         ("preview_scale", .number((Double(p.scale) * 1_000_000).rounded() / 1_000_000)),
-                        ("origin", CLIAnnotationCodec.point(p.origin)), ("bytes", JSON(written.bytes))])
+                        ("origin", CLIAnnotationCodec.point(p.origin)), ("bytes", JSON(written.bytes))] + pictureWarnings(e))
     }
 
     static func copy(_ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
         let a = DocArgs(req)
         let (_, e) = try sessions(ctx).editor(try docRef(a))
         // Silent: the clipboard gets the image, with no toast and no closing.
+        try CLIFileWrite.checkCancelled()
         guard let task = e.scriptCopy() else { throw CLIError(.tooLarge, "The image is too large to copy") }
         guard await task.value else { throw .internal("Couldn't copy the image") }
         return ["copied": true]
@@ -557,27 +551,32 @@ enum DocHandlers {
         if let path {
             let fmt = fmtName.flatMap(SaveFormat.init(rawValue:)).flatMap { $0 == .auto ? nil : $0 } ?? format(named: nil, path: path)
             let resolved = fmtName == "auto" ? ImageEncoder.resolvedFormat(.auto, for: image) : fmt
-            let url = try destination(path, doc: doc, ext: resolved.fileExtension, force: force)
-            let w = try await write(image, format: resolved, quality: nil, downscale: settings.downscaleRetina, scale: e.scriptScale, to: url)
-            return .object([("path", .string(url.path)), ("bytes", JSON(w.bytes)), ("format", .string(w.format.rawValue))])
+            let place = try destination(path, doc: doc, ext: resolved.fileExtension, force: force)
+            let w = try await write(image, format: resolved, quality: nil, downscale: settings.downscaleRetina, scale: e.scriptScale,
+                                    to: place, force: force)
+            return .object([("path", .string(w.url.path)), ("bytes", JSON(w.bytes)), ("format", .string(w.format.rawValue))] + pictureWarnings(e))
         }
         let folder = try a.string("dir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? settings.saveFolder
         let fmt = fmtName.flatMap(SaveFormat.init(rawValue:)) ?? settings.saveFormat
         let service = SaveService(folder: folder, template: settings.fileNameTemplate, format: fmt, downscaleTo1x: settings.downscaleRetina)
         let url: URL
-        do { url = try await service.save(image, scale: e.scriptScale, date: .now) } catch {
+        try CLIFileWrite.checkCancelled()
+        do { url = try await service.save(image, scale: e.scriptScale, date: .now, cancellable: true) } catch {
+            if error is CancellationError { throw CLIError.cancelled }
             if case SaveError.folderUnavailable = error { throw CLIError.notFound("The save folder \(folder.path) isn't available") }
             throw CLIError.io("Couldn't save the image: \(error)")
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         return .object([("path", .string(url.path)), ("bytes", JSON(bytes ?? 0)),
-                        ("format", .string(url.pathExtension.lowercased() == "jpg" ? "jpeg" : url.pathExtension.lowercased()))])
+                        ("format", .string(url.pathExtension.lowercased() == "jpg" ? "jpeg" : url.pathExtension.lowercased()))]
+                       + pictureWarnings(e))
     }
 
     static func pin(_ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
         let a = DocArgs(req)
         let (_, e) = try sessions(ctx).editor(try docRef(a))
         guard let image = await e.scriptExport() else { throw .invalidState("Couldn't export the image") }
+        try CLIFileWrite.checkCancelled()
         e.scriptPin(image)
         return ["pinned": true]
     }
@@ -644,6 +643,8 @@ enum DocHandlers {
         }
         let lang = try a.string("lang") ?? ctx.settings.ocrLanguage
         let result = await OCRProcess.recognize(image, language: lang == "auto" ? nil : lang)
+        // Cancelled while recognizing (a timeout, a hang-up): the clipboard is left alone.
+        try CLIFileWrite.checkCancelled()
         let join = try a.bool("join") ?? ctx.settings.ocrRemoveLineBreaks
         let text = Recognizer.joined(result.lines, removeLineBreaks: join)
         if try a.flag("copy"), let copy = text.isEmpty ? result.codes.first : text {

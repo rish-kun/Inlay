@@ -93,3 +93,23 @@ import TestSupport
         }
     }
 }
+
+@Test func anExclusiveCommitNeverReplacesAFileThatAppearedMeanwhile() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let url = dir.appending(path: "out.png")
+    let temp = ImageEncoder.temporaryURL(beside: url)
+    try Data("new".utf8).write(to: temp)
+    try Data("theirs".utf8).write(to: url)   // made after the existence check, before the rename
+    #expect {
+        try ImageEncoder.commit(temp, to: url, replace: false)
+    } throws: { ($0 as? CocoaError)?.code == .fileWriteFileExists }
+    #expect(try Data(contentsOf: url) == Data("theirs".utf8))
+    // With --force it's replaced; placeAtomically cleans up its hidden file either way.
+    try ImageEncoder.commit(temp, to: url, replace: true)
+    #expect(try Data(contentsOf: url) == Data("new".utf8))
+    #expect(throws: CocoaError.self) { try ImageEncoder.placeAtomically(at: url, replace: false) { try Data("x".utf8).write(to: $0) } }
+    #expect(try fm.contentsOfDirectory(atPath: dir.path) == ["out.png"])
+}

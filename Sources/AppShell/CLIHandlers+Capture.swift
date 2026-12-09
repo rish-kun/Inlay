@@ -131,6 +131,8 @@ extension CLIHandlers {
             result.append(("data", .string(try await CLIImageFile.base64(captured.image, file: file, format: format))))
         }
         if !then.isEmpty {
+            // Cancelled meanwhile (a timeout, a hang-up): no clipboard, file, pin or card.
+            try CLIFileWrite.checkCancelled()
             let done = await ctx.coordinator.cliRunThen(then, image: captured.image, scale: captured.scale, historyID: captured.historyID)
             result.append(("then", .array(then.map { .string($0) })))
             if let copied = done.copied { result.append(("copied", .bool(copied))) }
@@ -159,9 +161,10 @@ enum CLIImageFile {
     }
 
     /// Where the image goes: `out` (a file, or a folder to put the default name in), else the
-    /// output directory. Pure apart from looking at what exists.
+    /// output directory. Pure apart from looking at what exists. `fresh`: a default name, chosen
+    /// because nothing had it (another is picked if something takes it before the write ends).
     static func destination(out: String?, doc: String, ext: String, force: Bool,
-                            outDirectory: String = WirePaths.outDirectory()) throws(CLIError) -> URL {
+                            outDirectory: String = WirePaths.outDirectory()) throws(CLIError) -> (url: URL, fresh: Bool) {
         let fm = FileManager.default
         func fresh(in dir: String) -> URL {
             let base = URL(fileURLWithPath: dir, isDirectory: true)
@@ -177,31 +180,32 @@ enum CLIImageFile {
                     throw .io("Couldn't make the output folder \(outDirectory).")
                 }
             }
-            return fresh(in: outDirectory)
+            return (fresh(in: outDirectory), true)
         }
         var isDir: ObjCBool = false
         if out.hasSuffix("/") || (fm.fileExists(atPath: out, isDirectory: &isDir) && isDir.boolValue) {
             guard fm.fileExists(atPath: out) else { throw .notFound("No folder \(out).") }
-            return fresh(in: out)
+            return (fresh(in: out), true)
         }
         let url = URL(fileURLWithPath: out)
         guard fm.fileExists(atPath: url.deletingLastPathComponent().path) else {
             throw .notFound("No folder \(url.deletingLastPathComponent().path).")
         }
-        if fm.fileExists(atPath: out), !force { throw .io("\(out) already exists.", hint: "Add --force to replace it") }
-        return url
+        if fm.fileExists(atPath: out), !force { throw exists(url) }
+        return (url, false)
     }
+
+    static func exists(_ url: URL) -> CLIError { CLIError(.ioError, "\(url.path) already exists.", hint: "Add --force to replace it") }
 
     static func write(_ image: CGImage, doc: String, out: String?, format name: String, force: Bool) async throws(CLIError) -> Written {
         let format = try format(name)
-        let url = try destination(out: out, doc: doc, ext: format.fileExtension, force: force)
+        let (url, fresh) = try destination(out: out, doc: doc, ext: format.fileExtension, force: force)
         // Encoding takes 10–80 ms: off the main thread.
-        let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
-            (try? ImageEncoder.write(image, as: format, downscaleTo1x: false, scale: 1, to: url)) != nil
-        }.value
-        guard ok else { throw .io("Couldn't write \(url.path).") }
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        return Written(path: url.path, bytes: bytes, format: format == .jpeg ? "jpeg" : format.rawValue)
+        let written = try await CLIFileWrite.write(to: url, replace: force && !fresh,
+                                                   nextName: fresh ? { try? destination(out: out, doc: doc, ext: format.fileExtension, force: false).url } : nil) { temp in
+            try ImageEncoder.write(image, as: format, downscaleTo1x: false, scale: 1, to: temp)
+        }
+        return Written(path: written.url.path, bytes: written.bytes, format: format == .jpeg ? "jpeg" : format.rawValue)
     }
 
     /// The image as base64: the file written, or encoded now when there's none. At most 8 MB.
@@ -216,5 +220,59 @@ enum CLIImageFile {
             throw CLIError(.tooLarge, "The image is \(data.count / 1_000_000) MB; --base64 takes at most 8 MB.", hint: "Use --out PATH instead")
         }
         return data.base64EncodedString()
+    }
+}
+
+/// Writing a command's output file so that nothing is clobbered or left behind by mistake: encoded
+/// off the main thread into a hidden file beside the target, then put in place in one rename only
+/// if the command wasn't cancelled meanwhile (a timeout, the client hanging up, `inlay cancel`).
+/// Without `replace` the rename is exclusive, so a file that appeared at the target while encoding
+/// is never replaced.
+enum CLIFileWrite {
+    /// `encode` writes the file it's given (a hidden temp name) and returns the concrete format.
+    /// `nextName`: for a name picked because it was free, another to try if it's taken by the time
+    /// of the rename; without one that's the `already exists` error.
+    @MainActor
+    static func write(to url: URL, replace: Bool, nextName: (() -> URL?)? = nil,
+                      encode: @escaping @Sendable (URL) throws -> SaveFormat) async throws(CLIError) -> (url: URL, bytes: Int, format: SaveFormat) {
+        try checkCancelled()
+        let temp = ImageEncoder.temporaryURL(beside: url)
+        let encoded: Result<SaveFormat, any Error> = await Task.detached(priority: .userInitiated) {
+            do { return .success(try encode(temp)) } catch {
+                try? FileManager.default.removeItem(at: temp)
+                return .failure(error)
+            }
+        }.value
+        let format: SaveFormat
+        switch encoded {
+        case .success(let f): format = f
+        case .failure(let e): throw .io("Couldn't write \(url.path): \(e.localizedDescription)")
+        }
+        var target = url
+        do throws(CLIError) {
+            // Cancelled while encoding: nothing appears at the target.
+            try checkCancelled()
+            for _ in 0..<64 {
+                do {
+                    try ImageEncoder.commit(temp, to: target, replace: replace)
+                    let bytes = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int) ?? 0
+                    return (target, bytes, format)
+                } catch let e as CocoaError where e.code == .fileWriteFileExists {
+                    guard let next = nextName?(), next != target else { throw CLIImageFile.exists(target) }
+                    target = next
+                } catch {
+                    throw CLIError.io("Couldn't write \(target.path): \(error.localizedDescription)")
+                }
+            }
+            throw CLIImageFile.exists(target)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// Throws `cancelled` once the command's task has been cancelled: checked before every side effect.
+    static func checkCancelled() throws(CLIError) {
+        if Task.isCancelled { throw .cancelled }
     }
 }

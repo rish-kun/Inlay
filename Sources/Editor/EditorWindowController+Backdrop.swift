@@ -43,7 +43,7 @@ extension EditorWindowController {
     }
 
     /// What a picture fill shows: the desktop's, or a file's path.
-    private static func pictureSource(_ fill: Backdrop.Fill) -> String? {
+    static func pictureSource(_ fill: Backdrop.Fill) -> String? {
         switch fill {
         case .wallpaper: "\u{0}desktop"
         case .image(let path): path
@@ -89,13 +89,15 @@ extension EditorWindowController {
     }
 
     /// A load finished (or an export waited it out): the canvas shows the picture, or the plain
-    /// fill if it couldn't be read. A load a newer one replaced does nothing.
-    private func pictureRead(_ image: CGImage?, by load: PictureLoad) {
+    /// fill if it couldn't be read. A load a newer one replaced does nothing. Only an editor on
+    /// screen says so with a toast: a hidden one (a command-line document) is silent, and the
+    /// command's reply says it (`scriptBackdropPictureUnreadable`).
+    func pictureRead(_ image: CGImage?, by load: PictureLoad) {
         guard pictureLoad === load else { return }
         pictureLoad = nil
         guard let image else {
             picturesUnavailable.insert(load.source)   // don't re-read it on every slider tick
-            if load.isFile { Toast.show("Couldn't open that picture", kind: .info) }
+            if load.isFile, window?.isVisible == true { Toast.show("Couldn't open that picture", kind: .info) }
             return
         }
         pictureShown = load.source

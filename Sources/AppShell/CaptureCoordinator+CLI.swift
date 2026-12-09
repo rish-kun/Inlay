@@ -292,6 +292,8 @@ extension CaptureCoordinator {
         let session = ScrollSession(region: region, display: d, mode: mode, maxHeight: maxHeight ?? settings.scrollMaxHeight,
                                     speed: speed ?? settings.scrollSpeed)
         session.showsHUD = visible
+        // As area and fullscreen captures: editors, cards, pins and toasts over the region stay out.
+        session.excludesOwnWindows = true
         let keys = visible ? [hotkeys?.registerTemporary(keyCode: 53) { session.cancel() },
                               hotkeys?.registerTemporary(keyCode: 36) { session.finish() }].compactMap { $0 } : []
         cancel.onCancel { session.cancel() }
@@ -351,6 +353,8 @@ extension CaptureCoordinator {
     /// Waits `seconds`, showing the self-timer's countdown only if `visible` (the human is taking part).
     /// False when cancelled: Esc (visible only), `inlay cancel`, the client hanging up.
     private func cliWait(_ seconds: Double, visible: Bool, on display: DisplayInfo? = nil, cancel: CLICancel) async -> Bool {
+        // The table caps --delay at 60 s; clamped again here so no value can overflow a conversion.
+        let seconds = Self.cliClampedSeconds(seconds)
         guard visible else {
             let end = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
             while ContinuousClock.now < end {
@@ -401,12 +405,13 @@ extension CaptureCoordinator {
     func cliRunThen(_ actions: [String], image: CGImage, scale: CGFloat, historyID: String?) async -> (copied: Bool?, saved: URL?) {
         var copied: Bool?, saved: URL?
         let png = SharedPNG(image)
-        if actions.contains("copy") { copied = await Output.copy(png, pasteboard: pasteboard) }
-        if actions.contains("save") {
+        // Each action is a side effect: none starts once the command is cancelled.
+        if actions.contains("copy"), !Task.isCancelled { copied = await Output.copy(png, pasteboard: pasteboard) }
+        if actions.contains("save"), !Task.isCancelled {
             saved = await Output.save(image, scale: scale, config: outputConfig, png: png, pasteboard: pasteboard, notify: { _ in })
         }
-        if actions.contains("pin") { pin(image, scale: scale) }
-        if actions.contains("card") {
+        if actions.contains("pin"), !Task.isCancelled { pin(image, scale: scale) }
+        if actions.contains("card"), !Task.isCancelled {
             ThumbnailPanel.show(image: image, scale: scale, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
                                 stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png,
@@ -465,6 +470,12 @@ extension CaptureCoordinator {
         return ref
     }
 
+    /// A wait in seconds made safe to convert: NaN and negatives are 0, anything past an hour is an hour.
+    nonisolated static func cliClampedSeconds(_ seconds: Double) -> Double {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return min(seconds, 3600)
+    }
+
     /// The display a target names. Numbers up to the display count are indexes from 1; larger ones are display ids.
     static func cliDisplay(_ target: CLICaptureRequest.DisplayTarget, displays: [DisplayInfo],
                            mouse: () -> DisplayInfo) throws(CLIError) -> DisplayInfo {
@@ -493,8 +504,9 @@ extension CaptureCoordinator {
             global = rect.offsetBy(dx: d.cgBounds.minX, dy: d.cgBounds.minY)
         } else {
             guard let found = CLIWindowList.display(containing: rect, in: displays) else {
-                throw .notFound("The rect \(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height)) isn't on any display.",
-                                hint: "inlay displays list")
+                // Formatted, never converted to Int: any finite number (however large) prints.
+                let text = [rect.minX, rect.minY, rect.width, rect.height].map { JSON.text(Double($0)) }.joined(separator: ",")
+                throw .notFound("The rect \(text) isn't on any display.", hint: "inlay displays list")
             }
             (d, global) = (found, rect)
         }

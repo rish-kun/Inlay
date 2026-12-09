@@ -11,6 +11,8 @@ public enum ScriptError: Error, Equatable, Sendable {
     case invalid(String)
     /// It should have worked but didn't (an image couldn't be turned, say).
     case failed(String)
+    /// The command was cancelled (timed out, its client hung up) before the edit was made: nothing changed.
+    case cancelled
 }
 
 /// The editor driven by the command line (`inlay doc …`): every edit goes through `apply`, the
@@ -43,6 +45,13 @@ extension EditorWindowController {
             .concatenating(CGAffineTransform(scaleX: out.width / canvas.width, y: out.height / canvas.height))
     }
 
+    /// The backdrop is a picture fill whose picture couldn't be read, so exports draw its plain
+    /// fill. (A hidden editor never toasts about it; the command line reports this instead.)
+    public var scriptBackdropPictureUnreadable: Bool {
+        guard let b = editorDocument.backdrop, let source = Self.pictureSource(b.fill) else { return false }
+        return picturesUnavailable.contains(source)
+    }
+
     /// The image a pasted or inserted annotation shows.
     public func scriptAsset(_ id: UUID) -> CGImage? { assets[id] }
 
@@ -57,6 +66,8 @@ extension EditorWindowController {
             throw .invalid("The rect doesn't cover any of the image")
         }
         a = try await withWordRegions(a, previous: nil)
+        // Cancelled while the words were found: the reply has gone (or will say so); change nothing.
+        if Task.isCancelled { throw .cancelled }
         apply(.add(a))
         if selecting { select(a) }
         return a
@@ -72,6 +83,7 @@ extension EditorWindowController {
             throw .invalid("The rect doesn't cover any of the image")
         }
         b = try await withWordRegions(b, previous: old)
+        if Task.isCancelled { throw .cancelled }
         // Someone (the human, in a shown editor) changed it while the words were being found.
         guard let current = editorDocument.annotations.first(where: { $0.id == new.id }) else { throw .invalid("The annotation was deleted meanwhile") }
         guard current != b else { return b }
@@ -97,8 +109,11 @@ extension EditorWindowController {
             b.shape = .conceal(r, mode: mode, regions: regions)
             return b
         }
+        if Task.isCancelled { throw .cancelled }
         let base = baseImage
+        // Cancelling the task stops the recognizer.
         let boxes = await OCRProcess.wordBoxes(base, in: r)
+        if Task.isCancelled { throw .cancelled }
         guard baseImage === base else { throw .failed("The image changed while words were being found") }
         guard !boxes.isEmpty else { throw .noText }
         var b = a
@@ -262,7 +277,9 @@ extension EditorWindowController {
         case .loading(let load):
             switch await Task.detached(operation: { load.wait(PictureLoad.copyWait) }).value {
             case .picture(let w): wallpaper = w
-            case .unreadable: wallpaper = nil   // the plain fill, as the canvas shows
+            case .unreadable:
+                wallpaper = nil   // the plain fill, as the canvas shows
+                pictureRead(nil, by: load)   // noted now (`scriptBackdropPictureUnreadable`), silently while hidden
             case .pending: return nil
             }
         }

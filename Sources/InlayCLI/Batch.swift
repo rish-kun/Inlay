@@ -78,8 +78,19 @@ enum Batch {
             throw ClientError(info)
         }
         let id = json["id"]?.string ?? defaultID
-        let seconds = inv.options.timeout ?? json["timeout_ms"]?.double.map { $0 / 1000 } ?? ArgParser.defaultTimeout(command, args: args)
+        let own = try timeoutSeconds(json["timeout_ms"], line: line)
+        let seconds = inv.options.timeout ?? own ?? ArgParser.defaultTimeout(command, args: args)
         return Request(id: id, cmd: command.wire, args: args, timeoutMs: Int(seconds * 1000))
+    }
+
+    /// A line's own `timeout_ms`, in seconds: a number of milliseconds from 1 to 2 h (nil if absent).
+    static func timeoutSeconds(_ value: JSON?, line: Int) throws(ClientError) -> Double? {
+        guard let value, !value.isNull else { return nil }
+        guard let ms = value.double, ms.isFinite, ms >= 1, ms <= Double(WireLimits.maxTimeoutMs) else {
+            throw ClientError(.usage, "Line \(line): timeout_ms must be a number of milliseconds from 1 to \(WireLimits.maxTimeoutMs).",
+                              hint: "inlay batch --help")
+        }
+        return ms / 1000
     }
 }
 

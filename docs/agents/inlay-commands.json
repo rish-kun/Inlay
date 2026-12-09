@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.1.0",
   "protocol": 1,
-  "schema_hash": "37f27002fff2e9ac",
+  "schema_hash": "25f9f20ae9d3453c",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -3647,7 +3647,8 @@
         "height": "int",
         "bytes": "int",
         "format": "string",
-        "data": "string (base64, with --base64)"
+        "data": "string (base64, with --base64)",
+        "warnings": "[string] (only when something was off, e.g. an unreadable backdrop picture drawn as its plain fill)"
       },
       "mutates": false,
       "edits": false,
@@ -3718,7 +3719,8 @@
         "height": "int",
         "preview_scale": "number (preview px per document px)",
         "origin": "[x,y] (the document pixel at the preview's top-left; document = origin + preview / preview_scale)",
-        "bytes": "int"
+        "bytes": "int",
+        "warnings": "[string] (only when something was off, e.g. an unreadable backdrop picture drawn as its plain fill)"
       },
       "mutates": false,
       "edits": false,
@@ -3816,7 +3818,8 @@
       "result": {
         "path": "path",
         "bytes": "int",
-        "format": "string"
+        "format": "string",
+        "warnings": "[string] (only when something was off, e.g. an unreadable backdrop picture drawn as its plain fill)"
       },
       "mutates": true,
       "edits": false,

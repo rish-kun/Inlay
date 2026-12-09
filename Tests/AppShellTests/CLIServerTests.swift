@@ -19,6 +19,8 @@ private func exchange(_ path: String, _ lines: [String], closeEarly: Bool = fals
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard ok == 0 else { return ["connect failed \(errno)"] }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         var tv = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         let out = lines.map { $0 + "\n" }.joined()
@@ -88,6 +90,15 @@ private func makeServer(handlers: [String: CLIHandler], enabled: Bool = true, pa
     }
 }
 
+/// Counters a channel's callbacks bump from its queue.
+private final class Counts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var l = 0, c = 0
+    var lines: Int { lock.withLock { l } }
+    var closes: Int { lock.withLock { c } }
+    func add(lines: Int = 0, closes: Int = 0) { lock.withLock { l += lines; c += closes } }
+}
+
 @MainActor
 private func until(_ condition: () -> Bool, seconds: Double = 3) async {
     let end = Date().addingTimeInterval(seconds)
@@ -137,6 +148,101 @@ struct CLIServerTests {
         let interactive = Request(id: "", cmd: "capture.area", args: ["interactive": true])
         #expect(CLIServer.deadlineMilliseconds(interactive, command: Commands.byWire["capture.area"]!) == 300_000)
         #expect(CLIServer.deadlineMilliseconds(Request(id: "", cmd: "status", timeoutMs: 1500), command: Commands.byWire["status"]!) == 1500)
+    }
+
+    @Test func rawRequestsAreValidatedLikeTheCLIsSoNoValueCanTrap() {
+        let handlers = CLIHandlers.merged().handlers
+        func routed(_ cmd: String, _ args: JSON) -> CLIServer.Route {
+            CLIServer.route(Request(id: "", cmd: cmd, args: args), handlers: handlers, enabled: true)
+        }
+        func code(_ cmd: String, _ args: JSON) -> ErrorCode? {
+            if case .fail(let info) = routed(cmd, args) { return info.code }
+            return nil
+        }
+        // Each of these reached a handler unchecked and trapped converting to Int.
+        #expect(code("capture.area", ["rect": [1e100, 0, 10, 10]]) == .usage)
+        #expect(code("capture.fullscreen", ["delay": 1e100]) == .usage)
+        #expect(code("capture.window", ["window_id": 1e12]) == .usage)
+        #expect(code("doc.move", ["doc": "d1", "annotation": ["a1"], "by": [1e300, 0]]) == .usage)
+        #expect(code("capture.area", ["rect": [0, 0, 10, 10], "nope": 1]) == .usage)
+        // In range, it runs, with the args as the CLI would have sent them.
+        guard case .run(_, _, let checked) = routed("capture.area", ["rect": "10,20,30,40", "display": 1]) else {
+            Issue.record("a valid request was refused")
+            return
+        }
+        #expect(checked.args["rect"] == [10, 20, 30, 40])
+    }
+
+    @Test func theOutputSweepOnlyDeletesOldFilesInlayNamed() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appending(path: "sweep-\(UUID().uuidString)")
+        let outside = fm.temporaryDirectory.appending(path: "outside-\(UUID().uuidString).png")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir); try? fm.removeItem(at: outside) }
+        let old = Date().addingTimeInterval(-3 * 24 * 3600)
+        func file(_ name: String, at date: Date = old) throws {
+            let url = dir.appending(path: name)
+            try Data("x".utf8).write(to: url)
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        try file("d1-1.png")
+        try file("d12-preview-3.png")
+        try file(".d1-2.jpg.0a1b2c3d.tmp")
+        try file("d2-1.png", at: Date())              // young
+        try file("holiday.png")                         // the user's
+        try file("d3-x.png")                            // not a name Inlay makes
+        try fm.createDirectory(at: dir.appending(path: "d4-1.png"), withIntermediateDirectories: true)   // a folder
+        try Data("keep".utf8).write(to: outside)
+        try fm.createSymbolicLink(at: dir.appending(path: "d5-1.png"), withDestinationURL: outside)
+        let removed = CLIServer.sweepOutputDirectory(dir, olderThan: 24 * 3600, now: Date())
+        #expect(Set(removed) == ["d1-1.png", "d12-preview-3.png", ".d1-2.jpg.0a1b2c3d.tmp"])
+        let left = Set(try fm.contentsOfDirectory(atPath: dir.path))
+        #expect(left == ["d2-1.png", "holiday.png", "d3-x.png", "d4-1.png", "d5-1.png"])
+        #expect(fm.fileExists(atPath: outside.path), "a link's target is never touched")
+        // A folder handed over by a link isn't swept at all.
+        let link = fm.temporaryDirectory.appending(path: "sweep-link-\(UUID().uuidString)")
+        try fm.createSymbolicLink(at: link, withDestinationURL: dir)
+        defer { try? fm.removeItem(at: link) }
+        try file("d6-1.png")
+        #expect(CLIServer.sweepOutputDirectory(link, olderThan: 24 * 3600, now: Date()).isEmpty)
+    }
+
+    @Test func aChannelStopsReadingWhileItsLinesWaitAndClosesOnce() async throws {
+        var fds: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        defer { close(fds[1]) }
+        CLIServer.setNonBlocking(fds[0])
+        let queue = DispatchQueue(label: "channel-test")
+        let budget = ChannelBudget()
+        let channel = Channel(fd: fds[0], queue: queue, maxLine: 1024, budget: budget, maxLines: 2, maxBytes: 1 << 20, maxUnsent: 64)
+        let seen = Counts()
+        channel.start(onLine: { _, _ in seen.add(lines: 1) }, onOversize: {}, onClose: { seen.add(closes: 1) })
+        let ten = String(repeating: "{}\n", count: 10)
+        _ = ten.withCString { write(fds[1], $0, strlen($0)) }
+        await until { seen.lines == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(seen.lines == 2, "two lines waiting: it stops there")
+        #expect(queue.sync { budget.bytes } == 4)
+        channel.consumed(2)
+        await until { seen.lines == 3 }
+        #expect(seen.lines == 3, "one started, one more read")
+        // A client that doesn't read its replies: past maxUnsent it's closed, and told once.
+        channel.send(String(repeating: "y", count: 100))
+        channel.close()
+        await until { seen.closes > 0 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(seen.closes == 1)
+        #expect(queue.sync { budget.bytes } == 0, "its waiting lines are returned to the budget")
+    }
+
+    @Test func aConnectionClosedByTheServerIsForgotten() async throws {
+        let server = try makeServer(handlers: CLIHandlers.merged().handlers)
+        defer { server.stop() }
+        let big = String(repeating: "a", count: WireLimits.maxLineBytes + 10)
+        let replies = await exchange(server.path, [big])
+        #expect(reply(replies.first ?? "")?.error?.code == .tooLarge)
+        await until { server.connectionCount == 0 }
+        #expect(server.connectionCount == 0, "closing after the too_large reply unregisters the connection")
     }
 
     @Test func everyAppCommandHasExactlyOneHandler() {
