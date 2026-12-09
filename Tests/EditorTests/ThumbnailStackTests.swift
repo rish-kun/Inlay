@@ -184,13 +184,16 @@ import TestSupport
     let back = showStacked(clock, edited: { edited.append(0) })
     let front = showStacked(clock, edited: { edited.append(1) })
     ThumbnailPanel.relayout(animated: false)
-    // Its peek, past the front card's top edge: the click fans the stack out and opens nothing.
-    click(back.window, at: CGPoint(x: back.home.midX, y: front.home.maxY + 3))
+    // The stack grows up or down with the room on screen (the cards sit away from the real
+    // pointer, so either can happen): the peeks are just past the front card's edge on that side.
+    let peekY = back.home.maxY > front.home.maxY ? front.home.maxY + 3 : front.home.minY - 3
+    // Its peek, past the front card's edge: the click fans the stack out and opens nothing.
+    click(back.window, at: CGPoint(x: back.home.midX, y: peekY))
     #expect(ThumbnailPanel.expanded && edited.isEmpty)
     // The pointer isn't on it, so it folds back; the front card's peek strip fans it out too.
     clock.advance(ThumbnailPanel.collapseDelay)
     #expect(!ThumbnailPanel.expanded)
-    click(front.window, at: CGPoint(x: front.home.midX, y: front.home.maxY + 3))
+    click(front.window, at: CGPoint(x: front.home.midX, y: peekY))
     #expect(ThumbnailPanel.expanded && edited.isEmpty)
     // Fanned out, the back card is whole and a click on it opens it.
     ThumbnailPanel.relayout(animated: false)
