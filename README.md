@@ -1,174 +1,90 @@
-# Inlay
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/icon-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/media/icon-light.png">
+    <img src="docs/media/icon-light.png" width="112" height="112" alt="Inlay icon">
+  </picture>
 
-<img src="docs/icon.png" width="128" alt="Inlay icon">
+  <h1>Inlay</h1>
 
-A fast, lightweight, open-source screenshot tool for macOS, modelled on Shottr's
-clean UI. Native Swift and AppKit, with no third-party dependencies and a
-custom-drawn UI kit (`SnaplineUI`). It idles at about 15 MB with 0% CPU.
+  <p>A free, open-source screenshot tool for macOS — calm, fast, and built to stay out of your way.</p>
 
-**Status:** phases 1 (core) and 2 (parity) are done:
-- fullscreen, area, window, repeat-area, delayed and **scrolling** capture (auto, up, manual)
-- a frozen-screen selection with a pixel loupe
-- an editor with Shottr's full toolbar: select & crop, arrow (straight, curved, double,
-  hand-drawn), text (plain, background, outline), ruler with imprint, rectangle and oval
-  (hand-drawn, translucent and opaque fills), backdrop, freehand with shape correction,
-  magnifier, add capture, blur/pixelate/erase (also text-only), highlighter, spotlight,
-  counter, line and paste image; handles, edge snapping, resize presets and rasterize
-- colour picking (Tab, ⇧Tab, C) in four formats, with WCAG/APCA contrast
-- text and QR recognition (⌃⌥⌘O, in the thumbnail and editor)
-- pinned screenshots, copy, save and drag-out, a post-capture thumbnail
-- Settings: General, Hotkeys, Advanced; window backgrounds (wallpaper, transparent, solid, trim)
+  <p>
+    <a href="https://rish-kun.github.io/Inlay/">Website</a> ·
+    <a href="https://github.com/rish-kun/Inlay/releases/latest">Download latest release</a> ·
+    <a href="docs/agents/inlay-skill.md">Agent skill</a>
+  </p>
+</div>
 
-Phase 3 (library, S3 upload, URL scheme) is planned in
-`docs/superpowers/specs/2026-11-14-shottr-clone-design.md`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/editor-r15-styles.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/editor-light-r15-styles.png">
+  <img src="docs/media/editor-light-r15-styles.png" alt="Inlay annotation editor">
+</picture>
 
-## Requirements
+Inlay is a student-built alternative to paid macOS screenshot apps, inspired by Shottr and CleanShot X. It weighs about 5 MB, uses around 25 MB of memory, and takes no CPU when idle.
 
-- macOS 26 or later
-- Xcode 26 or later (Swift 6.2+)
+## What it does
 
-## Build and run
+- **Capture anything** — area, window (with or without shadow), fullscreen, scrolling (automatic or manual), and repeat last area. Press `⇧⌘6` for the All-in-One bar with a self-timer, and optionally hide desktop icons while capturing.
+- **Floating post-capture card** — recent shots stack neatly in the corner. Hover to Copy or Save, swipe away to dismiss, drag an image straight into any app, or pin screenshots on top of everything.
+- **Annotation editor** — straight, curved, and double arrows; plain, outlined, and pill text; rectangles and ovals (outline or filled); highlighter, spotlight, numbered counters, blur and pixelate (including blur text only), magnifier, ruler, freehand, crop, and rotate. Copy or Save closes the editor automatically, and everything adapts to light and dark mode.
+- **Backdrop** — frame captures with gradient presets, solid colours, your wallpaper, or your own image, in aspect ratios like 16:9 and 1:1.
+- **Text, QR, and colour tools** — recognize text (OCR) and QR codes, pick colours in HEX, RGB, or OKLCH, and restore your last captures whenever you need them back.
 
-```bash
-make cert      # once: create the free self-signed "Snapline Dev" signing identity
-make app       # build + sign → ~/Library/Caches/Snapline-build/Inlay.app
-make run       # launch it
-make install   # copy to /Applications as Inlay.app (needed for Launch at Login)
-make test      # unit tests
-make clean     # delete all build output (~650 MB)
-```
+![All-in-One capture bar with self-timer and pixel loupe](docs/media/modebar-timer-light-on-white.png)
 
-Build output never goes into the repository folder (`INLAY_BUILD_DIR=...` puts it
-elsewhere; the older `SNAPLINE_BUILD_DIR` still works). `make tidy` deletes the `._*`
-files that exFAT drives create.
+| Floating card stack | Pinned on top |
+| :---: | :---: |
+| ![Floating post-capture card stack](docs/media/card-dark-stack-hover.png) | ![Pinned screenshot floating on top of other windows](docs/media/pin-dark.png) |
 
-The app icon is an Icon Composer file, `Support/AppIcon.icon`, which `make app`
-compiles with `actool` (Liquid Glass on macOS 26). Its artwork is drawn in code:
-edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` to redraw the
-layers and the `docs/icon.png` preview.
-
-### Formerly Snapline
-
-Inlay was called Snapline. The bundle identifier (`dev.snapline.Snapline`) and the
-signing identity ("Snapline Dev") keep the old name on purpose: macOS ties the
-Screen Recording and Accessibility permissions to them, and settings, capture
-history and Launch at Login go with the bundle identifier. An existing install
-keeps all of these; `make install` replaces `/Applications/Snapline.app` with
-`/Applications/Inlay.app`.
-
-### Why a self-signed certificate?
-
-macOS ties the Screen Recording permission to the app's code signature. Ad-hoc
-signing changes the signature on every build, so you'd have to grant the
-permission again each time. A stable self-signed identity avoids that, and it's
-free; no Apple Developer account is needed.
-
-### First launch
-
-1. Grant **Screen Recording** in System Settings → Privacy & Security →
-   Screen & System Audio Recording, then relaunch Inlay.
-2. macOS asks again roughly once a month. Every screenshot app gets this prompt.
-3. A downloaded, unnotarized build needs **Open Anyway** in System Settings →
-   Privacy & Security on its first launch.
+![Backdrop editor with mesh gradient and aspect ratio controls](docs/media/editor-dark-r15-backdrop.png)
 
 ## Default shortcuts
 
 | Action | Shortcut |
-|---|---|
-| Fullscreen screenshot | ⇧⌘1 |
-| Area capture | ⇧⌘2 |
-| Recognize Text/QR | ⌃⌥⌘O |
+| --- | --- |
+| All-in-One capture | `⇧⌘6` |
+| Fullscreen screenshot | `⇧⌘1` |
+| Area capture | `⇧⌘2` |
+| Recognize text or QR | `⌃⌥⌘O` |
 
-Scrolling captures have no default shortcut; set them in Settings → Hotkeys.
-Automatic scrolling needs Accessibility permission (asked on first use); Manual
-Scrolling Capture needs none. During a scrolling capture, Return finishes and Esc
-cancels.
+Change any shortcut — or add ones for scrolling and window capture — in **Settings ▸ Hotkeys**.
 
-In the editor:
+## For AI agents
 
-| Key | Action |
-|---|---|
-| V, A, T, R, K, D, M, B, H, S, C, O, L | Select & Crop, Arrow, Text, Rectangle, Backdrop, Freehand, Magnifier, Blur, Highlighter, Spotlight, Counter, Oval, Line |
-| 1 / 2 (hold) | Horizontal / vertical ruler; Return or click imprints, P switches px/pt |
-| 1–9 (Spotlight) | Spotlight darkness |
-| Tab / ⇧Tab | Copy the colour under the cursor / the darkest colour near it |
-| C (with a selection) | Copy the selection's average colour |
-| ⌘P | Pin to screen |
-| ⇧⌘T | Copy text (OCR) |
-| Hold still, then release | Turn a freehand stroke into a line, rectangle or oval |
-| ⌘ while releasing | Don't snap to edges |
-| Esc | Copy and close |
-| ⌘S | Save |
-| ⌘Z | Undo |
+The `inlay` command lets ChatGPT, Claude, Gemini, or any agent take and edit screenshots through the running app. Agents can list screens and their sizes, capture an area between two points on a given display, capture another app's window in the background without bringing it forward (even if it's covered), annotate, preview, export, and run OCR.
 
-Shottr uses the same capture shortcuts, so quit it (or change its shortcuts)
-while using Inlay.
+Command-line work is quiet by default — no flashes, sounds, or focus changes while you work, just a small dot on the menu-bar icon while a command runs.
 
-## Command line
+It stays off until you turn it on:
 
-`inlay` lets you, your scripts and coding agents (Claude Code, Codex, Gemini CLI…) take
-screenshots, annotate them and export the result, through the running app. It's off until you
-turn it on:
+1. Open **Settings ▸ Advanced ▸ Command line**.
+2. Turn on **Allow command-line control** and click **Install Command-Line Tool** (puts `inlay` in `~/.local/bin`).
 
-1. Settings ▸ Advanced ▸ Command line ▸ **Install Command-Line Tool**. This links
-   `~/.local/bin/inlay` to the copy inside `Inlay.app` (no sudo) and turns on **Allow
-   command-line control**. If `~/.local/bin` isn't on your `PATH`, the pane shows the line to add
-   to `~/.zprofile`. From a terminal, `/Applications/Inlay.app/Contents/Helpers/inlay install`
-   (or `make install-cli`) makes the same link, and `inlay uninstall` removes it.
-2. Try it:
-
-```bash
-inlay status                                    # running? enabled? permissions?
-inlay displays list                             # displays, their frames and scales
-inlay capture window --app Safari --out ./shot.png
-inlay doc add last arrow --from 40,60 --to 300,180
-inlay doc export last --out ./final.png
+```sh
+inlay displays list
+inlay capture area --display 1 --from 100,100 --to 900,600
+inlay windows list
+inlay capture window --app Safari
+inlay doc add d1 arrow --from 120,80 --to 300,200
+inlay doc export d1 --out ~/Desktop/shot.png
 ```
 
-Command-line work is quiet: no overlay, card, sound or focus change, only a small dot on the
-menu-bar icon while a request runs (Settings can also notify you of each capture). `--show` opens a
-document in the editor; `--interactive` lets you select on screen. Output is one JSON object;
-`inlay describe` prints the whole command reference (`docs/agents/inlay-commands.json`), and
-`inlay <noun> --help` the readable form.
+Run `inlay describe` to list every command, or `inlay describe --skill` to print a ready-made skill file for agents (also in [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md), or install it with `inlay describe --skill --install claude` / `codex`).
 
-**For agents:** [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md) is an Agent Skills
-`SKILL.md`. `inlay describe --skill --install claude` (or `codex`) copies it into that agent's skills
-folder; for Gemini CLI, reference it from `GEMINI.md`. The app talks only over a socket in your
-private temp folder; nothing listens on the network.
+## Install
 
-## Development checks
+Requires **macOS 26 (Tahoe)** or later.
 
-These targets build a separate `Inlay-selftest.app`. Its self-test hooks are
-never compiled into the real app.
+1. Download `Inlay.zip` from the [latest release](https://github.com/rish-kun/Inlay/releases/latest), unzip it, and drag **Inlay** into **Applications**.
+2. Because Inlay is a free project and isn't notarized by Apple, open it once, then go to **System Settings ▸ Privacy & Security** and click **Open Anyway** (or right-click **Inlay** and choose **Open**).
+3. Grant **Screen Recording** when asked. Optionally grant **Accessibility** for automatic scrolling capture and a few keyboard extras.
 
-```bash
-make bench          # raw capture latency per display
-make overlaytest    # hotkey → frozen overlay latency
-make editortest     # editor open time and memory, with every annotation kind, 10 blurs and a backdrop
-make snapshot       # editor, backdrop, thumbnail and pin screenshots → build cache
-make settingsshot   # screenshots of the three Settings tabs
-make ocrtest        # text recognition time and app memory (OCR runs in a helper process)
-make scrolltest     # scrolling capture of a generated page: stitched height and memory
-make perf           # check the running app against the efficiency budgets
-make clitest        # the inlay CLI end to end: capture, annotate, export, on its own socket
-make cli-docs       # regenerate docs/agents/inlay-commands.json after changing the command table
-```
-
-## Layout
-
-| Module | Contents |
-|---|---|
-| `Sources/SnaplineUI` | Shottr-style controls, theme and vector icons (AppKit, custom-drawn) |
-| `Sources/Capture` | ScreenCaptureKit capture, display geometry, permissions |
-| `Sources/Overlay` | Frozen-screen selection overlay and loupe |
-| `Sources/Annotations` | Annotation model, undo, geometry, renderer, exporter |
-| `Sources/Editor` | Editor window, canvas, tools, output (copy, save, drag, thumbnail, toast) |
-| `Sources/Imaging` | Pixel reading, colour formats, file naming, encoding, saving |
-| `Sources/AppShell` | App lifecycle, hotkeys, settings, capture flows, menu bar, the CLI server and installer |
-| `Sources/InlayProtocol` | The CLI's command table, wire format and JSON (Foundation-free; shared by app and CLI) |
-| `Sources/InlayCLI` | The `inlay` command (bundled as `Inlay.app/Contents/Helpers/inlay`) |
+**Build from source:** with Xcode installed, run `make cert` once to create a local signing certificate, then `make install`.
 
 ## License
 
-MIT. Inlay is an independent project; it contains no code or assets from
-Shottr or any other app.
+MIT License — see [LICENSE](LICENSE).
+
+<sub>Formerly Snapline.</sub>
