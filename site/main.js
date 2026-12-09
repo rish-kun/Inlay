@@ -176,9 +176,17 @@
     function sync() {
       if (!video) return;
       if (wantsPlay && inView && !document.hidden) {
-        var playing = video.play();
+        var el = video;
+        var playing = el.play();
         // Autoplay can be refused (low power mode, for one): the still and a Play button remain.
-        if (playing && playing.catch) playing.catch(function () { wantsPlay = false; label(); });
+        // Only that refusal counts. A play() cut short by our own pause (scrolled away, tab
+        // hidden) rejects with AbortError and must not stop it resuming; nor may a stale
+        // promise from a video that was replaced (colour scheme changed) touch the new one.
+        if (playing && playing.catch) playing.catch(function (err) {
+          if (el !== video || !err || err.name !== 'NotAllowedError') return;
+          wantsPlay = false;
+          label();
+        });
       } else {
         video.pause();
       }

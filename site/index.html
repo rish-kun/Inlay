@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inlay — a calm, fast screenshot app for macOS</title>
-<meta name="description" content="Inlay is a free, open-source screenshot app for macOS. Capture any part of your screen, annotate it, add a backdrop and share it. About 5 MB, and quiet when you're not using it.">
+<title>Inlay — a fast, quiet screenshot app for macOS</title>
+<meta name="description" content="A free, open-source screenshot app for macOS. Capture, mark up, frame and share in seconds — for you and your AI agents. About 5 MB, zero network calls.">
 <link rel="canonical" href="https://rish-kun.github.io/Inlay/">
 <meta name="theme-color" content="#F7F7F4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#191917" media="(prefers-color-scheme: dark)">
@@ -13,13 +13,13 @@
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Inlay">
-<meta property="og:title" content="Inlay — a calm, fast screenshot app for macOS">
-<meta property="og:description" content="Free and open source. Capture, annotate and share in seconds, for you and your AI agents.">
+<meta property="og:title" content="Inlay — a fast, quiet screenshot app for macOS">
+<meta property="og:description" content="Free and open source for macOS. Capture, mark up and share in seconds — built for you and your AI agents.">
 <meta property="og:url" content="https://rish-kun.github.io/Inlay/">
 <meta property="og:image" content="https://rish-kun.github.io/Inlay/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The Inlay icon and “Capture it, mark it up, move on.” beside an annotated screenshot framed on a gradient">
+<meta property="og:image:alt" content="The Inlay app icon and “Capture, mark up, get back to work.” beside an annotated screenshot framed on a gradient backdrop">
 <meta name="twitter:card" content="summary_large_image">
 <script>document.documentElement.className = 'js';</script>
 <link rel="stylesheet" href="styles.css">
@@ -86,9 +86,9 @@
   </picture>
   <h1>
     <span class="name">Inlay</span>
-    <span class="promise">Capture it, mark it up, <em>move on.</em></span>
+    <span class="promise">Capture, mark up, <em>get back to work.</em></span>
   </h1>
-  <p class="lede">A free, open-source screenshot app for macOS. Quick to capture, pleasant to annotate, and out of your way the rest of the time.</p>
+  <p class="lede">A free, open-source macOS screenshot app that's quick to capture with, pleasant to annotate in, and quiet the rest of the time.</p>
   <div class="actions">
     <a class="btn btn-primary" href="https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip">
       <span class="btn-inlay"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg></span>
@@ -107,14 +107,14 @@
   <figure class="stage">
     <div class="stage-frame" id="demo"
          data-video-light="assets/demo-light.mp4" data-video-dark="assets/demo-dark.mp4"
-         data-label="A short demo of Inlay: a screenshot is marked up with numbered steps and a labelled arrow, a key is blurred, a backdrop is added and the result is copied">
+         data-label="A short demo of Inlay: a screenshot is marked up with numbered steps and a labelled arrow, an API key is blurred, a gradient backdrop is added and the result is copied">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/demo-dark.jpg" width="1816" height="1360">
-        <img class="demo-done" src="assets/demo-light.jpg" width="1816" height="1360" loading="lazy" alt="The Inlay editor with a screenshot of a settings page: numbered steps, a red “Rotate this key” label with an arrow, a blurred API key, a gradient backdrop and a “Copied” notice">
+        <img class="demo-done" src="assets/demo-light.jpg" width="1816" height="1360" loading="lazy" alt="The Inlay editor with an annotated settings page: numbered steps, a red “Rotate this key” arrow label, a blurred API key, a gradient backdrop and a “Copied” notice">
       </picture>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/demo-dark-start.jpg" width="1816" height="1360">
-        <img class="demo-start" src="assets/demo-light-start.jpg" width="1816" height="1360" loading="lazy" alt="The Inlay editor with a fresh screenshot of a settings page, before any annotation">
+        <img class="demo-start" src="assets/demo-light-start.jpg" width="1816" height="1360" loading="lazy" alt="The Inlay editor showing a freshly captured settings page before annotation">
       </picture>
     </div>
     <button class="toast stage-toggle" id="demo-toggle" type="button" hidden><svg width="12" height="12" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
@@ -123,24 +123,24 @@
 
 <section class="section wrap" id="features" aria-labelledby="features-title">
   <header class="head">
-    <h2 id="features-title">From screen to shared <em>in a few seconds.</em></h2>
-    <p>Capture any part of your screen, mark it up, and drop it where it needs to go.</p>
+    <h2 id="features-title">Grab the screen, <em>make your point.</em></h2>
+    <p>Capture any slice of your Mac, point at what matters, and drop it straight into your thread.</p>
   </header>
 
   <div class="wells">
     <article class="well well-wide">
       <div class="well-head">
         <h3 class="pill">Capture</h3>
-        <p>Area, window, full screen, or a whole scrolling page. Press <kbd>⇧⌘6</kbd> for the capture bar, with a self-timer when you need a moment to set things up.</p>
+        <p>Grab an area, a window (with or without its shadow), the full screen, or a whole scrolling page. Press <kbd>⇧⌘6</kbd> for the All-in-One bar and its self-timer, or repeat your last area with a single shortcut.</p>
       </div>
       <div class="shot bd bd-capture duo">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/capture-bar-dark.png" width="1280" height="736">
-          <img class="cap duo-main" src="assets/capture-bar-light.png" width="1280" height="736" loading="lazy" alt="The capture bar along the bottom of the screen with Area, Window, Fullscreen, Scrolling, Text and a five-second timer, and a pixel loupe showing the colour under the pointer">
+          <img class="cap duo-main" src="assets/capture-bar-light.png" width="1280" height="736" loading="lazy" alt="The All-in-One capture bar along the bottom of the screen showing Area, Window, Fullscreen, Scrolling, Text, a five-second self-timer, and a pixel loupe reading the colour under the pointer">
         </picture>
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/capture-timer.png" width="1000" height="575">
-          <img class="cap duo-inlay" src="assets/capture-area.png" width="1000" height="575" loading="lazy" alt="A selected area with its size shown in a small pill beside the pointer">
+          <img class="cap duo-inlay" src="assets/capture-area.png" width="1000" height="575" loading="lazy" alt="An area selection with its pixel dimensions displayed in a small pill beside the pointer">
         </picture>
       </div>
     </article>
@@ -148,7 +148,7 @@
     <article class="well well-wide">
       <div class="well-head">
         <h3 class="pill">Annotate</h3>
-        <p>Explain a screenshot in a few strokes, and hide what shouldn't be in it. Arrows can be straight, curved or double, text can sit plain, outlined or on a pill, and blur can cover only the words.</p>
+        <p>Draw straight, curved or double arrows, drop in plain, outlined or pill text, add outlined or filled shapes, and crop or rotate the shot. Copy or Save closes the editor automatically so you're right back where you left off.</p>
       </div>
       <ul class="tools" aria-label="Annotation tools">
         <li><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#t-arrow"/></svg>Arrows</li>
@@ -170,40 +170,40 @@
         <div class="shot shot-fixed bd bd-annotate">
           <picture>
             <source media="(prefers-color-scheme: dark)" srcset="assets/annotate-markup-dark.png" width="1200" height="790">
-            <img class="still" src="assets/annotate-markup.png" width="1200" height="790" loading="lazy" alt="A screenshot of a settings page marked up in Inlay: numbered steps beside the email field and the Save changes button, and a red “Rotate this key” label with an arrow pointing at the Regenerate button">
+            <img class="still" src="assets/annotate-markup.png" width="1200" height="790" loading="lazy" alt="An annotated settings page in Inlay: numbered steps beside the email field and Save changes button, and a red “Rotate this key” pill with an arrow pointing to Regenerate">
           </picture>
         </div>
-        <p class="note">Point at what matters with an arrow and a short label, then number the steps.</p>
+        <p class="note">Call out the right control with an arrow, a label and numbered steps.</p>
       </div>
       <div class="panel" role="tabpanel" id="panel-redact" aria-labelledby="tab-redact">
         <div class="shot shot-fixed bd bd-annotate">
           <picture>
             <source media="(prefers-color-scheme: dark)" srcset="assets/annotate-redact-dark.png" width="1192" height="404">
-            <img class="still" src="assets/annotate-redact.png" width="1192" height="404" loading="lazy" alt="Close-up of the same screenshot with the API key blurred out and everything around it left readable">
+            <img class="still" src="assets/annotate-redact.png" width="1192" height="404" loading="lazy" alt="Close-up of the same screenshot with only the API key text blurred while the surrounding interface stays crisp">
           </picture>
         </div>
-        <p class="note">Blur or pixelate what's private. Text-only blur hides the words and leaves the layout.</p>
+        <p class="note">Blur or pixelate private details. Text-only blur obscures the words while keeping the layout intact.</p>
       </div>
       <div class="panel" role="tabpanel" id="panel-backdrop" aria-labelledby="tab-backdrop">
         <div class="shot shot-fixed shot-plain">
           <picture>
             <source media="(prefers-color-scheme: dark)" srcset="assets/annotate-backdrop-dark.png" width="1200" height="833">
-            <img class="still" src="assets/annotate-backdrop.png" width="1200" height="833" loading="lazy" alt="The finished picture: the screenshot with rounded corners and a soft shadow, framed on a gradient backdrop">
+            <img class="still" src="assets/annotate-backdrop.png" width="1200" height="833" loading="lazy" alt="The finished screenshot with rounded corners and a soft shadow, framed on a gradient backdrop">
           </picture>
         </div>
-        <p class="note">Frame a capture on a gradient, your wallpaper or your own image, at 16:9, 1:1 and other sizes.</p>
+        <p class="note">Frame a shot on a gradient, a solid colour, your wallpaper or your own image, in aspect ratios like 16:9 and 1:1.</p>
       </div>
     </article>
 
     <article class="well">
       <div class="well-head">
         <h3 class="pill">Share</h3>
-        <p>Each capture lands on a small card in the corner. Hover to copy or save, drag it into any app, or swipe it away. New captures stack behind it.</p>
+        <p>Every capture lands on a small corner card, with newer shots stacking neatly behind it. Hover to copy or save, drag it straight into any app, or swipe it away.</p>
       </div>
       <div class="shot shot-cover">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/card-dark.png" width="900" height="842">
-          <img src="assets/card-light.png" width="900" height="794" loading="lazy" alt="The floating card after a capture, with Copy and Save buttons over the thumbnail and edit, copy, save, text and pin actions below">
+          <img src="assets/card-light.png" width="900" height="794" loading="lazy" alt="The floating post-capture card in the corner, showing Copy and Save over the thumbnail and edit, copy, save, text and pin actions underneath">
         </picture>
       </div>
     </article>
@@ -211,19 +211,19 @@
     <article class="well">
       <div class="well-head">
         <h3 class="pill">Pin</h3>
-        <p>Keep a capture floating above your other windows while you work from it. Move it, edit it, copy it, or close it when you're done.</p>
+        <p>Pin any capture above every other window while you compare designs, copy numbers or follow a guide. Move, edit, copy or dismiss it whenever you're finished.</p>
       </div>
       <div class="shot shot-cover">
-        <img src="assets/pin.png" width="1200" height="816" loading="lazy" alt="A screenshot pinned above other windows, with small controls to move, edit, copy and close it">
+        <img src="assets/pin.png" width="1200" height="816" loading="lazy" alt="A screenshot pinned on top of other windows with compact controls to move, edit, copy and close it">
       </div>
     </article>
 
     <article class="well">
       <div class="well-head">
         <h3 class="pill">Text and QR</h3>
-        <p>Select an area and the text inside it is on your clipboard. QR codes are read the same way, and the colour picker copies the exact value.</p>
+        <p>Drag over unselectable text and it's straight on your clipboard. QR codes decode the same way, and the colour picker copies any pixel in HEX, RGB or OKLCH.</p>
       </div>
-      <div class="shot bd bd-text ocr" role="img" aria-label="A selection around three lines of text, and the notices Inlay shows: Copied text (3 lines), Copied QR code, and Copied #2E5BF0">
+      <div class="shot bd bd-text ocr" role="img" aria-label="A selection box around three lines of text above three Inlay notices: Copied text (3 lines), Copied QR code, and Copied #2E5BF0">
         <div class="ocr-select" aria-hidden="true">
           <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <span class="line" style="width:92%"></span>
@@ -241,14 +241,14 @@
     <article class="well">
       <div class="well-head">
         <h3 class="pill">The small things</h3>
-        <p>Details you notice on the second day.</p>
+        <p>Quiet touches you appreciate by day two.</p>
       </div>
       <dl class="small-things">
-        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-restore"/></svg>Restore recent captures</dt><dd>Bring one back if you closed it too soon.</dd></div>
-        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-shadow"/></svg>Window shadow, on or off</dt><dd>Capture a window with its shadow or cleanly without.</dd></div>
-        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-hide"/></svg>Hide desktop icons</dt><dd>Optionally clear the desktop while you capture.</dd></div>
-        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-picker"/></svg>Colour picker</dt><dd>Copy any colour on screen as HEX, RGB or OKLCH.</dd></div>
-        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-theme"/></svg>Light and dark</dt><dd>Every surface follows your Mac's appearance.</dd></div>
+        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-restore"/></svg>Restore recent captures</dt><dd>Closed a screenshot a second too soon? Bring it right back.</dd></div>
+        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-shadow"/></svg>Window shadows, your call</dt><dd>Keep the macOS drop shadow or capture a crisp, shadow-free frame.</dd></div>
+        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-hide"/></svg>Hide desktop icons</dt><dd>Clear a cluttered desktop automatically while you capture.</dd></div>
+        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-picker"/></svg>Colour picker</dt><dd>Sample any colour on screen and copy it as HEX, RGB or OKLCH.</dd></div>
+        <div><dt><svg class="ico" width="22" height="22" aria-hidden="true"><use href="#s-theme"/></svg>Light and dark</dt><dd>Every window, bar and toast adapts to your Mac's appearance.</dd></div>
       </dl>
     </article>
   </div>
@@ -256,8 +256,8 @@
 
 <section class="section wrap" id="agents" aria-labelledby="agents-title">
   <header class="head">
-    <h2 id="agents-title">Built for you <em>and your AI agents.</em></h2>
-    <p>The <code>inlay</code> command lets an assistant take, mark up and export screenshots through the app on your Mac, without interrupting what you're doing.</p>
+    <h2 id="agents-title">A shortcut for you, <em>a command for your agents.</em></h2>
+    <p>The <code>inlay</code> command lets ChatGPT, Claude, Gemini — or any agent that can run commands — capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work.</p>
     <ul class="pill-row" aria-label="Works with">
       <li class="pill pill-quiet">Works with</li>
       <li class="pill">Claude Code</li>
@@ -273,41 +273,41 @@
         <span class="term-title">A few commands</span>
         <button class="term-copy" type="button" data-copy="term-code">Copy</button>
       </div>
-      <pre class="term-code" id="term-code" tabindex="0"><span class="c"># See the screens, then capture part of one</span>
+      <pre class="term-code" id="term-code" tabindex="0"><span class="c"># List screens, then capture an area between two points</span>
 <span class="l"><b>inlay</b> displays list</span>
 <span class="l"><b>inlay</b> capture area <span>--display 1</span> <span>--from 100,80</span> <span>--to 900,600</span> <span>--out ./area.png</span></span>
 
-<span class="c"># Capture a window in the background, even a covered one</span>
+<span class="c"># Capture another app's window in the background, even if covered</span>
 <span class="l"><b>inlay</b> capture window <span>--app Safari</span> <span>--out ./safari.png</span></span>
 
-<span class="c"># Point something out, then export</span>
+<span class="c"># Annotate, then export the finished image</span>
 <span class="l"><b>inlay</b> doc add last arrow <span>--from 620,300</span> <span>--to 805,420</span> <span>--kind curved</span></span>
 <span class="l"><b>inlay</b> doc export last <span>--out ./final.png</span></span>
 
-<span class="c"># Read the text in it</span>
+<span class="c"># Read text straight off the capture</span>
 <span class="l"><b>inlay</b> ocr <span>--doc last</span></span>
 
-<span class="c"># Teach your agent the commands</span>
+<span class="c"># Print a ready-made skill file for your agent</span>
 <span class="l"><b>inlay</b> describe <span>--skill</span></span></pre>
     </div>
 
     <ul class="points">
       <li>
         <h3>Quiet by default</h3>
-        <p>No overlay, sound or change of focus. A small dot on the menu-bar icon is the only sign a command is running.</p>
+        <p>No flashes, sounds or focus changes while you work. A small dot on the menu-bar icon is the only sign an agent is running a command.</p>
       </li>
       <li>
-        <h3>Reaches covered windows</h3>
-        <p>It captures another app's window in the background, even behind other windows, without bringing it forward.</p>
+        <h3>Even behind other windows</h3>
+        <p>Captures another app's window in the background without bringing it forward — even when something else is sitting on top of it.</p>
       </li>
       <li>
-        <h3>Off until you turn it on</h3>
-        <p>Command-line control stays off until you allow it in Settings ▸ Advanced.</p>
-        <img class="setting" src="assets/settings-cli.png" width="780" height="228" loading="lazy" alt="The Command line setting in Inlay: Allow command-line control, switched on">
+        <h3>Off until you enable it</h3>
+        <p>Command-line control stays off by default. Turn on Allow command-line control in Settings ▸ Advanced ▸ Command line and click Install Command-Line Tool.</p>
+        <img class="setting" src="assets/settings-cli.png" width="780" height="228" loading="lazy" alt="Inlay Settings under Command line with Allow command-line control switched on">
       </li>
       <li>
-        <h3>A skill file, ready to go</h3>
-        <p><code>inlay describe --skill</code> prints instructions your agent can follow from the first request.</p>
+        <h3>Built-in agent skill</h3>
+        <p><code>inlay describe --skill</code> prints a ready-made skill file so your agent knows every flag and coordinate rule from the first prompt.</p>
       </li>
     </ul>
   </div>
@@ -315,20 +315,20 @@
 
 <section class="section wrap" id="light" aria-labelledby="light-title">
   <header class="head">
-    <h2 id="light-title">Light <em>and quiet.</em></h2>
-    <p>Inlay waits in the menu bar and does nothing until you call it. When an agent uses it, nothing flashes and no window jumps to the front.</p>
+    <h2 id="light-title">Small on disk, <em>invisible at rest.</em></h2>
+    <p>Inlay sits in your menu bar, makes no network connections, and waits quietly until you press a shortcut or call a command.</p>
   </header>
   <dl class="facts well">
-    <div><dt>About <b>5&nbsp;MB</b></dt><dd>for the whole app, downloaded in a moment.</dd></div>
-    <div><dt>Around <b>25&nbsp;MB</b></dt><dd>of memory while it's running.</dd></div>
-    <div><dt>When idle <b>0%&nbsp;CPU</b></dt><dd>It does nothing between captures.</dd></div>
+    <div><dt>About <b>5&nbsp;MB</b></dt><dd>for the entire app, downloaded in a second.</dd></div>
+    <div><dt>Around <b>25&nbsp;MB</b></dt><dd>of memory while sitting ready in the menu bar.</dd></div>
+    <div><dt>At idle <b>0%&nbsp;CPU</b></dt><dd>Nothing polls, syncs or runs in the background.</dd></div>
   </dl>
 </section>
 
 <section class="section wrap" id="install" aria-labelledby="install-title">
   <header class="head">
-    <h2 id="install-title">Set up <em>in a couple of minutes.</em></h2>
-    <p>Inlay runs on macOS 26 or later.</p>
+    <h2 id="install-title">Up and running <em>in two minutes.</em></h2>
+    <p>Requires macOS 26 (Tahoe) or later.</p>
   </header>
   <ol class="steps">
     <li class="well step">
@@ -337,7 +337,7 @@
       </div>
       <span class="num">1</span>
       <h3>Download Inlay</h3>
-      <p>Get <a href="https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip">Inlay.zip</a> and double-click it to unzip.</p>
+      <p>Download <a href="https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip">Inlay.zip</a> and double-click to unzip it.</p>
     </li>
     <li class="well step">
       <div class="art" aria-hidden="true">
@@ -349,8 +349,8 @@
         <span class="art-chip">Applications</span>
       </div>
       <span class="num">2</span>
-      <h3>Move it to Applications</h3>
-      <p>Drag Inlay into your Applications folder, then open it.</p>
+      <h3>Drag to Applications</h3>
+      <p>Move Inlay into your Applications folder, then open it.</p>
     </li>
     <li class="well step">
       <div class="art" aria-hidden="true">
@@ -360,8 +360,8 @@
         </div>
       </div>
       <span class="num">3</span>
-      <h3>Choose Open Anyway</h3>
-      <p>Inlay isn't notarized by Apple, so the first launch is blocked. Go to System Settings ▸ Privacy &amp; Security and click Open Anyway.</p>
+      <h3>Click Open Anyway</h3>
+      <p>Inlay isn't notarized, so macOS blocks the first launch. Open System Settings ▸ Privacy &amp; Security and click Open Anyway.</p>
     </li>
     <li class="well step">
       <div class="art" aria-hidden="true">
@@ -371,8 +371,8 @@
         </div>
       </div>
       <span class="num">4</span>
-      <h3>Allow Screen Recording</h3>
-      <p>macOS asks once. Every screenshot app needs this permission before it can capture anything.</p>
+      <h3>Grant Screen Recording</h3>
+      <p>Allow Screen Recording when macOS asks. Every screenshot app needs this permission before it can see your screen.</p>
     </li>
   </ol>
 </section>
@@ -384,27 +384,27 @@
   <div class="faq">
     <details>
       <summary>Is it really free?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>Yes. Inlay is free and open source under the MIT license. There's no trial, no paid tier and no account.</p>
+      <p>Yes. Inlay is free and open source under the MIT License — no trial, no paid tier and no account.</p>
     </details>
     <details>
       <summary>Does it send my screenshots anywhere?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>No. Inlay doesn't connect to the internet. Captures stay on your Mac until you paste, save or drag them somewhere.</p>
+      <p>Never. Inlay makes no network connections at all. Your captures stay on your Mac until you paste, save or drag them somewhere.</p>
     </details>
     <details>
       <summary>Why does macOS block the first launch?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>Apple's notarization needs a paid developer membership, and Inlay is a free student project. Until that changes, macOS asks you to confirm the first launch with Open Anyway. The source is public if you'd rather read it or build it yourself.</p>
+      <p>Apple notarization requires a paid developer membership, and Inlay is a free student project. Confirming the first launch with Open Anyway is a one-time step, and the source code is on GitHub if you'd rather inspect or build it yourself.</p>
     </details>
     <details>
       <summary>Which Macs does it run on?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>Any Mac running macOS 26 or later.</p>
+      <p>Any Mac running macOS 26 (Tahoe) or later.</p>
     </details>
     <details>
-      <summary>How does my AI agent start using it?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>Open Settings ▸ Advanced, turn on Allow command-line control and click Install Command-Line Tool. Then ask your agent to run <code>inlay describe --skill</code>.</p>
+      <summary>How do I connect my AI agent?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+      <p>Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. Then have your agent run <code>inlay describe --skill</code>.</p>
     </details>
     <details>
-      <summary>Who makes it?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
-      <p>A student, in the open. Bug reports and ideas are welcome on <a href="https://github.com/rish-kun/Inlay/issues">GitHub</a>.</p>
+      <summary>Who builds Inlay?<svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+      <p>A student, in the open, inspired by Shottr and CleanShot X. Bug reports, ideas and pull requests are welcome on <a href="https://github.com/rish-kun/Inlay/issues">GitHub</a>.</p>
     </details>
   </div>
 </section>
@@ -421,7 +421,7 @@
       Download for macOS
     </a>
   </div>
-  <p class="fine">Free, for macOS 26 or later. About 5 MB.</p>
+  <p class="fine">Free and open source. macOS 26 (Tahoe) or later. About 5 MB.</p>
 </section>
 
 </main>

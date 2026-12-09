@@ -279,7 +279,8 @@ h1 em, h2 em {
   font-weight: 400;
   letter-spacing: -0.022em;
 }
-h2 { font-size: clamp(2.125rem, 4.4vw + 0.6rem, 3.5rem); }
+/* The 8vw cap only bites below about 425px, where it keeps each italic phrase on one line. */
+h2 { font-size: min(8vw, clamp(2.125rem, 4.4vw + 0.6rem, 3.5rem)); }
 h2 em { display: block; }
 
 .head {
@@ -319,7 +320,8 @@ h2 em { display: block; }
 .promise {
   display: block;
   margin-top: 26px;
-  font-size: clamp(2.875rem, 7.2vw + 0.6rem, 5.25rem);
+  /* The 11.6vw cap keeps "Capture, mark up," on one line on phones narrower than 390px. */
+  font-size: min(11.6vw, clamp(2.875rem, 7.2vw + 0.6rem, 5.25rem));
   line-height: 0.98;
 }
 .promise em { display: block; }
@@ -687,7 +689,7 @@ h3.pill { font-size: 0.8125rem; }
   font-weight: 600;
   letter-spacing: -0.005em;
 }
-.small-things dd { margin: 1px 0 0 33px; color: var(--body); font-size: 0.9375rem; line-height: 1.45; }
+.small-things dd { margin: 1px 0 0 33px; color: var(--body); font-size: 0.9375rem; line-height: 1.45; text-wrap: pretty; }
 
 /* ---------- Agents ---------- */
 
@@ -942,7 +944,7 @@ h3.pill { font-size: 0.8125rem; }
   .foot { grid-template-columns: 1fr; }
   .head { margin-bottom: 32px; }
   .head p { font-size: 1.0625rem; }
-  h2 em { display: inline; }
+  h2 em { display: inline-block; } /* the italic phrase moves to the next line whole */
 }
 
 @media (max-width: 520px) {
