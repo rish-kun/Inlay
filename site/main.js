@@ -1,4 +1,4 @@
-// Inlay landing page: texture, the top bar, the hero demo, tabs, reveals, the FAQ and Copy.
+// Inlay landing page: texture, the top bar, the hero demo, tabs, example sessions, reveals, the FAQ and Copy.
 // Everything here is an enhancement; the page reads fine without it. Scroll work is one passive
 // listener that only reads scrollY and toggles classes; everything else waits on observers.
 (function () {
@@ -546,9 +546,18 @@
       if (!panel) return;
       panel.classList.toggle('switched', on && byUser && panel.hidden);
       panel.hidden = !on;
+      if (on && byUser) replay(panel);
     });
     slideTo(list, tab);
     if (focus) tab.focus();
+  }
+
+  // An example session plays its checklist again each time it is shown.
+  function replay(panel) {
+    if (!panel.classList.contains('session')) return;
+    panel.classList.remove('play');
+    void panel.offsetWidth;
+    panel.classList.add('play');
   }
 
   // The pill behind the selected tab (the same trick as the top bar's).
@@ -586,6 +595,68 @@
       }, 150);
     });
   });
+
+  // ---------- The first example session plays when it is first seen ----------
+
+  (function sessions() {
+    var box = document.getElementById('sessions');
+    if (!box || !('IntersectionObserver' in window)) return;
+    var watcher = new IntersectionObserver(function (entries) {
+      if (!entries[entries.length - 1].isIntersecting) return;
+      watcher.disconnect();
+      var shown = box.querySelector('.session:not([hidden])');
+      if (shown) replay(shown);
+    }, { threshold: 0.3 });
+    watcher.observe(box);
+  })();
+
+  // ---------- The agent's name in the hero: a few turns through the names, then it rests.
+  // It holds still while pointed at or focused, and never moves under reduced motion ----------
+
+  (function rotator() {
+    var box = document.getElementById('rot');
+    if (!box) return;
+    var items = Array.prototype.slice.call(box.children);
+    if (items.length < 2) return;
+    var link = box.closest('a');
+    var at = 0, turns = 0, timer = 0, held = false;
+    var TURNS = 3;
+
+    function step() {
+      if (held || document.hidden) return;
+      var from = items[at];
+      at = (at + 1) % items.length;
+      var to = items[at];
+      from.classList.remove('is-on');
+      from.classList.add('is-out');
+      to.classList.remove('is-out');
+      to.classList.add('is-on');
+      setTimeout(function () { from.classList.remove('is-out'); }, 600);
+      if (at === 0 && ++turns >= TURNS) stop();
+    }
+    function stop() { clearInterval(timer); timer = 0; }
+    function start() {
+      stop();
+      if (calmQuery.matches || turns >= TURNS) return;
+      timer = setInterval(step, 2200);
+    }
+    function rest() { // back to the first name, at once
+      stop();
+      items.forEach(function (item, i) {
+        item.classList.remove('is-out');
+        item.classList.toggle('is-on', i === 0);
+      });
+      at = 0;
+    }
+    if (link) {
+      link.addEventListener('mouseenter', function () { held = true; });
+      link.addEventListener('mouseleave', function () { held = false; });
+      link.addEventListener('focusin', function () { held = true; });
+      link.addEventListener('focusout', function () { held = false; });
+    }
+    onChange(calmQuery, function () { if (calmQuery.matches) rest(); else start(); });
+    start();
+  })();
 
   // ---------- Questions open and close at the toast's pace ----------
 
@@ -680,7 +751,7 @@
     button.addEventListener('click', function () {
       var source = document.getElementById(button.getAttribute('data-copy'));
       if (!source) return;
-      copyText(source.textContent.trim() + '\n').then(
+      copyText(source.textContent.trim()).then(
         function () {
           notify('Copied', true);
           var label = button.getAttribute('data-label') || button.textContent;

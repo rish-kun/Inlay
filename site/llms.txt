@@ -8,6 +8,44 @@
 - Privacy: Inlay makes no network connections. Captures stay on your Mac until you paste, save or drag them somewhere.
 - Version: 0.1.0. Built by a student, in the open, inspired by Shottr and CleanShot X.
 
+## For AI agents
+
+The `inlay` command lets ChatGPT, Claude, Gemini, or any agent that can run commands, capture screens or windows, annotate, preview, export and run OCR through Inlay, without interrupting your work. It works with Claude Code, Codex, ChatGPT, Gemini CLI, Cursor and any other agent that can run a command.
+
+What the agent gets, and what you keep:
+
+- Even behind other windows: it captures another app's window in the background without bringing it forward, even when something else is sitting on top of it.
+- Edits the way you would: arrows, labels, numbered steps, blur and a backdrop, through the same editor you use. It can preview the result before handing it over.
+- Quiet by default: no flashes, sounds or focus changes while you work. A small dot on the menu-bar icon is the only sign an agent is running a command.
+- You stay in control: off until you switch it on, and one switch turns it off again. Only your Mac user account can connect: no network, no account. Nothing reaches your clipboard or opens a window unless it's asked for.
+
+Set your agent up in three steps:
+
+1. Switch it on. Command-line control stays off by default. Turn on Allow command-line control in Settings ▸ Advanced ▸ Command line and click Install Command-Line Tool.
+2. Give your agent the skill. `inlay describe --skill` prints a ready-made skill file. Install it with `inlay describe --skill --install claude` or `inlay describe --skill --install codex`.
+3. Just ask, in your own words. For example: "Take a screenshot of the Safari window, blur the email and save it to my Desktop."
+
+Example session (illustrative): asked to screenshot the Settings page in Safari, number two steps and point at a button, an agent runs:
+
+```sh
+inlay windows list --app Safari
+inlay capture window --app Safari --title Settings --no-file
+inlay ocr --doc last
+inlay doc add last counter --at 1032,514
+inlay doc add last text --at 1104,572 --text "Rotate this key" --style background --color red
+inlay doc add last arrow --from 1232,612 --to 1296,712 --color red
+inlay doc export last --out ./bug.png
+```
+
+Other common calls:
+
+```sh
+inlay doc add last blur --rect 468,716,648,40 --mode blur-text   # hide only the words
+inlay doc backdrop last --preset lavender --padding 64            # frame it
+inlay doc preview last --out ./check.png                          # look before handing over
+inlay ocr --doc last --copy                                       # read text, copy if asked
+```
+
 ## What it does
 
 - Capture: an area, a window (with or without its shadow), the full screen, or a whole scrolling page. `⇧⌘6` opens the All-in-One bar with a self-timer; a single shortcut repeats the last area.
@@ -24,31 +62,6 @@
 2. Move Inlay into your Applications folder, then open it.
 3. Inlay isn't notarized, so macOS blocks the first launch. Open System Settings ▸ Privacy & Security and click Open Anyway.
 4. Allow Screen Recording when macOS asks.
-
-## The `inlay` command, for AI agents
-
-The `inlay` command lets ChatGPT, Claude, Gemini, or any agent that can run commands, capture screens or windows, annotate, preview, export and run OCR through Inlay. It is quiet by default: no flashes, sounds or focus changes, only a small dot on the menu-bar icon while a command runs. It can capture another app's window in the background without bringing it forward, even when the window is covered.
-
-Command-line control is off by default. To enable it, open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool.
-
-```sh
-# List screens, then capture an area between two points
-inlay displays list
-inlay capture area --display 1 --from 100,80 --to 900,600 --out ./area.png
-
-# Capture another app's window in the background, even if covered
-inlay capture window --app Safari --out ./safari.png
-
-# Annotate, then export the finished image
-inlay doc add last arrow --from 620,300 --to 805,420 --kind curved
-inlay doc export last --out ./final.png
-
-# Read text straight off the capture
-inlay ocr --doc last
-
-# Print a ready-made skill file for your agent
-inlay describe --skill
-```
 
 ## Links
 
