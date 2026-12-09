@@ -18,6 +18,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private weak var hotkeys: HotkeyCenter?
     private var pane: NSView?
     private static let headerHeight: CGFloat = 96
+    /// The pane scrolls when the window is shorter than it.
+    private let scroll = NSScrollView()
+    private let document = FlippedView()
+    /// The least pane height kept when the user shrinks the window.
+    private static let minPaneHeight: CGFloat = 160
+    /// The pane height the user chose by resizing (nil: fit each pane whole).
+    private var chosenPaneHeight: CGFloat?
 
     static func show(hotkeys: HotkeyCenter) {
         if current == nil { current = SettingsWindowController(hotkeys: hotkeys) }
@@ -27,8 +34,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private init(hotkeys: HotkeyCenter) {
         self.hotkeys = hotkeys
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.titled, .closable, .fullSizeContentView],
-                          backing: .buffered, defer: false)
+        // Resizable in height only: the panes are laid out for their width, so the width is pinned
+        // (see `showPane`) and a shorter window scrolls the pane.
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
+                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         window.title = "Settings"
         window.titlebarAppearsTransparent = true
@@ -54,6 +63,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             tabs.centerXAnchor.constraint(equalTo: header.centerXAnchor),
             tabs.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8),
         ])
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.verticalScrollElasticity = .allowed
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        content.addSubview(scroll, positioned: .below, relativeTo: header)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        ])
         tabs.onChange = { [weak self] i in self?.showPane(i) }
         showPane(0)
         window.center()
@@ -68,19 +94,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         default: AdvancedSettingsPane(settings: settings, clearHistory: Self.clearCaptureHistory)
         }
         p.translatesAutoresizingMaskIntoConstraints = false
-        let content = window.contentView!
-        content.addSubview(p)
+        document.addSubview(p)
         NSLayoutConstraint.activate([
-            p.topAnchor.constraint(equalTo: header.bottomAnchor),
-            p.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            p.topAnchor.constraint(equalTo: document.topAnchor),
+            p.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            p.centerXAnchor.constraint(equalTo: document.centerXAnchor),
         ])
         pane = p
         let size = p.fittingSize
+        let width = max(size.width, 520)
+        // As tall as the pane (or the height the user chose, if shorter), within the screen.
+        let room = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? .greatestFiniteMagnitude
+        let maxPane = max(Self.minPaneHeight, room - Self.headerHeight - 40)
+        let paneHeight = min(size.height, chosenPaneHeight ?? .greatestFiniteMagnitude, maxPane)
+        window.contentMinSize = NSSize(width: width, height: Self.headerHeight + min(Self.minPaneHeight, size.height))
+        window.contentMaxSize = NSSize(width: width, height: Self.headerHeight + size.height)
         var frame = window.frame
-        let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height + Self.headerHeight)).height
+        let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: paneHeight + Self.headerHeight)).height
         frame.origin.y += frame.height - newHeight
-        frame.size = NSSize(width: max(size.width, 520), height: newHeight)
+        frame.size = NSSize(width: width, height: newHeight)
         window.setFrame(frame, display: true)
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// A height the user dragged to sticks for the other tabs (each still no taller than its pane).
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let pane else { return }
+        let paneHeight = window.contentRect(forFrameRect: window.frame).height - Self.headerHeight
+        chosenPaneHeight = paneHeight >= pane.fittingSize.height - 0.5 ? nil : paneHeight
     }
 
     #if SNAPLINE_SELFTEST
@@ -92,6 +134,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         hotkeys?.resumeAll()
         Self.current = nil
+    }
+
+    /// The scroll view's document: top-down, so a short window shows the pane's top first.
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
     }
 
     private final class Background: NSView {
