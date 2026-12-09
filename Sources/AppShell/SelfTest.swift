@@ -340,7 +340,7 @@ extension AppDelegate {
             await capture.warmUp()
             SettingsWindowController.show(hotkeys: hotkeys)
             let dir = Self.buildDir
-            for tab in 0..<3 {
+            for tab in 0..<4 {
                 SettingsWindowController.selectTabForSelfTest(tab)
                 try? await Task.sleep(for: .milliseconds(700))
                 guard let w = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
@@ -348,7 +348,7 @@ extension AppDelegate {
                       let data = try? ImageEncoder.encode(shot, as: .png, downscaleTo1x: false, scale: 1) else { exit(2) }
                 try? data.write(to: dir.appending(path: "settings-\(tab).png"))
             }
-            print("wrote settings-0.png settings-1.png settings-2.png")
+            print("wrote settings-0.png settings-1.png settings-2.png settings-3.png")
             exit(0)
         }
     }

@@ -2,6 +2,7 @@ import AppKit
 import Annotations
 import Editor
 import Imaging
+import Overlay
 
 public enum AreaPresentation: String, Sendable, CaseIterable { case editor, thumbnail }
 public enum CaptureCursor: String, Sendable, CaseIterable { case auto, include, exclude }
@@ -44,6 +45,13 @@ public final class Settings {
 
     public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }
+    /// When the post-capture card closes by itself; hovering the stack pauses it.
+    public var thumbnailAutoClose: ThumbnailAutoClose {
+        get { ThumbnailAutoClose(rawValue: defaults.object(forKey: "thumbnailAutoClose") as? Int ?? 0) ?? .never }
+        set { set(newValue.rawValue, "thumbnailAutoClose") }
+    }
+    /// Play the system's screen-capture sound with each capture.
+    public var captureSound: Bool { get { bool("captureSound", false) } set { set(newValue, "captureSound") } }
     public var saveFormat: SaveFormat { get { raw("saveFormat", .auto) } set { set(newValue.rawValue, "saveFormat") } }
     public var captureCursor: CaptureCursor { get { raw("captureCursor", .exclude) } set { set(newValue.rawValue, "captureCursor") } }
     public var windowBackground: WindowBackground { get { raw("windowBackground", .transparent) } set { set(newValue.rawValue, "windowBackground") } }
@@ -88,6 +96,8 @@ public final class Settings {
         .fullscreen: Hotkey(keyCode: 0x12, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
         .area: Hotkey(keyCode: 0x13, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
         .ocr: Hotkey(keyCode: 0x1F, modifiers: NSEvent.ModifierFlags([.control, .option, .command]).rawValue),
+        // All-in-one: ⇧⌘6 (⇧⌘5 is macOS's own screenshot toolbar).
+        .allInOne: Hotkey(keyCode: 0x16, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
     ]
 
     /// Phase 1 stored hotkeys without recording which actions existed; its OCR slot had no
@@ -129,6 +139,23 @@ public final class Settings {
     static func clampMaxHeight(_ v: Int) -> Int { min(max(v, 1_000), 200_000) }
 
     public var ocrRemoveLineBreaks: Bool { get { bool("ocrRemoveLineBreaks", false) } set { set(newValue, "ocrRemoveLineBreaks") } }
+
+    // MARK: Capture (Settings ▸ Capture)
+
+    /// Window captures keep their shadow (macOS's own, or a drawn one on a padded canvas).
+    public var windowShadow: Bool { get { bool("windowShadow", true) } set { set(newValue, "windowShadow") } }
+    /// Points of space around window captures, 0 (none, as captured) … 100.
+    public var windowPadding: Int {
+        get { Self.clampPadding(defaults.object(forKey: "windowPadding") as? Int ?? 0) }
+        set { set(Self.clampPadding(newValue), "windowPadding") }
+    }
+    static func clampPadding(_ v: Int) -> Int { min(max(v, 0), 100) }
+    /// Leave Finder's desktop icons out of screen and area captures.
+    public var hideDesktopIcons: Bool { get { bool("hideDesktopIcons", false) } set { set(newValue, "hideDesktopIcons") } }
+    /// Lines across the whole screen through the pointer while selecting an area.
+    public var crosshairLines: Bool { get { bool("crosshairLines", false) } set { set(newValue, "crosshairLines") } }
+    /// The mode the all-in-one capture last ended in, which it starts in next time.
+    public var allInOneMode: CaptureMode { get { raw("allInOneMode", .area) } set { set(newValue.rawValue, "allInOneMode") } }
 
     public var lastArea: StoredArea? {
         get { decode("lastArea") }

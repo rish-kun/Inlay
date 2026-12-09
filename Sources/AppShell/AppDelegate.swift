@@ -27,6 +27,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
         coordinator?.hotkeys = hotkeys
+        CaptureOptionsSync.start(settings: settings, capture: capture, overlay: overlay)
         // Files behind copies from runs that ended without handing them over (a crash, say).
         var staleCopies = [SharedPNG.directory]
         #if !SNAPLINE_SELFTEST
@@ -130,6 +131,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .ocr:
             Task { await coordinator?.recognizeText() }
             return
+        case .allInOne:
+            Task { await coordinator?.performAllInOne(triggeredAt: t) }
+            return
         }
         if kind == .activeWindow || kind == .anyWindow { Task { await capture.prefetchShareableContent() } }
         Task { await coordinator?.perform(kind, triggeredAt: t) }
@@ -150,7 +154,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                     clearHistory: { [weak self] in
                                                         self?.coordinator?.clearCaptureHistory()
                                                         Toast.show("Capture history cleared")
-                                                    }))
+                                                    },
+                                                    allInOne: { [weak self] in Task { await self?.coordinator?.performAllInOne() } }))
         }
     }
 

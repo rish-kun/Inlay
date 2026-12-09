@@ -70,7 +70,7 @@ extension AppDelegate {
                          ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970),
                          ("small-arrow", 320, 180), ("small-blur", 320, 180), ("wide-arrow", 2800, 260), ("wide-blur", 2800, 260),
                          ("backdrop-short", 1686, 970), ("blur-more", 1686, 970), ("light-blur-more", 1686, 970), ("select-still", 1686, 970),
-                         ("strip-arrow", 1686, 100)] + Self.round13a + Self.round14f
+                         ("strip-arrow", 1686, 100)] + Self.round13a + Self.round14f + Self.round15
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -81,7 +81,15 @@ extension AppDelegate {
             // `--only toast` (`make uxshots ONLY=toast`): just the toast's shots.
             let args = CommandLine.arguments
             let onlyToasts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "toast" } ?? false
-            for (name, w, h) in onlyToasts ? [] : cases + extra {
+            // `make uxshots ONLY=capture`: just the capture UI's (mode bar, crosshair, size pill, countdown).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "capture" }) ?? false {
+                await snapCapture(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=editor15`: just round 15's editor shots.
+            let onlyEditor15 = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "editor15" } ?? false
+            for (name, w, h) in onlyToasts ? [] : onlyEditor15 ? Self.round15 : cases + extra {
                 let img = Self.round14fImage(name, w, h) ?? Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
@@ -124,6 +132,7 @@ extension AppDelegate {
                 if let tool = tools[name] { editor.currentTool = tool }
                 if Self.round13a.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound13a(name, editor) }
                 if Self.round14f.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound14f(name, editor) }
+                if Self.round15.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound15(name, editor, write: write) }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 if name.hasSuffix("extended") || name == "extended-backdrop" {
@@ -177,7 +186,8 @@ extension AppDelegate {
                     }
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
                     if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name)
-                        || Self.round13aExports.contains(name) || Self.round14f.contains(where: { $0.0 == name }),
+                        || Self.round13aExports.contains(name) || Self.round14f.contains(where: { $0.0 == name })
+                        || Self.round15Exports.contains(name),
                        let out = editor.exportImage() {
                         note("  export-\(name).png \(out.width)x\(out.height)px alpha=\(out.alphaInfo.rawValue)")
                         write(out, "export-\(name).png")
@@ -221,8 +231,13 @@ extension AppDelegate {
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+            if onlyEditor15 {
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             if !onlyToasts { await snapOptionsPanels(scale: scale, note: note, write: write) }
             await snapToasts(on: screen, note: note, write: write)
+            await snapCards(on: screen, note: note, write: write)
             if onlyToasts {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
@@ -273,7 +288,9 @@ extension AppDelegate {
                 guard let thumb = ThumbnailPanel.windowForSelfTest else { continue }
                 let f = thumb.frame
                 let onScreen = vf.contains(f) ? "inside visible frame" : "OUTSIDE visible frame"
-                let pointer = end.map { f.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
+                // The card itself: its window adds a margin for the shadow.
+                let cardRect = ThumbnailPanel.cardFrameForSelfTest ?? f
+                let pointer = end.map { cardRect.insetBy(dx: -4, dy: -4).contains($0) ? " COVERS end point" : " clear of end point" } ?? ""
                 let preview = ThumbnailPanel.previewPixelsForSelfTest.map { "\(Int($0.width))x\(Int($0.height))px" } ?? "-"
                 var tipNote = ""
                 if let tip = ThumbnailPanel.tipWindowForSelfTest, let well = ThumbnailPanel.wellFrameForSelfTest {
@@ -301,6 +318,7 @@ extension AppDelegate {
                 if let o = try? await capture.captureWindow(id: CGWindowID(overlay.windowNumber), ignoreShadow: true, showsCursor: false) { write(o, name) }
                 overlay.close()
             }
+            await snapCapture(on: screen, note: note, write: write)
             // Lane a: capture history (Restore Previous): its cost on the large mock, and its settings.
             await runHistoryBench(note: note)
             await runOutputBench(note: note)

@@ -10,7 +10,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static var clearCaptureHistory: () -> Void = {}
 
     private let window: NSWindow
-    private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .keyboard, title: "Hotkeys"), (icon: .advanced, title: "Advanced")])
+    private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .capture, title: "Capture"), (icon: .keyboard, title: "Hotkeys"),
+                                        (icon: .advanced, title: "Advanced")])
     private let header = Header()
     private let titleLabel = SLLabel("Settings", style: .title)
     private let settings = Settings.shared
@@ -62,7 +63,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         pane?.removeFromSuperview()
         let p: NSView = switch i {
         case 0: GeneralSettingsPane(settings: settings)
-        case 1: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
+        case 1: CaptureSettingsPane(settings: settings)
+        case 2: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
         default: AdvancedSettingsPane(settings: settings, clearHistory: Self.clearCaptureHistory)
         }
         p.translatesAutoresizingMaskIntoConstraints = false
