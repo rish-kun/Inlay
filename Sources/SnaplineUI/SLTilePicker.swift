@@ -110,7 +110,7 @@ public final class SLTilePicker: SLControl {
             if i == selectedIndex {
                 let ring = NSBezierPath(roundedRect: r.insetBy(dx: -1.5, dy: -1.5), xRadius: 7.5, yRadius: 7.5)
                 ring.lineWidth = 3
-                SLTheme.controlAccent.setStroke()
+                SLTheme.accent.setStroke()
                 ring.stroke()
             } else {
                 SLTheme.separator.setStroke()

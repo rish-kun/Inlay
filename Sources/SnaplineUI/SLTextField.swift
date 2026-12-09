@@ -66,7 +66,7 @@ public final class SLTextField: NSView, NSTextFieldDelegate {
         SLTheme.fieldBackground.setFill()
         path.fill()
         if isEditing {
-            SLTheme.controlAccent.withAlphaComponent(0.8).setStroke()
+            SLTheme.accent.withAlphaComponent(0.8).setStroke()
             path.lineWidth = 2
             path.stroke()
         } else {

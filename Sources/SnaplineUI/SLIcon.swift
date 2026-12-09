@@ -11,6 +11,8 @@ public enum SLIcon: CaseIterable, Sendable {
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
     case pixelate, erase, blurText, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
     case more, returnKey
+    /// Settings' Capture tab: a selection's corners round a crosshair.
+    case capture
     /// Status marks for toasts: solid badges with the glyph cut out, and a spinner's arc.
     case statusSuccess, statusInfo, statusWarning, statusError, spinner
 
@@ -145,9 +147,28 @@ public enum SLIcon: CaseIterable, Sendable {
         case .check:
             line([(5, 10.5), (8.5, 14), (15, 6)])
         case .menuBar:
-            line([(3, 7), (3, 3), (7, 3)]); line([(13, 3), (17, 3), (17, 7)])
-            line([(17, 13), (17, 17), (13, 17)]); line([(7, 17), (3, 17), (3, 13)])
-            f.addEllipse(in: CGRect(x: 7.5, y: 7.5, width: 5, height: 5))
+            // The app icon in one colour: four rounded crop corners, the L block, and the small
+            // square in its notch. Laid out in pixels of the 18 pt status item (k = 20/18 grid
+            // units each) so the outer edges land on whole pixels at 1x and 2x.
+            let k: CGFloat = 20 / 18
+            func px(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            let corner = CGMutablePath()
+            for (x, y, dx, dy) in [(1.75, 1.75, 1.0, 1.0), (16.25, 1.75, -1, 1), (16.25, 16.25, -1, -1), (1.75, 16.25, 1, -1)]
+                as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+                corner.move(to: px(x, y + dy * 3.5))
+                corner.addArc(tangent1End: px(x, y), tangent2End: px(x + dx * 3.5, y), radius: 1.2 * k)
+                corner.addLine(to: px(x + dx * 3.5, y))
+            }
+            f.addPath(corner.copy(strokingWithWidth: 1.5 * k, lineCap: .round, lineJoin: .round, miterLimit: 4))
+            // The L: 4…12 px with the quadrant past 8 px cut away; the square sits 2 px clear of it.
+            let corners: [(CGFloat, CGFloat, CGFloat)] = [(12, 4, 1.4), (12, 8, 1.4), (8, 8, 0.8), (8, 12, 1.4), (4, 12, 1.4), (4, 4, 1.4)]
+            f.move(to: px(5.4, 4))
+            for (i, c) in corners.enumerated() {
+                let next = corners[(i + 1) % corners.count]
+                f.addArc(tangent1End: px(c.0, c.1), tangent2End: px(next.0, next.1), radius: c.2 * k)
+            }
+            f.closeSubpath()
+            rrect(10 * k, 10 * k, 4 * k, 4 * k, 1.1 * k, into: f)
         case .ruler:
             // Shottr's ruler: "12" over a bracket with ticks.
             line([(2.5, 11), (2.5, 16.5), (17.5, 16.5), (17.5, 11)])
@@ -279,6 +300,10 @@ public enum SLIcon: CaseIterable, Sendable {
         case .returnKey:
             // "↩": down from the top right, then left to an arrowhead.
             line([(16, 3.5), (16, 12), (4.5, 12)]); line([(8.5, 8), (4.5, 12), (8.5, 16)])
+        case .capture:
+            line([(2.5, 7), (2.5, 2.5), (7, 2.5)]); line([(13, 2.5), (17.5, 2.5), (17.5, 7)])
+            line([(17.5, 13), (17.5, 17.5), (13, 17.5)]); line([(7, 17.5), (2.5, 17.5), (2.5, 13)])
+            line([(10, 6.5), (10, 13.5)]); line([(6.5, 10), (13.5, 10)])
         case .statusSuccess:
             let check = CGMutablePath()
             check.move(to: CGPoint(x: 6.3, y: 10.4)); check.addLine(to: CGPoint(x: 8.8, y: 12.9)); check.addLine(to: CGPoint(x: 13.8, y: 7.2))

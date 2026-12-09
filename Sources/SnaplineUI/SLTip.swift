@@ -58,7 +58,7 @@ public final class SLTip: SLFadeView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 0, alpha: 0.72).setFill()
+        SLTheme.hudBackground.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         let s = (text as NSString).size(withAttributes: Self.attributes)
         (text as NSString).draw(at: NSPoint(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2), withAttributes: Self.attributes)
@@ -74,11 +74,11 @@ public final class SLKeycap: SLFadeView {
     /// The caption comes before the cap (a legend at a right-hand edge, cap outermost).
     public let captionLeads: Bool
     public static let height: CGFloat = 12
-    private static let ink = NSColor(white: 1, alpha: 0.62)
+    private static let ink = SLTheme.hudText.withAlphaComponent(0.62)
     private static let textAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5, weight: .semibold),
                                                                         .foregroundColor: ink]
     private static let captionAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium),
-                                                                           .foregroundColor: NSColor(white: 1, alpha: 0.5)]
+                                                                           .foregroundColor: SLTheme.hudText.withAlphaComponent(0.5)]
     private static let iconSide: CGFloat = 8
     private static let captionGap: CGFloat = 4
     /// The cap's own width, without the caption.
@@ -106,9 +106,9 @@ public final class SLKeycap: SLFadeView {
     public override func draw(_ dirtyRect: NSRect) {
         let capRect = capFrame
         let cap = NSBezierPath(roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
-        NSColor(white: 1, alpha: 0.07).setFill()
+        SLTheme.hudText.withAlphaComponent(0.07).setFill()
         cap.fill()
-        NSColor(white: 1, alpha: 0.26).setStroke()
+        SLTheme.hudText.withAlphaComponent(0.26).setStroke()
         cap.lineWidth = 1
         cap.stroke()
         switch label {

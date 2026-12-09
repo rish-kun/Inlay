@@ -11,14 +11,58 @@ private func hex(_ c: NSColor, _ appearance: NSAppearance.Name) -> String {
     return out
 }
 
-@Test func themeMatchesShottr() {
-    #expect(hex(SLTheme.accent, .aqua) == "#FF0C01")
+// Round 15 (theme, revision 1): neutral greys with a barely perceptible warmth, the system accent
+// for selection, the icon's green as a brand touch, and errors split from Shottr's red.
+@Test func themePalette() {
     #expect(hex(SLTheme.label, .aqua) == "#282828" && hex(SLTheme.label, .darkAqua) == "#E6E6E6")
-    #expect(hex(SLTheme.info, .aqua) == "#747474" && hex(SLTheme.info, .darkAqua) == "#A2A2A2")
-    // Measured from Shottr's dark editor and preferences windows.
-    #expect(hex(SLTheme.barBackground, .darkAqua) == "#323236" && hex(SLTheme.windowBackground, .darkAqua) == "#29292C")
-    #expect(hex(SLTheme.toolSelected, .darkAqua) == "#4C4C4F")
+    #expect(hex(SLTheme.info, .aqua) == "#6B6B6B" && hex(SLTheme.info, .darkAqua) == "#AAAAAA")
+    #expect(hex(SLTheme.windowBackground, .aqua) == "#F6F5F3" && hex(SLTheme.windowBackground, .darkAqua) == "#2A2A29")
+    #expect(hex(SLTheme.barBackground, .aqua) == "#EDECEA" && hex(SLTheme.barBackground, .darkAqua) == "#333332")
+    #expect(hex(SLTheme.surfaceRaised, .aqua) == "#FCFCFA" && hex(SLTheme.surfaceRaised, .darkAqua) == "#2F2F2E")
+    #expect(hex(SLTheme.toastBackground, .darkAqua) == hex(SLTheme.surfaceRaised, .darkAqua))
+    #expect(hex(SLTheme.toolSelected, .darkAqua) == "#4C4C4B")
+    #expect(hex(SLTheme.brand, .aqua) == "#3B6B42" && hex(SLTheme.brand, .darkAqua) == "#4E8A58")
+    #expect(hex(SLTheme.statusError, .aqua) == "#B93827" && hex(SLTheme.statusError, .darkAqua) == "#F27A6A")
     #expect(SLTheme.controlHeight == 24 && SLTheme.segmentWidth == 30)
+}
+
+/// Warm, never paper: a surface's red and blue channels differ by a few levels at most.
+@Test func surfacesStayNeutral() {
+    let surfaces = [SLTheme.windowBackground, SLTheme.barBackground, SLTheme.surfaceRaised, SLTheme.fieldBackground,
+                    SLTheme.canvasBackground, SLTheme.thumbnailBackground]
+    for c in surfaces {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                let s = c.usingColorSpace(.sRGB)!
+                #expect(abs(s.redComponent - s.blueComponent) * 255 <= 3.5, "\(hex(c, appearance)) in \(appearance.rawValue)")
+            }
+        }
+    }
+}
+
+/// Selection follows the user's system accent; errors no longer share a colour with it.
+@Test func selectionUsesTheSystemAccentAndErrorsTheirOwnRed() {
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        #expect(hex(SLTheme.accent, appearance) == hex(.controlAccentColor, appearance))
+        #expect(hex(SLTheme.accentOnImage, appearance) == hex(.controlAccentColor, appearance))
+        #expect(hex(SLTheme.statusError, appearance) != hex(SLTheme.accent, appearance))
+        #expect(hex(SLTheme.statusError, appearance) != "#FF0C01")
+    }
+}
+
+/// Status marks read at 3:1 on the toast; error text and green brand ink at 4.5:1 on every chrome surface.
+@Test func statusAndBrandColoursHaveContrast() {
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        for mark in [SLTheme.statusSuccess, SLTheme.statusWarning, SLTheme.statusError, SLTheme.brand] {
+            #expect(contrast(mark, over: SLTheme.surfaceRaised, appearance) >= 3, "\(hex(mark, appearance)) \(appearance.rawValue)")
+        }
+        for bg in [SLTheme.windowBackground, SLTheme.barBackground, SLTheme.surfaceRaised] {
+            #expect(contrast(SLTheme.statusError, over: bg, appearance) >= 4.5, "error text, \(appearance.rawValue)")
+            #expect(contrast(SLTheme.brandInk, over: bg, appearance) >= 4.5, "brand ink, \(appearance.rawValue)")
+            #expect(contrast(SLTheme.info, over: bg, appearance) >= 4.5, "info, \(appearance.rawValue)")
+            #expect(contrast(SLTheme.label, over: bg, appearance) >= 7, "label, \(appearance.rawValue)")
+        }
+    }
 }
 
 @Test func everyIconHasAPathInsideItsRect() {

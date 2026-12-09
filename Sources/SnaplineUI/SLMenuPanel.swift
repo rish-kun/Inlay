@@ -192,9 +192,9 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
                 let highlighted = highlightedRow == i
                 if highlighted {
                     SLTheme.accent.setFill()
-                    NSBezierPath(roundedRect: f.insetBy(dx: 2, dy: 1), xRadius: 4, yRadius: 4).fill()
+                    NSBezierPath(roundedRect: f.insetBy(dx: 2, dy: 1), xRadius: 5, yRadius: 5).fill()
                 }
-                let color: NSColor = highlighted ? .white : SLTheme.label
+                let color: NSColor = highlighted ? SLTheme.onAccent : SLTheme.label
                 if checked == true {
                     SLIcon.check.draw(in: CGRect(x: 8, y: f.midY - 6, width: 12, height: 12), color: color, context: ctx)
                 }
@@ -206,7 +206,7 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
                 let ts = (title as NSString).size(withAttributes: attrs)
                 (title as NSString).draw(at: NSPoint(x: titleX, y: f.midY - ts.height / 2), withAttributes: attrs)
                 if let shortcut {
-                    let sAttrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: highlighted ? NSColor(white: 1, alpha: 0.8) : SLTheme.info]
+                    let sAttrs: [NSAttributedString.Key: Any] = [.font: SLTheme.bodyFont, .foregroundColor: highlighted ? SLTheme.onAccent.withAlphaComponent(0.8) : SLTheme.info]
                     let ss = (shortcut as NSString).size(withAttributes: sAttrs)
                     (shortcut as NSString).draw(at: NSPoint(x: f.maxX - ss.width - 12, y: f.midY - ss.height / 2), withAttributes: sAttrs)
                 }

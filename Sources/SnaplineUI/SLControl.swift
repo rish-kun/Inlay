@@ -71,10 +71,10 @@ open class SLControl: NSView {
     /// it draws a focus ring (`drawKeyFocusRing`).
     public var showsKeyFocus = false { didSet { needsDisplay = true } }
 
-    /// Strokes the system focus ring around `path` while `showsKeyFocus`.
+    /// Strokes the focus ring around `path` while `showsKeyFocus`.
     public func drawKeyFocusRing(_ path: NSBezierPath) {
         guard showsKeyFocus else { return }
-        NSColor.keyboardFocusIndicatorColor.setStroke()
+        SLTheme.focusRing.setStroke()
         let ring = path.copy() as! NSBezierPath
         ring.lineWidth = 2.5
         ring.stroke()

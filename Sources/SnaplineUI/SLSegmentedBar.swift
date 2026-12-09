@@ -159,8 +159,45 @@ public final class SLSegmentedBar: SLControl {
 
     private func setHover(_ i: Int?) {
         guard i != hoverIndex else { return }
+        if fadesHover { fadeHover(from: hoverIndex) }
         hoverIndex = i
         needsDisplay = true
+    }
+
+    // MARK: Hover fade
+
+    /// Hover backings fade in and out over a moment instead of switching (the editor's toolbar).
+    /// Only while one fades does anything run; never under Reduce Motion.
+    public var fadesHover = false
+    /// Each fading segment's hover backing, 0…1; absent: at rest (full while hovered, none otherwise).
+    private var hoverLevel: [Int: CGFloat] = [:]
+    private var hoverTimer: Timer?
+    private var hoverTick = CACurrentMediaTime()
+    public static let hoverFadeDuration: CFTimeInterval = 0.12
+
+    private func fadeHover(from old: Int?) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { hoverLevel = [:]; return }
+        if let old, hoverLevel[old] == nil { hoverLevel[old] = 1 }
+        hoverTick = CACurrentMediaTime()
+        guard hoverTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.stepHoverFade() } }
+        RunLoop.main.add(t, forMode: .common)
+        hoverTimer = t
+        stepHoverFade()
+    }
+
+    private func stepHoverFade() {
+        let now = CACurrentMediaTime(), step = CGFloat((now - hoverTick) / Self.hoverFadeDuration)
+        hoverTick = now
+        // The segment under the pointer rises from wherever it was; the others sink.
+        if let h = hoverIndex, hoverLevel[h] == nil { hoverLevel[h] = 0 }
+        for (i, v) in hoverLevel {
+            let target: CGFloat = i == hoverIndex ? 1 : 0
+            let next = target > v ? min(target, v + step) : max(target, v - step)
+            hoverLevel[i] = next == target ? nil : next
+        }
+        needsDisplay = true
+        if hoverLevel.isEmpty { hoverTimer?.invalidate(); hoverTimer = nil }
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -183,14 +220,24 @@ public final class SLSegmentedBar: SLControl {
         for i in items.indices {
             let rect = rect(forItem: i)
             let selected = mode == .selectOne && selectedIndex == i
-            if let fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && hoverIndex == i) {
+            let level = hoverLevel[i] ?? (hoverIndex == i ? 1 : 0)
+            if var fill = backing(selected: selected, pressed: enabled && pressedIndex == i, hovered: enabled && level > 0) {
+                if !selected, pressedIndex != i, level < 1 { fill = fill.withAlphaComponent(fill.alphaComponent * level) }
                 let chip = look == .toolbar
                     ? CGRect(x: rect.midX - chipSide / 2, y: rect.midY - chipSide / 2, width: chipSide, height: chipSide)
                     : rect.insetBy(dx: 1, dy: 1)
                 let radius = look == .toolbar ? 7 : SLTheme.cornerRadius - 1
                 // A disabled bar's chip dims with its content.
-                (enabled ? fill : fill.withAlphaComponent(fill.alphaComponent * 0.4)).setFill()
-                NSBezierPath(roundedRect: chip, xRadius: radius, yRadius: radius).fill()
+                let tint = enabled ? fill : fill.withAlphaComponent(fill.alphaComponent * 0.4)
+                let shape = NSBezierPath(roundedRect: chip, xRadius: radius, yRadius: radius)
+                if selected, look == .grouped {
+                    // The chosen segment is a raised accent tile; pressed, it sits down (no shadow or
+                    // highlight). The bar has a point of room below its chip, so the shadow is halved.
+                    SLTheme.drawRaisedTile(shape, fill: tint, compact: true, flat: enabled && pressedIndex == i)
+                } else {
+                    tint.setFill()
+                    shape.fill()
+                }
             }
             // A grouped bar's lines stop short of the selected chip, as Shottr's do.
             let divided = look == .grouped ? !(mode == .selectOne && (selectedIndex == i || selectedIndex == i - 1)) : showsDividers
@@ -200,7 +247,7 @@ public final class SLSegmentedBar: SLControl {
                 NSRect(x: rect.minX - 0.5, y: rect.midY - h / 2, width: 1, height: h).fill()
             }
             let onAccent = selected && look == .grouped
-            let color = (onAccent ? NSColor.white : SLTheme.label).withAlphaComponent(enabled ? 1 : onAccent ? 0.6 : 0.3)
+            let color = (onAccent ? SLTheme.onAccent : SLTheme.label).withAlphaComponent(enabled ? 1 : onAccent ? 0.6 : 0.3)
             if titled, let title = items[i].title {
                 var attributes = titleAttributes
                 attributes[.foregroundColor] = color
@@ -259,7 +306,8 @@ public final class SLSegmentedBar: SLControl {
     }
 
     private func backing(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor? {
-        if selected { return look == .toolbar ? SLTheme.toolSelected : SLTheme.controlAccent }
+        if selected, look == .toolbar { return SLTheme.toolSelected }
+        if selected { return pressed ? SLTheme.accentPressed : hovered ? SLTheme.accentHover : SLTheme.accent }
         if pressed { return SLTheme.controlPressed }
         if hovered { return SLTheme.controlHover }
         return nil

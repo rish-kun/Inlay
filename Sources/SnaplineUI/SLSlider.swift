@@ -74,12 +74,12 @@ public final class SLSlider: SLControl {
         SLTheme.sliderTrack.setFill()
         NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
         let knobX = knob / 2 + fraction * travel
-        (isEnabled ? SLTheme.controlAccent : SLTheme.info).setFill()
+        (isEnabled ? SLTheme.accent : SLTheme.info).setFill()
         NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY, width: knobX - track.minX, height: 4), xRadius: 2, yRadius: 2).fill()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 2, color: SLTheme.selectionShadow.cgColor)
-        NSColor.white.setFill()
+        SLTheme.sliderKnob.setFill()
         let knobRect = CGRect(x: knobX - knob / 2, y: midY - knob / 2, width: knob, height: knob)
         NSBezierPath(ovalIn: knobRect).fill()
         ctx.restoreGState()

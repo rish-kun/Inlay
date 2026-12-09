@@ -84,6 +84,15 @@ public final class SLPopover {
         let anchorOnScreen = parent.convertToScreen(anchor.convert(anchorRect, to: nil))
         p.setFrameOrigin(Self.origin(size: frameSize, anchor: anchorOnScreen, edge: edge, parent: parent.frame, visible: parent.screen?.visibleFrame))
         parent.addChildWindow(p, ordered: .above)
+        // Fades in, as the toast does (at once under Reduce Motion).
+        if !SLFloatingSurface.reduceMotion() {
+            p.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = SLFloatingSurface.fadeInDuration
+                ctx.timingFunction = SLFloatingSurface.easeOut
+                p.animator().alphaValue = 1
+            }
+        }
         p.orderFront(nil)
         let takesKeyboard = !parentTakesKey && !isAppActive()
         if takesKeyboard { p.makeKey() }
@@ -156,14 +165,16 @@ private final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// The toast's surface (`SLFloatingSurface`): its fill, a one-pixel hairline, 10 pt corners.
 private final class PopoverChrome: NSView {
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        SLTheme.popoverBackground.setFill()
+        let hairline = SLFloatingSurface.hairline(for: self)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: hairline / 2, dy: hairline / 2), xRadius: 10, yRadius: 10)
+        SLTheme.toastBackground.setFill()
         path.fill()
-        SLTheme.separator.setStroke()
-        path.lineWidth = 1
+        (SLFloatingSurface.increaseContrast() ? SLFloatingSurface.contrastBorder : SLTheme.toastBorder).setStroke()
+        path.lineWidth = hairline
         path.stroke()
     }
 }

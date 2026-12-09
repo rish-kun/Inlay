@@ -64,9 +64,10 @@ public final class SLTabBar: SLControl {
                 SLTheme.tabSelected.setFill()
                 NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
             }
-            let color = selected ? SLTheme.controlAccent : SLTheme.tabInactive
+            // The icon carries the accent; the title stays in `label` so it reads on the dark backing too.
+            let color = selected ? SLTheme.accentInk : SLTheme.tabInactive
             item.icon.draw(in: CGRect(x: r.midX - 13, y: r.maxY - 31, width: 26, height: 26), color: color, context: ctx)
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: color]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: selected ? SLTheme.label : color]
             let s = (item.title as NSString).size(withAttributes: attrs)
             (item.title as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.minY + 7), withAttributes: attrs)
         }

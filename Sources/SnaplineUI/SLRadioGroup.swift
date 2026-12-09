@@ -102,9 +102,9 @@ public final class SLRadioGroup: SLControl {
             let r = CGRect(x: f.minX, y: ((bounds.height - b) / 2).rounded(), width: b, height: b)
             let circle = NSBezierPath(ovalIn: r)
             if i == selectedIndex {
-                SLTheme.controlAccent.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
+                SLTheme.accent.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
                 circle.fill()
-                NSColor.white.setFill()
+                SLTheme.onAccent.setFill()
                 NSBezierPath(ovalIn: r.insetBy(dx: 5, dy: 5)).fill()
             } else {
                 (pressedIndex == i ? SLTheme.controlPressed : SLTheme.toggleOff).setFill()

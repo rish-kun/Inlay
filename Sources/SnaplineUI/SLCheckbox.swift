@@ -36,7 +36,7 @@ public final class SLCheckbox: SLControl {
         let r = CGRect(x: 0, y: ((bounds.height - b) / 2).rounded(), width: b, height: b)
         let path = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
         if isOn {
-            SLTheme.controlAccent.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
+            SLTheme.accent.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
             path.fill()
             if let ctx = NSGraphicsContext.current?.cgContext {
                 ctx.saveGState()
@@ -48,7 +48,7 @@ public final class SLCheckbox: SLControl {
                 ctx.setLineWidth(2)
                 ctx.setLineCap(.round)
                 ctx.setLineJoin(.round)
-                ctx.setStrokeColor(NSColor.white.cgColor)
+                ctx.setStrokeColor(SLTheme.onAccent.cgColor)
                 ctx.strokePath()
                 ctx.restoreGState()
             }
@@ -76,10 +76,9 @@ enum SLToggleDrawing {
         control.isPressed ? SLTheme.controlPressed : SLTheme.toggleOff
     }
 
-    /// Light mode draws a hairline around unchecked boxes; dark mode relies on the fill.
+    /// The outline of an unchecked box or radio, in both appearances.
     @MainActor static func strokeOff(_ path: NSBezierPath) {
-        guard NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .aqua else { return }
-        NSColor(white: 0, alpha: 0.22).setStroke()
+        SLTheme.edge(SLTheme.toggleEdge).setStroke()
         path.lineWidth = 1
         path.stroke()
     }

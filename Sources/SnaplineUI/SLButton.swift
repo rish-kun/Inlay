@@ -1,7 +1,7 @@
 import AppKit
 
-/// A text button. `.primary` is filled with the accent colour; `.secondary` is a quiet fill, edged
-/// with a hairline in light mode as fields are (its fill is as white as the panels it sits on).
+/// A text button. `.primary` is a raised accent tile; `.secondary` is a field-coloured fill, edged
+/// with a hairline in light mode as fields are.
 public final class SLButton: SLControl {
     public enum Style: Sendable { case primary, secondary }
     public var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
@@ -19,7 +19,7 @@ public final class SLButton: SLControl {
     public override func accessibilityLabel() -> String? { title }
 
     private var attrs: [NSAttributedString.Key: Any] {
-        let color: NSColor = style == .primary ? .white : SLTheme.label
+        let color: NSColor = style == .primary ? SLTheme.onAccent : SLTheme.label
         return [.font: NSFont.systemFont(ofSize: 13, weight: .regular), .foregroundColor: color.withAlphaComponent(isEnabled ? 1 : 0.45)]
     }
 
@@ -31,16 +31,16 @@ public final class SLButton: SLControl {
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: SLTheme.cornerRadius, yRadius: SLTheme.cornerRadius)
         if style == .primary {
-            var fill = SLTheme.controlAccent
-            if isPressed { fill = fill.blended(withFraction: 0.2, of: .black) ?? fill }
-            else if isHovered { fill = fill.blended(withFraction: 0.1, of: .white) ?? fill }
-            fill.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
+            let pressed = isEnabled && isPressed
+            let fill = pressed ? SLTheme.accentPressed : isEnabled && isHovered ? SLTheme.accentHover : SLTheme.accent
+            // Half a point of room below the shape: the tile's shadow is halved; pressed, it sits down.
+            SLTheme.drawRaisedTile(path, fill: fill.withAlphaComponent(isEnabled ? 1 : 0.4), compact: true, flat: pressed)
         } else {
             SLTheme.fieldBackground.setFill()
             path.fill()
             (stateFill() ?? .clear).setFill()
+            path.fill()
         }
-        path.fill()
         if style == .secondary { SLFieldDrawing.strokeLight(path) }
         drawKeyFocusRing(path)
         let s = (title as NSString).size(withAttributes: attrs)

@@ -2,10 +2,9 @@ import AppKit
 
 /// Shared look for field-like controls.
 enum SLFieldDrawing {
-    /// Light mode outlines fields with a hairline; dark mode relies on the fill.
+    /// Fields are edged with a warm hairline (`fieldEdge`: clear in dark mode, which relies on the fill).
     @MainActor static func strokeLight(_ path: NSBezierPath) {
-        guard NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .aqua else { return }
-        NSColor(white: 0, alpha: 0.14).setStroke()
+        SLTheme.edge(SLTheme.fieldEdge).setStroke()
         path.lineWidth = 1
         path.stroke()
     }
