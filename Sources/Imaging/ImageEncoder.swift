@@ -104,7 +104,7 @@ public enum ImageEncoder {
 }
 
 /// One PNG encode of an image, shared by everything that wants it (Copy, Save, Restore Previous,
-/// pastes): made on first use, into a file in Snapline's own Caches folder that goes when the last
+/// pastes): made on first use, into a file in Inlay's own Caches folder that goes when the last
 /// user lets go (or at quit, see `discard`). Whoever asks while it's being made waits for it, and
 /// lends the encoder their priority. The image (or whatever `render` holds to make it) is let go
 /// once encoded. A paste never encodes on its own thread: see `pngData(waitingAtMost:)`.
@@ -174,7 +174,7 @@ public final class SharedPNG: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: url) }
 
-    /// At launch: deletes the files (and half-written ones) that Snapline processes no longer
+    /// At launch: deletes the files (and half-written ones) that Inlay processes no longer
     /// running left in `folders`. A running one's (the self-test app beside the real one, say) may
     /// still back a paste, so they stay. Files named without a process id (from versions before
     /// the Clipboard folder) always go.

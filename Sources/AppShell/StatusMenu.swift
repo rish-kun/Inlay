@@ -30,7 +30,7 @@ final class StatusMenu {
         let image = SLIcon.menuBar.image(pointSize: 18, color: .black)
         image.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = "Snapline"
+        item.button?.toolTip = "Inlay"
         item.button?.target = self
         item.button?.action = #selector(toggle)
     }
@@ -80,7 +80,7 @@ final class StatusMenu {
                 let on = !settings.launchAtLogin
                 if LoginItem.set(on) { settings.launchAtLogin = on }
             },
-            .item(title: "Quit Snapline", shortcut: "⌘Q", checked: nil) { NSApp.terminate(nil) },
+            .item(title: "Quit Inlay", shortcut: "⌘Q", checked: nil) { NSApp.terminate(nil) },
         ])
         menu.onActivate = { [weak self] in self?.popover.close() }
         popover.show(content: menu, relativeTo: button, edge: .below)

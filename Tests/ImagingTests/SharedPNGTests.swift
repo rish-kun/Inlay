@@ -15,7 +15,7 @@ private func size(_ data: Data?) -> Int? {
     let onMain = Mutex<Bool?>(nil)
     let png = SharedPNG { onMain.withLock { $0 = Thread.isMainThread }; return TestImages.flatUI(width: 120, height: 80) }
     #expect(size(png.pngData(waitingAtMost: 5)) == 120 && onMain.withLock { $0 } == false)
-    // In Snapline's own Caches folder (out of reach of the system's temporary-file cleanup), named for this process.
+    // In Inlay's own Caches folder (out of reach of the system's temporary-file cleanup), named for this process.
     let file = try #require(png.file())
     #expect(file.deletingLastPathComponent().path == SharedPNG.directory.path && file.lastPathComponent.hasPrefix("snapline-\(getpid())-"))
     // A stuck render: the paste gets nothing after its wait, and the encode carries on.
@@ -34,7 +34,7 @@ private func size(_ data: Data?) -> Int? {
     #expect(!FileManager.default.fileExists(atPath: file.path) && png.file() == nil && png.pngData(waitingAtMost: 1) == nil)
 }
 
-/// The launch sweep: files of Snapline processes that have gone (and those named before process
+/// The launch sweep: files of Inlay processes that have gone (and those named before process
 /// ids were) go; a running process's, and anything else, stay.
 @Test func theLaunchSweepLeavesRunningProcessesFiles() throws {
     let fm = FileManager.default

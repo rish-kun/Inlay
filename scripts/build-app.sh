@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# Assemble and sign Snapline.app on the internal disk (the repo lives on exFAT).
+# Assemble and sign Inlay.app on the internal disk (the repo lives on exFAT).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-B="${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}"
-# SELFTEST=1 builds a separate Snapline-selftest.app with the self-test hooks compiled in.
+# INLAY_BUILD_DIR or SNAPLINE_BUILD_DIR (the name from before the rename) overrides it; the default
+# keeps the old folder name so existing builds are reused.
+B="${INLAY_BUILD_DIR:-${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}}"
+# SELFTEST=1 builds a separate Inlay-selftest.app with the self-test hooks compiled in.
 # Same bundle ID and signing identity, so it shares the screen-recording grant; the
 # normal app never contains the hooks.
 if [[ "${SELFTEST:-0}" == "1" ]]; then
-  SCRATCH="$B/spm-selftest"; APPNAME="Snapline-selftest.app"; EXTRA=(-Xswiftc -DSNAPLINE_SELFTEST)
+  SCRATCH="$B/spm-selftest"; APPNAME="Inlay-selftest.app"; EXTRA=(-Xswiftc -DSNAPLINE_SELFTEST)
 else
-  SCRATCH="$B/spm"; APPNAME="Snapline.app"; EXTRA=()
+  SCRATCH="$B/spm"; APPNAME="Inlay.app"; EXTRA=()
 fi
 FLAGS=(-c release --scratch-path "$SCRATCH" -Xswiftc -Osize -Xlinker -dead_strip "${EXTRA[@]}")
 swift build "${FLAGS[@]}"
 BIN=$(swift build "${FLAGS[@]}" --show-bin-path)   # build-system layout differs between swiftbuild and native
 APP="$B/$APPNAME"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
-cp -X "$BIN/Snapline" "$APP/Contents/MacOS/Snapline"
+cp -X "$BIN/Inlay" "$APP/Contents/MacOS/Inlay"
 cp -X Support/Info.plist "$APP/Contents/Info.plist"
 # App icon: compile the Icon Composer source (Liquid Glass on macOS 26, plus an .icns).
 # Copied off exFAT first so actool never sees ._ files.
@@ -26,8 +28,11 @@ xcrun actool "$ICON/AppIcon.icon" --compile "$ICON/out" --app-icon AppIcon --pla
   --minimum-deployment-target 26.0 --target-device mac --output-partial-info-plist "$ICON/partial.plist" \
   --errors --warnings > /dev/null
 cp -X "$ICON/out/Assets.car" "$ICON/out/AppIcon.icns" "$APP/Contents/Resources/"
-strip -x "$APP/Contents/MacOS/Snapline"
+strip -x "$APP/Contents/MacOS/Inlay"
 xattr -cr "$APP"
+# The app was called Snapline. Its bundle identifier and signing identity keep that name on purpose:
+# Screen Recording and Accessibility grants (TCC), settings, Caches, capture history and the login
+# item are all tied to them, so renaming them would make everyone grant permissions again.
 codesign --force --sign "Snapline Dev" --identifier dev.snapline.Snapline "$APP"
 codesign --verify --strict "$APP"
 du -sh "$APP"

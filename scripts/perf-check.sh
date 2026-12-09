@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Checks Snapline against the spec's efficiency budgets (spec §5) and prints PASS/FAIL lines.
-# Usage: scripts/perf-check.sh [path/to/Snapline.app]   (default: the build in the cache dir)
+# Checks Inlay against the spec's efficiency budgets (spec §5) and prints PASS/FAIL lines.
+# Usage: scripts/perf-check.sh [path/to/Inlay.app]   (default: the build in the cache dir)
 set -uo pipefail
-B="${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}"
-APP="${1:-$B/Snapline.app}"
+B="${INLAY_BUILD_DIR:-${SNAPLINE_BUILD_DIR:-$HOME/Library/Caches/Snapline-build}}"
+APP="${1:-$B/Inlay.app}"
 fail=0
 report() { # name value limit unit (value <= limit passes)
   if awk "BEGIN { exit !($2 <= $3) }"; then echo "PASS  $1: $2 $4 (limit $3)"; else echo "FAIL  $1: $2 $4 (limit $3)"; fail=1; fi
 }
 
 # Measure this exact build, never another running copy (e.g. a long-lived installed one).
-exe="$APP/Contents/MacOS/Snapline"
+exe="$APP/Contents/MacOS/Inlay"
 pid=$(pgrep -f "^$exe" | head -1)
 started=0
 if [[ -z "$pid" ]]; then open -n "$APP"; sleep 6; pid=$(pgrep -f "^$exe" | head -1); started=1; else sleep 5; fi

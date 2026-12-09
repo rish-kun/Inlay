@@ -30,7 +30,7 @@ final class HotkeysSettingsPane: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Assigns (or clears, with nil) a hotkey. Duplicates within Snapline are refused.
+    /// Assigns (or clears, with nil) a hotkey. Duplicates within Inlay are refused.
     @discardableResult
     func assign(_ hk: Hotkey?, to action: HotkeyAction) -> HotkeyError? {
         if let hk, settings.hotkeys.contains(where: { $0.key != action && $0.value == hk }) {
@@ -86,7 +86,7 @@ final class HotkeysSettingsPane: NSView {
         for i in 0..<grid.numberOfRows { grid.row(at: i).yPlacement = .center }
         let note1 = SLLabel("To use ⌘⇧3 / ⌘⇧4, first turn them off in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.", style: .small)
         note1.maxWidth = 456
-        let note2 = SLLabel("macOS can't tell Snapline when another app uses the same shortcut. If a shortcut does nothing, check other screenshot apps.", style: .small)
+        let note2 = SLLabel("macOS can't tell Inlay when another app uses the same shortcut. If a shortcut does nothing, check other screenshot apps.", style: .small)
         note2.maxWidth = 456
         let notes = NSStackView(views: [note1, note2])
         notes.orientation = .vertical

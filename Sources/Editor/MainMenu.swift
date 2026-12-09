@@ -6,12 +6,12 @@ import AppKit
 public enum MainMenu {
     public static func install() {
         let main = NSMenu()
-        main.addItem(submenu("Snapline", [
-            item("About Snapline", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+        main.addItem(submenu("Inlay", [
+            item("About Inlay", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("Settings…", Selector(("showSettings:")), ","),
             .separator(),
-            item("Quit Snapline", #selector(NSApplication.terminate(_:)), "q"),
+            item("Quit Inlay", #selector(NSApplication.terminate(_:)), "q"),
         ]))
         main.addItem(submenu("File", [
             item("Copy Image", #selector(EditorWindowController.copyImage(_:)), "c", [.command, .shift]),

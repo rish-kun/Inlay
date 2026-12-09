@@ -26,7 +26,7 @@ public struct EditorActions {
 
     public init(copy: @escaping @MainActor (SharedPNG) -> Task<Bool, Never>?, save: @escaping @MainActor (CGImage) -> Void,
                 saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
-                fileName: @escaping @MainActor () -> String = { "Snapline" },
+                fileName: @escaping @MainActor () -> String = { "Inlay" },
                 addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
                 backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in },
                 recognizeText: @escaping @MainActor (CGImage) -> Void = { _ in },

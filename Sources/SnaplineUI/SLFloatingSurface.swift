@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// The look and motion of Snapline's floating surfaces, first made for the toast: one rounded
+/// The look and motion of Inlay's floating surfaces, first made for the toast: one rounded
 /// surface (continuous corners, a 1-px hairline, colours for light and dark) over two shadows — a
 /// soft ambient one around it and a tight contact one under it — that move with it. It appears by
 /// rising, growing and fading in, leaves by sinking and fading out, changes size in place (the

@@ -1,4 +1,4 @@
-# Agent instructions for Snapline
+# Agent instructions for Inlay
 
 ## Code review
 

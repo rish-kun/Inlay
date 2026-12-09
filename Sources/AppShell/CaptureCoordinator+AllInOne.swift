@@ -86,7 +86,7 @@ extension CaptureCoordinator {
         return await CountdownHUD.run(seconds: seconds, hotkeys: hotkeys, on: screen)
     }
 
-    /// A scrolling capture of `region` (global CG points): Snapline scrolls when it may (Accessibility),
+    /// A scrolling capture of `region` (global CG points): Inlay scrolls when it may (Accessibility),
     /// otherwise the user does. Esc cancels, Return finishes.
     private func scroll(_ region: CGRect, on d: DisplayInfo) async {
         let mode: ScrollMode = AccessibilityPrompt.isTrusted ? .auto(.down) : .manual

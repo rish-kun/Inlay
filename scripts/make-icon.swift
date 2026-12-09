@@ -1,4 +1,4 @@
-// Draws Snapline's app icon: `swift scripts/make-icon.swift` from the repo root.
+// Draws Inlay's app icon: `swift scripts/make-icon.swift` from the repo root.
 // Writes the Icon Composer document Support/AppIcon.icon (icon.json plus a light and a dark
 // SVG per layer in Assets/) and renders the light icon to docs/icon.png with Xcode's ictool.
 // build-app.sh compiles the .icon with actool (Liquid Glass on macOS 26, plus an .icns).

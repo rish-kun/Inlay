@@ -302,7 +302,7 @@ private final class KeylessWindow: NSWindow {
     let menu = SLMenuPanel(rows: [.item(title: "A", shortcut: nil, checked: nil) {}, .item(title: "B", shortcut: nil, checked: nil) {}])
     popover.show(content: menu, relativeTo: button)
     #expect(popover.isShown && popover.installedHooks == 4)
-    // Snapline active (an editor is key): ↓ and Esc are the menu's, so Esc never reaches the editor's Copy.
+    // Inlay active (an editor is key): ↓ and Esc are the menu's, so Esc never reaches the editor's Copy.
     #expect(popover.keyDown(key(125)) == nil && menu.highlightedRow == 0)
     // The editor's own popover still leaves keys alone while its window isn't key.
     let editorPopover = SLPopover()
@@ -316,7 +316,7 @@ private final class KeylessWindow: NSWindow {
     #expect(popover.keyDown(key(125)) != nil && menu.highlightedRow == 0)
     active = true
     #expect(popover.keyDown(key(53)) == nil && !popover.isShown && popover.installedHooks == 0)
-    // Shown again, Snapline stopping being active closes it.
+    // Shown again, Inlay stopping being active closes it.
     popover.show(content: menu, relativeTo: button)
     NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
     #expect(!popover.isShown && popover.installedHooks == 0)
@@ -341,7 +341,7 @@ private final class KeylessWindow: NSWindow {
                                   .item(title: "B", shortcut: nil, checked: nil) { fired.append("b") }])
     menu.onActivate = { popover.close() }
     popover.show(content: menu, relativeTo: button)
-    // Its own panel takes the keyboard, as a menu does, without activating Snapline; that panel
+    // Its own panel takes the keyboard, as a menu does, without activating Inlay; that panel
     // resigning key is one more way for it to close.
     let panel = popover.window!
     #expect(panel.canBecomeKey && panel.isKeyWindow && popover.installedHooks == 5)
@@ -358,7 +358,7 @@ private final class KeylessWindow: NSWindow {
 
 @Test @MainActor func dropdownListTakesArrowsReturnAndEscThroughItsPopover() {
     _ = NSApplication.shared
-    // A parent that can't be key, with Snapline active, so the popover takes keys without a key window.
+    // A parent that can't be key, with Inlay active, so the popover takes keys without a key window.
     let window = KeylessWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     let d = SLDropdown(options: ["PNG", "JPEG", "HEIC"], selected: 1)

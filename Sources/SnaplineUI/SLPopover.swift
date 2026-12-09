@@ -8,15 +8,15 @@ public protocol SLPopoverKeyHandling: AnyObject {
     func popoverKeyDown(_ event: NSEvent) -> Bool
 }
 
-/// A lightweight popover: a borderless child panel with Snapline's rounded chrome.
+/// A lightweight popover: a borderless child panel with Inlay's rounded chrome.
 /// Outside-click and key monitors exist only while it's shown (nothing runs when idle); they
 /// go when it closes, when its parent window closes or stops being key, or when the popover
 /// itself is freed. It takes keys only while its parent window (or its own panel) is key.
 ///
 /// A parent that can never be key (the menu-bar item's window) has nothing to scope keys to:
-/// then the popover takes keys while Snapline is active, and closes when Snapline stops being
+/// then the popover takes keys while Inlay is active, and closes when Inlay stops being
 /// active. Opened while another app is active, its panel takes the keyboard itself, as a menu
-/// does, without activating Snapline.
+/// does, without activating Inlay.
 @MainActor
 public final class SLPopover {
     public enum Edge: Sendable { case below, above }
@@ -28,7 +28,7 @@ public final class SLPopover {
     private var parentObservers: [NSObjectProtocol] = []
     /// False for a parent that can't become key (a status item's window).
     private var parentTakesKey = true
-    /// Whether Snapline is the active app (tests replace it).
+    /// Whether Inlay is the active app (tests replace it).
     var isAppActive: () -> Bool = { NSApp.isActive }
     public var onClose: (() -> Void)?
     public var isShown: Bool { panel != nil }
@@ -128,7 +128,7 @@ public final class SLPopover {
 
     /// A key-down from the local monitor: Esc closes and the content may take the key, but only
     /// while the parent window (or the panel) is key, or, for a parent that can't be key, while
-    /// Snapline is active; keys meant for other windows pass through. Any other key without ⌘
+    /// Inlay is active; keys meant for other windows pass through. Any other key without ⌘
     /// stops here too, as in a menu: a letter typed at an open list never reaches the window
     /// underneath (where it would pick a tool). ⌘ shortcuts still go on to the menu bar.
     /// Returns the event to deliver on, or nil when the popover used it.

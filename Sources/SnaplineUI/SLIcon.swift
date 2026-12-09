@@ -1,6 +1,6 @@
 import AppKit
 
-/// Snapline's icon set: vector paths drawn on a 20×20 design grid (y down), returned as
+/// Inlay's icon set: vector paths drawn on a 20×20 design grid (y down), returned as
 /// fill-only paths so they render crisply at any size. No SF Symbols, no bitmaps.
 public enum SLIcon: CaseIterable, Sendable {
     case select, arrow, text, rectangle, freehand, oval, line, crop

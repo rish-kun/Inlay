@@ -2,16 +2,21 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The app is Inlay; it was called Snapline. The bundle identifier (and the signing identity in
+	     scripts/build-app.sh) keep the old name on purpose: Screen Recording and Accessibility grants,
+	     settings, Caches, capture history and the login item are tied to them. -->
 	<key>CFBundleIdentifier</key>
 	<string>dev.snapline.Snapline</string>
 	<key>CFBundleName</key>
-	<string>Snapline</string>
+	<string>Inlay</string>
+	<key>CFBundleDisplayName</key>
+	<string>Inlay</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
-	<string>Snapline</string>
+	<string>Inlay</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

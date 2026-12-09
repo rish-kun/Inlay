@@ -4,7 +4,7 @@ import Testing
 @testable import SnaplineUI
 
 /// The real menu-bar item, clicked while another app is frontmost (`isAppActive` pins that down):
-/// its dropdown takes the keyboard itself, without activating Snapline, and its rows run what they say.
+/// its dropdown takes the keyboard itself, without activating Inlay, and its rows run what they say.
 @Test @MainActor func statusMenuOpenedWhileAnotherAppIsActiveTakesTheKeyboardAndRunsTheChosenRow() async {
     _ = NSApplication.shared
     let settings = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)

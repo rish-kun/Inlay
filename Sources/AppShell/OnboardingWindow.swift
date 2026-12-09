@@ -20,12 +20,12 @@ enum OnboardingWindow {
         w.contentView = content
 
         let icon = MarkView()
-        let title = SLLabel("Snapline needs Screen Recording access", style: .title)
-        let body = SLLabel("Turn on Snapline in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch. macOS may ask again about once a month — that's normal for screenshot apps.", style: .body)
+        let title = SLLabel("Inlay needs Screen Recording access", style: .title)
+        let body = SLLabel("Turn on Inlay in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch. macOS may ask again about once a month — that's normal for screenshot apps.", style: .body)
         body.maxWidth = 360
         let open = SLButton(title: "Open System Settings", style: .primary)
         open.onPress = { Permissions.openScreenCaptureSettings() }
-        let relaunch = SLButton(title: "Relaunch Snapline")
+        let relaunch = SLButton(title: "Relaunch Inlay")
         relaunch.onPress = { relaunchApp() }
         let buttons = NSStackView(views: [relaunch, open])
         buttons.spacing = 10

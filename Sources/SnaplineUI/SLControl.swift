@@ -1,6 +1,6 @@
 import AppKit
 
-/// Base for Snapline's custom-drawn controls: hover/press tracking, enabled state,
+/// Base for Inlay's custom-drawn controls: hover/press tracking, enabled state,
 /// appearance-change redraws and a press callback.
 open class SLControl: NSView {
     public var isEnabled = true { didSet { needsDisplay = true } }

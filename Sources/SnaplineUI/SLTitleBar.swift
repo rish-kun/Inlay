@@ -1,6 +1,6 @@
 import AppKit
 
-/// Snapline's own title bar: the system titlebar is made transparent (traffic lights kept,
+/// Inlay's own title bar: the system titlebar is made transparent (traffic lights kept,
 /// re-centred vertically) and this view draws the bar and hosts kit controls.
 public final class SLTitleBar: NSView {
     /// How far the traffic lights sit right of where AppKit puts them, as in Shottr.

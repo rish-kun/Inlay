@@ -1,9 +1,11 @@
 # All build output lives on the internal disk; the repo is on exFAT.
-# Override with SNAPLINE_BUILD_DIR=... to keep parallel checkouts from sharing one build.
-B := $(or $(SNAPLINE_BUILD_DIR),$(HOME)/Library/Caches/Snapline-build)
+# Override with INLAY_BUILD_DIR=... (or SNAPLINE_BUILD_DIR=..., its name from before the rename) to
+# keep parallel checkouts from sharing one build. The default folder keeps its old name.
+B := $(or $(INLAY_BUILD_DIR),$(SNAPLINE_BUILD_DIR),$(HOME)/Library/Caches/Snapline-build)
+export INLAY_BUILD_DIR := $(B)
 export SNAPLINE_BUILD_DIR := $(B)
-APP := $(B)/Snapline.app
-SAPP := $(B)/Snapline-selftest.app
+APP := $(B)/Inlay.app
+SAPP := $(B)/Inlay-selftest.app
 
 .PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest uxshots
 
@@ -29,9 +31,10 @@ verify:
 run:
 	open "$(APP)"
 
+# Also removes the app from before the rename (Snapline.app); same bundle ID, so permissions carry over.
 install: app
-	rm -rf /Applications/Snapline.app
-	ditto --noextattr --norsrc "$(APP)" /Applications/Snapline.app
+	rm -rf /Applications/Snapline.app /Applications/Inlay.app
+	ditto --noextattr --norsrc "$(APP)" /Applications/Inlay.app
 
 tidy:
 	find . -name '._*' -delete

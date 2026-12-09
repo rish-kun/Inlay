@@ -409,7 +409,7 @@ private let card = CGSize(width: 202, height: 180)
     view.mouseExited(with: crossing(.mouseExited, areas[2]))
     view.mouseEntered(with: crossing(.mouseEntered, areas[3]))
     #expect(view.tipIndex == nil)
-    // AppKit tooltips stay off (they never show while Snapline is inactive).
+    // AppKit tooltips stay off (they never show while Inlay is inactive).
     #expect(view.subviews.compactMap { $0 as? SLIconButton }.allSatisfy { $0.toolTip == nil })
 }
 

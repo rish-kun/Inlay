@@ -78,7 +78,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Open editors keep what they show for Restore Previous Capture, as they would on close; a
-    /// copy still promised to the clipboard is handed over, so it pastes after Snapline quits.
+    /// copy still promised to the clipboard is handed over, so it pastes after Inlay quits.
     public func applicationWillTerminate(_ notification: Notification) {
         coordinator?.keepOpenEditorsForQuit()
         PasteboardWriter.shared.fulfillForQuit()

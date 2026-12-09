@@ -1,6 +1,6 @@
-# Snapline
+# Inlay
 
-<img src="docs/icon.png" width="128" alt="Snapline icon">
+<img src="docs/icon.png" width="128" alt="Inlay icon">
 
 A fast, lightweight, open-source screenshot tool for macOS, modelled on Shottr's
 clean UI. Native Swift and AppKit, with no third-party dependencies and a
@@ -31,20 +31,30 @@ Phase 3 (library, S3 upload, URL scheme) is planned in
 
 ```bash
 make cert      # once: create the free self-signed "Snapline Dev" signing identity
-make app       # build + sign → ~/Library/Caches/Snapline-build/Snapline.app
+make app       # build + sign → ~/Library/Caches/Snapline-build/Inlay.app
 make run       # launch it
-make install   # copy to /Applications (needed for Launch at Login)
+make install   # copy to /Applications as Inlay.app (needed for Launch at Login)
 make test      # unit tests
 make clean     # delete all build output (~650 MB)
 ```
 
-Build output never goes into the repository folder. `make tidy` deletes the `._*`
+Build output never goes into the repository folder (`INLAY_BUILD_DIR=...` puts it
+elsewhere; the older `SNAPLINE_BUILD_DIR` still works). `make tidy` deletes the `._*`
 files that exFAT drives create.
 
 The app icon is an Icon Composer file, `Support/AppIcon.icon`, which `make app`
 compiles with `actool` (Liquid Glass on macOS 26). Its artwork is drawn in code:
 edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` to redraw the
 layers and the `docs/icon.png` preview.
+
+### Formerly Snapline
+
+Inlay was called Snapline. The bundle identifier (`dev.snapline.Snapline`) and the
+signing identity ("Snapline Dev") keep the old name on purpose: macOS ties the
+Screen Recording and Accessibility permissions to them, and settings, capture
+history and Launch at Login go with the bundle identifier. An existing install
+keeps all of these; `make install` replaces `/Applications/Snapline.app` with
+`/Applications/Inlay.app`.
 
 ### Why a self-signed certificate?
 
@@ -56,7 +66,7 @@ free; no Apple Developer account is needed.
 ### First launch
 
 1. Grant **Screen Recording** in System Settings → Privacy & Security →
-   Screen & System Audio Recording, then relaunch Snapline.
+   Screen & System Audio Recording, then relaunch Inlay.
 2. macOS asks again roughly once a month. Every screenshot app gets this prompt.
 3. A downloaded, unnotarized build needs **Open Anyway** in System Settings →
    Privacy & Security on its first launch.
@@ -92,11 +102,11 @@ In the editor:
 | ⌘Z | Undo |
 
 Shottr uses the same capture shortcuts, so quit it (or change its shortcuts)
-while using Snapline.
+while using Inlay.
 
 ## Development checks
 
-These targets build a separate `Snapline-selftest.app`. Its self-test hooks are
+These targets build a separate `Inlay-selftest.app`. Its self-test hooks are
 never compiled into the real app.
 
 ```bash
@@ -124,5 +134,5 @@ make perf           # check the running app against the efficiency budgets
 
 ## License
 
-MIT. Snapline is an independent project; it contains no code or assets from
+MIT. Inlay is an independent project; it contains no code or assets from
 Shottr or any other app.

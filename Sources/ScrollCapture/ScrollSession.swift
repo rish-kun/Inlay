@@ -7,9 +7,9 @@ import VideoToolbox
 import os
 
 public enum ScrollMode: Sendable, Equatable {
-    /// Snapline scrolls the page (needs Accessibility to post scroll events).
+    /// Inlay scrolls the page (needs Accessibility to post scroll events).
     case auto(ScrollDirection)
-    /// The user scrolls; Snapline follows.
+    /// The user scrolls; Inlay follows.
     case manual
 }
 

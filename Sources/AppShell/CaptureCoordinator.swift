@@ -157,7 +157,7 @@ public final class CaptureCoordinator {
         }
     }
 
-    /// Select an area, then capture it while the page scrolls (Snapline scrolls in auto
+    /// Select an area, then capture it while the page scrolls (Inlay scrolls in auto
     /// modes; the user does in manual mode). Esc cancels, Return finishes.
     private func runScrolling(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant) async {
         let mode: ScrollMode = switch kind {
@@ -225,7 +225,7 @@ public final class CaptureCoordinator {
     func pin(_ image: CGImage, scale: CGFloat) {
         PinManager.shared.pin(image, scale: scale, actions: PinActions(
             edit: { [weak self] img, s in self?.openEditor(img, scale: s) },
-            fileName: { [weak self] in self?.fileName() ?? "Snapline" }))
+            fileName: { [weak self] in self?.fileName() ?? "Inlay" }))
     }
 
     /// Recognize Text/QR: select an area, then copy its text (or QR payload).
@@ -312,7 +312,7 @@ public final class CaptureCoordinator {
             openEditor(image, scale: scale, historyID: historyID)
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
-                                stacks: true, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+                                stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save))
         case .none:
             break
@@ -365,7 +365,7 @@ public final class CaptureCoordinator {
             },
             saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
             pin: { [weak self] img in self?.pin(img, scale: scale) },
-            fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+            fileName: { [weak self] in self?.fileName() ?? "Inlay" },
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
             },

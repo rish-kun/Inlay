@@ -11,7 +11,7 @@ import ScrollCapture
 import Vision
 
 /// Self-test hooks for `make bench/overlaytest/editortest/snapshot`. Compiled only into the
-/// separate Snapline-selftest.app; the shipped app has none of this.
+/// separate Inlay-selftest.app; the shipped app has none of this.
 extension AppDelegate {
     /// Handles the self-test launch flags. Compiled only into the self-test build.
     func runSelfTestIfRequested() -> Bool {
@@ -462,12 +462,12 @@ extension AppDelegate {
         }
     }
 
-    /// The card and the keyboard, with the card up. Proves, inside Snapline: the card isn't key and
-    /// refuses key even when asked (as a click would ask), Snapline has no key window at all, Return,
+    /// The card and the keyboard, with the card up. Proves, inside Inlay: the card isn't key and
+    /// refuses key even when asked (as a click would ask), Inlay has no key window at all, Return,
     /// Enter and Esc are held as hot keys, and a stray key sent through `NSApp.sendEvent` runs no
     /// card action and leaves the card up. It can't prove the other app received the key: that
     /// needs a second app and posted events. It rests on the window server's rule that keystrokes
-    /// go only to the key window, which no Snapline window is.
+    /// go only to the key window, which no Inlay window is.
     static func cardKeyCheck(frontmostBefore: pid_t?) -> String {
         guard let card = ThumbnailPanel.windowForSelfTest else { return "card-keys FAIL: no card" }
         let keyAtShow = card.isKeyWindow

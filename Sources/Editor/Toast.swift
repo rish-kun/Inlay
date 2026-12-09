@@ -36,7 +36,7 @@ public enum Toast {
                              userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 
-    /// The window messages may belong over: the key one, while Snapline is the active app.
+    /// The window messages may belong over: the key one, while Inlay is the active app.
     static var anchorWindow = keyWindowWhileActive
     private static let keyWindowWhileActive: () -> NSWindow? = { NSApp.flatMap { $0.isActive ? $0.keyWindow : nil } }
 

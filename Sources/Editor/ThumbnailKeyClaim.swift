@@ -3,8 +3,8 @@
 /// keys, event monitors and a timer.
 ///
 /// - Right after the capture the keys are the card's (the short claim) until the first of: a click
-///   outside the card (in any app, Snapline's own windows included), a switch to another app, a
-///   keystroke in Snapline's own windows, a keystroke in another app (seen only with Accessibility
+///   outside the card (in any app, Inlay's own windows included), a switch to another app, a
+///   keystroke in Inlay's own windows, a keystroke in another app (seen only with Accessibility
 ///   access), or `shortClaim` passing. With Accessibility access there's no time limit, since
 ///   typing elsewhere ends the claim reliably.
 /// - While the pointer is over the card the keys are the card's too.
@@ -18,11 +18,11 @@ struct ThumbnailKeyClaim: Equatable {
     enum Watch: CaseIterable, Hashable {
         /// Clicks in other apps (global monitor).
         case outsideClicks
-        /// Clicks in Snapline's own windows other than the card (local monitor).
+        /// Clicks in Inlay's own windows other than the card (local monitor).
         case ownClicks
         /// Another app becoming active.
         case appSwitch
-        /// Keystrokes in Snapline's own windows (local monitor).
+        /// Keystrokes in Inlay's own windows (local monitor).
         case ownTyping
         /// Keystrokes in other apps (global monitor; only with Accessibility access).
         case otherTyping

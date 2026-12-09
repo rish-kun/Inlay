@@ -13,7 +13,7 @@ enum AccessibilityPrompt {
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
-    /// Shows the system prompt the first time, then Snapline's explanation.
+    /// Shows the system prompt the first time, then Inlay's explanation.
     static func show(useManual: @escaping () -> Void) {
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: askedKey) {

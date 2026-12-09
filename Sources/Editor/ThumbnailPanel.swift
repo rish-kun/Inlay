@@ -193,7 +193,7 @@ public final class ThumbnailPanel {
     public static var keyGrab: ThumbnailKeyGrab?
     /// The short claim's timer, the long-press, the tooltips and auto-close run on this; tests move it by hand.
     static var clock = ThumbnailClock.system
-    /// Whether Snapline has Accessibility access (tests replace it).
+    /// Whether Inlay has Accessibility access (tests replace it).
     static var accessibilityTrusted: () -> Bool = { AXIsProcessTrusted() }
     /// Runs an action once, just after this run-loop turn's Core Animation commit: an observer
     /// ordered after Core Animation's own (2000000), which nothing else can replace (tests replace it).
@@ -595,7 +595,7 @@ public final class ThumbnailPanel {
                 MainActor.assumeIsolated { self?.send(.outsideClick) }
             }
         case .ownClicks:
-            // Clicks in Snapline's own windows (editor, Settings) never reach a global monitor. A
+            // Clicks in Inlay's own windows (editor, Settings) never reach a global monitor. A
             // click on any card of the stack is no click outside.
             m = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
                 MainActor.assumeIsolated {
@@ -955,7 +955,7 @@ final class ThumbnailView: NSView {
     /// Shown while Return, Enter and Esc act on the card: in a strip between the image and the buttons.
     let returnCap = SLKeycap(.icon(.returnKey), caption: "Edit")
     let escCap = SLKeycap(.text("esc"), caption: "Close", captionLeads: true)
-    /// The buttons and their tooltips. The card is never key and Snapline usually isn't active,
+    /// The buttons and their tooltips. The card is never key and Inlay usually isn't active,
     /// and AppKit shows tooltips only in the active app, so the card draws its own.
     private var buttons: [(button: SLIconButton, tip: String)] = []
     /// The button whose tooltip is showing.

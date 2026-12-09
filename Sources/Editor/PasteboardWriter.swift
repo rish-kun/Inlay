@@ -6,7 +6,7 @@ import os
 /// paste the moment Copy is chosen. The PNG is encoded right away in the background (once, into a
 /// file, see `SharedPNG`), so a paste rarely waits; one that comes first waits for it, on the main
 /// thread but never encoding there. TIFF isn't promised: AppKit offers it for any PNG and converts
-/// it in the app that asks for it (after Snapline has quit too), so it costs Snapline nothing.
+/// it in the app that asks for it (after Inlay has quit too), so it costs Inlay nothing.
 /// Neither the image nor the encoded bytes stay in memory once encoded: the PNG is mapped from its
 /// file when asked for. Extra types (a copied annotation) are made once, off the main thread too,
 /// before the PNG, and kept until the pasteboard lets go of them. With no image (one too large
@@ -18,7 +18,7 @@ public final class PasteboardWriter {
     private(set) var providers: [ObjectIdentifier: (provider: PromiseProvider, pasteboard: NSPasteboard, change: Int)] = [:]
 
     /// Puts `png` (if any) on `pb` with `extra` types, and starts making them all off the main
-    /// thread (the extras first: they're small, and Snapline's own paste asks for them). Returns
+    /// thread (the extras first: they're small, and Inlay's own paste asks for them). Returns
     /// that work, true once the PNG is encoded (with no PNG, once every extra is made), or nil when
     /// the pasteboard refused the item.
     @discardableResult
@@ -40,7 +40,7 @@ public final class PasteboardWriter {
     }
 
     /// At quit: hands the pasteboard every type still promised on it (the PNG and any extra, such
-    /// as a copied annotation), so a paste works after Snapline has gone, then deletes the files
+    /// as a copied annotation), so a paste works after Inlay has gone, then deletes the files
     /// behind them.
     public func fulfillForQuit() {
         for (_, entry) in providers {

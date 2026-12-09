@@ -1,6 +1,6 @@
 import AppKit
 
-/// Design tokens for Snapline's UI. Colours resolve per appearance (light/dark).
+/// Design tokens for Inlay's UI. Colours resolve per appearance (light/dark).
 public enum SLTheme {
     // MARK: Colours
     //

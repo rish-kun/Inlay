@@ -7,10 +7,10 @@ let package = Package(
     name: "Snapline",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "Snapline", targets: ["Snapline"]),
+        .executable(name: "Inlay", targets: ["Inlay"]),
     ],
     targets: [
-        .executableTarget(name: "Snapline", dependencies: ["AppShell", "Capture", "Recognition"], swiftSettings: settings),
+        .executableTarget(name: "Inlay", dependencies: ["AppShell", "Capture", "Recognition"], swiftSettings: settings),
         .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI", "Recognition", "Pin", "ScrollCapture"], swiftSettings: settings),
         .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Recognition"], swiftSettings: settings),
         // Shottr-style custom-drawn controls; AppKit only.

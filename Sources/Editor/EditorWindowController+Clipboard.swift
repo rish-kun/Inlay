@@ -3,7 +3,7 @@ import Annotations
 import ImageIO
 import Imaging
 
-/// A copied annotation on the pasteboard, under Snapline's own type, beside the composed image
+/// A copied annotation on the pasteboard, under Inlay's own type, beside the composed image
 /// (for pasting into other apps). A snapshot: an image annotation carries its own pixels, so a
 /// rotate or an edit after the copy never changes what pastes.
 struct AnnotationClip: Codable {

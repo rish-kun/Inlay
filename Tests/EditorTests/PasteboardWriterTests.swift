@@ -62,7 +62,7 @@ import Imaging
 }
 
 /// An extra type (a copied annotation, say) is made once, off the main thread, alongside the PNG:
-/// a paste inside Snapline and the hand-over at quit read the bytes made then, never make them again.
+/// a paste inside Inlay and the hand-over at quit read the bytes made then, never make them again.
 @Test @MainActor func extraTypesArePreparedOnceOffTheMainThread() async throws {
     let writer = PasteboardWriter()
     let pb = pasteboard()

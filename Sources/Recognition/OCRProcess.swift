@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import os
 
-/// Runs recognition in a short-lived helper process (Snapline's own binary with
+/// Runs recognition in a short-lived helper process (Inlay's own binary with
 /// `--ocr-helper`), so Vision's models — 65–100 MB once loaded — never stay in the app.
 /// The image travels over a pipe (nothing touches the disk) and one JSON line comes back.
 public enum OCRProcess {

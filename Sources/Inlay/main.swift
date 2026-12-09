@@ -3,7 +3,7 @@ import AppShell
 import Capture
 import Recognition
 
-// Writing to a helper that died must be an error, not the end of Snapline.
+// Writing to a helper that died must be an error, not the end of Inlay.
 signal(SIGPIPE, SIG_IGN)
 
 // OCR runs in a short-lived copy of this binary so Vision's memory never stays in the app.
@@ -16,7 +16,7 @@ if CommandLine.arguments.contains("--print-permissions") {
 
 #if SNAPLINE_SELFTEST
 // Self-test hooks exist only in the separate self-test build (`make bench` etc.), never in
-// the shipped app: they would let any local process use Snapline's screen-recording grant.
+// the shipped app: they would let any local process use Inlay's screen-recording grant.
 if CommandLine.arguments.contains("--bench-capture") {
     Task { @MainActor in
         print(await CaptureBench.run())

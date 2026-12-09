@@ -1,6 +1,6 @@
 import AppKit
 
-/// A single-line text input in Snapline's chrome. Editing uses AppKit's text system
+/// A single-line text input in Inlay's chrome. Editing uses AppKit's text system
 /// (a borderless inner field); everything visible around it is drawn by the kit.
 public final class SLTextField: NSView, NSTextFieldDelegate {
     public var onChange: ((String) -> Void)?
