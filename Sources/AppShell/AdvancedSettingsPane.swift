@@ -4,7 +4,7 @@ import Imaging
 import SnaplineUI
 
 /// Settings → Advanced: colour picking, the extended canvas, text recognition, the scrolling
-/// permission and Restore Previous Capture's history.
+/// permission, Restore Previous Capture's history and the `inlay` command line.
 @MainActor
 final class AdvancedSettingsPane: NSView {
     private let settings: Settings
@@ -25,21 +25,43 @@ final class AdvancedSettingsPane: NSView {
     let confirmation = SLPopover()
     private let clearCaptureHistory: () -> Void
 
+    // Command line (spec §6): the gate, the symlink and the PATH hint.
+    let allowCommandLine = SLCheckbox(title: "Allow command-line control")
+    let commandLineNote = SLLabel("Lets the inlay command and your agents capture and edit in the background.",
+                                  style: .small)
+    /// Off by default: the menu-bar icon's dot is the only sign while a command runs.
+    let notifyOnCommandLineCapture = SLCheckbox(title: "Notify when the command line captures")
+    let installCLI = SLButton(title: "Install Command-Line Tool")
+    let uninstallCLI = SLButton(title: "Uninstall")
+    let cliStatus = SLLabel("", style: .small)
+    /// `export PATH=…` for ~/.zprofile, shown when the link's folder isn't on the login shell's PATH.
+    let pathLine = SLLabel("", style: .small)
+    let copyPathLine = SLButton(title: "Copy Line")
+    private let cliInstaller: CLIInstaller
+    /// The login shell's PATH, once read (nil until then, or if it can't be).
+    private(set) var loginPath: String?
+    /// Run once, the first time Settings is the key window (never in tests, whose windows aren't key).
+    private var readLoginPath: (@Sendable () async -> String?)?
+
     /// Vision's accurate-model languages (macOS 15+). Listed here rather than asked from
     /// Vision, which would load it into the app just to show this menu.
     static let languages = ["en-US", "fr-FR", "it-IT", "de-DE", "es-ES", "pt-BR", "zh-Hans", "zh-Hant", "yue-Hans", "yue-Hant",
                             "ko-KR", "ja-JP", "ru-RU", "uk-UA", "th-TH", "vi-VT", "ar-SA", "ars-SA", "tr-TR", "id-ID",
                             "cs-CZ", "da-DK", "nl-NL", "no-NO", "nn-NO", "nb-NO", "ms-MY", "pl-PL", "ro-RO", "sv-SE"]
 
-    init(settings: Settings, clearHistory: @escaping () -> Void = {}) {
+    /// `readLoginPath` nil skips reading the login shell's PATH (tests set it with `applyLoginPath`).
+    init(settings: Settings, clearHistory: @escaping () -> Void = {}, cliInstaller: CLIInstaller = CLIInstaller(),
+         readLoginPath: (@Sendable () async -> String?)? = { await CLIInstaller.loginShellPath() }) {
         self.settings = settings
         clearCaptureHistory = clearHistory
+        self.cliInstaller = cliInstaller
         let names = ["Automatic"] + Self.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
         ocrLanguage = SLDropdown(options: names)
         super.init(frame: .zero)
         load()
         wire()
         layoutRows()
+        self.readLoginPath = readLoginPath
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -54,6 +76,7 @@ final class AdvancedSettingsPane: NSView {
         keepHistory.isOn = settings.keepCaptureHistory
         clearHistory.isEnabled = settings.keepCaptureHistory
         refreshAccessibility()
+        refreshCommandLine()
     }
 
     private func wire() {
@@ -80,9 +103,115 @@ final class AdvancedSettingsPane: NSView {
         openAccessibility.onPress = {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         }
+        allowCommandLine.onChange = { s.allowCommandLine = $0 }
+        notifyOnCommandLineCapture.onChange = { s.notifyOnCommandLineCapture = $0 }
+        installCLI.onPress = { [weak self] in self?.installCommandLineTool() }
+        uninstallCLI.onPress = { [weak self] in self?.uninstallCommandLineTool() }
+        copyPathLine.onPress = { [weak self] in
+            guard let self else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(pathLine.text, forType: .string)
+            Toast.show("Copied")
+        }
+    }
+
+    // MARK: - Command line
+
+    /// Folders, besides ~/.local/bin, to look in for an existing link: the login shell's PATH once
+    /// it's read. (The app's own PATH is launchd's, which knows nothing about the user's folders.)
+    private var searchPath: [URL] {
+        (loginPath ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: String($0), isDirectory: true) }
+    }
+
+    func applyLoginPath(_ path: String?) {
+        loginPath = path
+        refreshCommandLine()
+    }
+
+    /// Install links `~/.local/bin/inlay` and turns the gate on (the CLI can't turn it on itself).
+    func installCommandLineTool() {
+        // Re-point a link that's elsewhere on PATH (from `inlay install --dir`); otherwise ~/.local/bin.
+        let dir = cliInstaller.findInstalled(searchPath: searchPath)?.directory ?? cliInstaller.defaultDirectory
+        do {
+            try cliInstaller.install(into: dir)
+        } catch {
+            refreshCommandLine(error: error.description)
+            return
+        }
+        settings.allowCommandLine = true
+        refreshCommandLine()
+        Toast.show("Command-line tool installed")
+    }
+
+    /// Removes the link only if it points into an Inlay bundle; the gate stays as it is.
+    func uninstallCommandLineTool() {
+        guard let found = cliInstaller.findInstalled(searchPath: searchPath) else { return refreshCommandLine() }
+        do {
+            try cliInstaller.uninstall(from: found.directory)
+        } catch {
+            refreshCommandLine(error: error.description)
+            return
+        }
+        refreshCommandLine()
+        Toast.show("Command-line tool removed")
+    }
+
+    func refreshCommandLine(error: String? = nil) {
+        allowCommandLine.isOn = settings.allowCommandLine
+        notifyOnCommandLineCapture.isOn = settings.notifyOnCommandLineCapture
+        let home = cliInstaller.home
+        func short(_ url: URL) -> String { CLIInstaller.abbreviate(url.path, home: home) }
+        var status: String
+        var linkDir: URL?
+        var installed = false
+        if !cliInstaller.helperExists {
+            status = "This copy of Inlay has no command-line tool."
+            installCLI.isEnabled = false
+        } else if let found = cliInstaller.findInstalled(searchPath: searchPath) {
+            let link = short(cliInstaller.linkURL(in: found.directory))
+            linkDir = found.directory
+            if found.state == .installed {
+                status = "Installed at \(link)"
+                installed = true
+            } else {
+                status = "\(link) is linked to another copy of Inlay."
+            }
+            installCLI.isEnabled = true
+        } else if cliInstaller.state(in: cliInstaller.defaultDirectory) == .foreign {
+            status = "\(short(cliInstaller.linkURL(in: cliInstaller.defaultDirectory))) exists and isn't Inlay's."
+            installCLI.isEnabled = false
+        } else {
+            status = "Not installed"
+            installCLI.isEnabled = true
+        }
+        installCLI.isHidden = installed
+        uninstallCLI.isHidden = linkDir == nil
+        cliStatus.text = error ?? status
+        cliStatus.color = error == nil ? SLTheme.info : SLTheme.statusError
+        // The PATH hint, once the login shell's PATH is known and the folder isn't on it.
+        if let linkDir, let loginPath, !CLIInstaller.isOnPath(linkDir, pathValue: loginPath, home: home) {
+            pathLine.text = CLIInstaller.pathLine(for: linkDir, home: home)
+            cliStatus.text = (error ?? status) + " \(short(linkDir)) isn't on your PATH; add this line to ~/.zprofile:"
+            showsPathHint = true
+        } else {
+            showsPathHint = false
+        }
+        syncCommandLineRows()
+    }
+
+    private var showsPathHint = false
+
+    /// The hint rows take no room while hidden. (The grid sets its views' `isHidden` from their
+    /// rows', so both are set here, after the grid exists.)
+    private func syncCommandLineRows() {
+        for v in [pathLine, copyPathLine] {
+            grid?.cell(for: v)?.row?.isHidden = !showsPathHint
+            v.isHidden = !showsPathHint
+        }
     }
 
     private var keyObserver: NSObjectProtocol?
+    private var grid: NSGridView?
 
     /// Re-read when the window comes back (the user may have just changed it).
     override func viewDidMoveToWindow() {
@@ -91,7 +220,21 @@ final class AdvancedSettingsPane: NSView {
         keyObserver = nil
         guard let window else { return }
         keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshAccessibility() }
+            MainActor.assumeIsolated {
+                self?.refreshAccessibility()
+                self?.refreshCommandLine()
+                self?.startReadingLoginPath()
+            }
+        }
+        if window.isKeyWindow { startReadingLoginPath() }
+    }
+
+    private func startReadingLoginPath() {
+        guard let read = readLoginPath else { return }
+        readLoginPath = nil
+        Task { [weak self] in
+            let path = await read()
+            self?.applyLoginPath(path)
         }
     }
 
@@ -110,12 +253,16 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
-        for note in [historyNote, extendedNote] {
+        for note in [historyNote, extendedNote, commandLineNote, cliStatus, pathLine] {
             note.color = SLTheme.info
             note.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
         }
         let access = NSStackView(views: [accessibilityStatus, openAccessibility])
         access.spacing = 10
+        let cliButtons = NSStackView(views: [installCLI, uninstallCLI])
+        cliButtons.spacing = 10
+        cliButtons.detachesHiddenViews = true
+        pathLine.color = SLTheme.label
         let rows: [[NSView]] = [
             [label("Color format"), colorFormat],
             [label("Contrast"), contrast],
@@ -132,6 +279,14 @@ final class AdvancedSettingsPane: NSView {
             [label("Restore Previous"), keepHistory],
             [NSGridCell.emptyContentView, historyNote],
             [NSGridCell.emptyContentView, clearHistory],
+            [SLSeparator(), NSGridCell.emptyContentView],
+            [label("Command line"), allowCommandLine],
+            [NSGridCell.emptyContentView, commandLineNote],
+            [NSGridCell.emptyContentView, notifyOnCommandLineCapture],
+            [NSGridCell.emptyContentView, cliButtons],
+            [NSGridCell.emptyContentView, cliStatus],
+            [NSGridCell.emptyContentView, pathLine],
+            [NSGridCell.emptyContentView, copyPathLine],
         ]
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 12
@@ -150,6 +305,8 @@ final class AdvancedSettingsPane: NSView {
         }
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
+        self.grid = grid
+        syncCommandLineRows()
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 520),
             grid.topAnchor.constraint(equalTo: topAnchor, constant: 24),

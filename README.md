@@ -104,6 +104,38 @@ In the editor:
 Shottr uses the same capture shortcuts, so quit it (or change its shortcuts)
 while using Inlay.
 
+## Command line
+
+`inlay` lets you, your scripts and coding agents (Claude Code, Codex, Gemini CLI…) take
+screenshots, annotate them and export the result, through the running app. It's off until you
+turn it on:
+
+1. Settings ▸ Advanced ▸ Command line ▸ **Install Command-Line Tool**. This links
+   `~/.local/bin/inlay` to the copy inside `Inlay.app` (no sudo) and turns on **Allow
+   command-line control**. If `~/.local/bin` isn't on your `PATH`, the pane shows the line to add
+   to `~/.zprofile`. From a terminal, `/Applications/Inlay.app/Contents/Helpers/inlay install`
+   (or `make install-cli`) makes the same link, and `inlay uninstall` removes it.
+2. Try it:
+
+```bash
+inlay status                                    # running? enabled? permissions?
+inlay displays list                             # displays, their frames and scales
+inlay capture window --app Safari --out ./shot.png
+inlay doc add last arrow --from 40,60 --to 300,180
+inlay doc export last --out ./final.png
+```
+
+Command-line work is quiet: no overlay, card, sound or focus change, only a small dot on the
+menu-bar icon while a request runs (Settings can also notify you of each capture). `--show` opens a
+document in the editor; `--interactive` lets you select on screen. Output is one JSON object;
+`inlay describe` prints the whole command reference (`docs/agents/inlay-commands.json`), and
+`inlay <noun> --help` the readable form.
+
+**For agents:** [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md) is an Agent Skills
+`SKILL.md`. `inlay describe --skill --install claude` (or `codex`) copies it into that agent's skills
+folder; for Gemini CLI, reference it from `GEMINI.md`. The app talks only over a socket in your
+private temp folder; nothing listens on the network.
+
 ## Development checks
 
 These targets build a separate `Inlay-selftest.app`. Its self-test hooks are
@@ -118,6 +150,8 @@ make settingsshot   # screenshots of the three Settings tabs
 make ocrtest        # text recognition time and app memory (OCR runs in a helper process)
 make scrolltest     # scrolling capture of a generated page: stitched height and memory
 make perf           # check the running app against the efficiency budgets
+make clitest        # the inlay CLI end to end: capture, annotate, export, on its own socket
+make cli-docs       # regenerate docs/agents/inlay-commands.json after changing the command table
 ```
 
 ## Layout
@@ -130,7 +164,9 @@ make perf           # check the running app against the efficiency budgets
 | `Sources/Annotations` | Annotation model, undo, geometry, renderer, exporter |
 | `Sources/Editor` | Editor window, canvas, tools, output (copy, save, drag, thumbnail, toast) |
 | `Sources/Imaging` | Pixel reading, colour formats, file naming, encoding, saving |
-| `Sources/AppShell` | App lifecycle, hotkeys, settings, capture flows, menu bar |
+| `Sources/AppShell` | App lifecycle, hotkeys, settings, capture flows, menu bar, the CLI server and installer |
+| `Sources/InlayProtocol` | The CLI's command table, wire format and JSON (Foundation-free; shared by app and CLI) |
+| `Sources/InlayCLI` | The `inlay` command (bundled as `Inlay.app/Contents/Helpers/inlay`) |
 
 ## License
 

@@ -7,7 +7,7 @@ export SNAPLINE_BUILD_DIR := $(B)
 APP := $(B)/Inlay.app
 SAPP := $(B)/Inlay-selftest.app
 
-.PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest uxshots
+.PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest stacktest uxshots install-cli clitest cli-docs
 
 app:
 	bash scripts/build-app.sh
@@ -35,6 +35,11 @@ run:
 install: app
 	rm -rf /Applications/Snapline.app /Applications/Inlay.app
 	ditto --noextattr --norsrc "$(APP)" /Applications/Inlay.app
+
+# Opt-in, after `make install`: links ~/.local/bin/inlay (or DIR=…) to the installed app's CLI.
+install-cli:
+	@test -x /Applications/Inlay.app/Contents/Helpers/inlay || { echo "No /Applications/Inlay.app with the CLI; run make install first."; exit 1; }
+	/Applications/Inlay.app/Contents/Helpers/inlay install --pretty $(if $(DIR),--dir "$(DIR)")
 
 tidy:
 	find . -name '._*' -delete
@@ -65,6 +70,11 @@ scrolltest: selftest-app
 flowtest: selftest-app
 	rm -f "$(B)/flow.txt"; open -n -W --stdout "$(B)/flow.txt" "$(SAPP)" --args --flow-selftest; cat "$(B)/flow.txt"; echo "wrote $(B)/flow.txt"; rm -rf "$(SAPP)"
 
+# A stack of cards on the real run loop, clicked everywhere (front, peeks, fanned, hover buttons,
+# mid-animation, double and rapid clicks, across a new capture). A crash ends it before the summary.
+stacktest: selftest-app
+	rm -f "$(B)/stack.txt"; open -n -W --stdout "$(B)/stack.txt" $(if $(ZOMBIES),--env NSZombieEnabled=YES) "$(SAPP)" --args --stack-selftest; cat "$(B)/stack.txt"; rm -rf "$(SAPP)"
+
 # UI screenshots from drawn mock images only (never real screen content), for design review.
 # `make uxshots ONLY=toast` takes just the toast's.
 uxshots: selftest-app
@@ -78,6 +88,18 @@ settingsshot: selftest-app
 
 perf:
 	bash scripts/perf-check.sh
+
+# The CLI end to end against the self-test app on its own socket (needs the screen unlocked):
+# describe, install into a temp folder, an area capture, an annotation, an export, a preview.
+clitest: selftest-app
+	bash scripts/cli-e2e.sh "$(SAPP)" > "$(B)/cli.txt"; status=$$?; cat "$(B)/cli.txt"; rm -rf "$(SAPP)"; exit $$status
+
+# Regenerates docs/agents/inlay-commands.json from the CLI's own describe (a test fails if it drifts).
+CLIFLAGS := -c release --scratch-path "$(B)/spm" -Xswiftc -Osize -Xlinker -dead_strip
+cli-docs:
+	swift build $(CLIFLAGS) --product InlayCLI
+	"$$(swift build $(CLIFLAGS) --show-bin-path)/InlayCLI" describe --pretty > "$(B)/inlay-commands.json"
+	mv "$(B)/inlay-commands.json" docs/agents/inlay-commands.json
 
 cert:
 	bash scripts/make-cert.sh

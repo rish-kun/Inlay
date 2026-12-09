@@ -15,7 +15,7 @@ else
   SCRATCH="$B/spm"; APPNAME="Inlay.app"; EXTRA=()
 fi
 FLAGS=(-c release --scratch-path "$SCRATCH" -Xswiftc -Osize -Xlinker -dead_strip "${EXTRA[@]}")
-swift build "${FLAGS[@]}"
+swift build "${FLAGS[@]}"   # every product: the app (Inlay) and the command line (InlayCLI)
 BIN=$(swift build "${FLAGS[@]}" --show-bin-path)   # build-system layout differs between swiftbuild and native
 APP="$B/$APPNAME"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
 cp -X "$BIN/Inlay" "$APP/Contents/MacOS/Inlay"
@@ -28,11 +28,19 @@ xcrun actool "$ICON/AppIcon.icon" --compile "$ICON/out" --app-icon AppIcon --pla
   --minimum-deployment-target 26.0 --target-device mac --output-partial-info-plist "$ICON/partial.plist" \
   --errors --warnings > /dev/null
 cp -X "$ICON/out/Assets.car" "$ICON/out/AppIcon.icns" "$APP/Contents/Resources/"
+# The `inlay` command line. Not in MacOS/: on a case-insensitive disk `inlay` would be the app's `Inlay`.
+mkdir -p "$APP/Contents/Helpers"
+cp -X "$BIN/InlayCLI" "$APP/Contents/Helpers/inlay"
+# The agent skill file; `inlay describe --skill` prints it.
+install -m 0644 docs/agents/inlay-skill.md "$APP/Contents/Resources/inlay-skill.md"
 strip -x "$APP/Contents/MacOS/Inlay"
+strip "$APP/Contents/Helpers/inlay"   # exports nothing, so every symbol can go (~50 KB)
 xattr -cr "$APP"
 # The app was called Snapline. Its bundle identifier and signing identity keep that name on purpose:
 # Screen Recording and Accessibility grants (TCC), settings, Caches, capture history and the login
 # item are all tied to them, so renaming them would make everyone grant permissions again.
+# Nested code is signed first, with the same identity, then the bundle that seals it.
+codesign --force --sign "Snapline Dev" --identifier dev.snapline.inlay "$APP/Contents/Helpers/inlay"
 codesign --force --sign "Snapline Dev" --identifier dev.snapline.Snapline "$APP"
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 du -sh "$APP"
