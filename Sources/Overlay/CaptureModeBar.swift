@@ -384,4 +384,11 @@ final class ModeBarLayer {
     }
 
     func contains(_ p: CGPoint) -> Bool { !surface.layer.isHidden && surface.frame.contains(p) }
+
+    /// The buttons as they show, for VoiceOver (display-local points); nil while the bar is down.
+    var accessibilityItems: ModeBarAccessibility.Snapshot? {
+        guard !surface.layer.isHidden, let layout, let state = look?.state else { return nil }
+        let o = surface.frame.origin
+        return ModeBarAccessibility.Snapshot(state: state, items: layout.items.map { ($0.item, $0.frame.offsetBy(dx: o.x, dy: o.y)) })
+    }
 }

@@ -106,3 +106,33 @@ import SnaplineUI
     panel.ringFollowsClick(on: try #require(panel.hitTest(slider)), at: slider)
     #expect(stops[panel.keyStop!].control === bar.sizeSlider)
 }
+
+@Test @MainActor func theBackdropPresetGridTakesTheKeyboard() {
+    // The grid's places: gradients 0–11 (two rows of six), colours 12–17, desktop 18, Image File… 19.
+    typealias G = BackdropPresetGrid
+    #expect(G.rows == [Array(0...5), Array(6...11), Array(12...17), [18, 19]])
+    #expect(G.place(after: .right, from: nil, home: 3) == 3)              // the first key rings the chip in use
+    #expect(G.place(after: .right, from: 5, home: 0) == 6)                // on past a row's end
+    #expect(G.place(after: .left, from: 0, home: 0) == 0)
+    #expect(G.place(after: .right, from: 19, home: 0) == 19)
+    #expect(G.place(after: .down, from: 3, home: 0) == 9)
+    #expect(G.place(after: .down, from: 15, home: 0) == 19)               // the nearest in the short last row
+    #expect(G.place(after: .down, from: 19, home: 0) == 19)
+    #expect(G.place(after: .up, from: 19, home: 0) == 13)
+    #expect(G.place(after: .up, from: 2, home: 0) == 2)
+    #expect(G.place(after: .next, from: 19, home: 0) == 0)                // Tab goes round
+    #expect(G.place(after: .previous, from: 0, home: 0) == 19)
+
+    let grid = G(selected: Backdrop.solidPresets[0])
+    var picked: [Backdrop.Fill] = []
+    grid.onPick = { picked.append($0) }
+    // ↓ from White (the chip in use) reaches the desktop picture; Return picks it.
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 12 && grid.solids[0].showsKeyFocus)
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 18 && grid.desktop.showsKeyFocus && !grid.solids[0].showsKeyFocus)
+    #expect(grid.popoverKeyDown(key(36)) && picked == [.wallpaper(blur: 0.5)] && grid.desktop.isSelected)
+    // VoiceOver: a radio group of named presets, the one in use selected.
+    #expect(grid.accessibilityRole() == .radioGroup)
+    #expect(grid.gradients[0].accessibilityLabel() == "Coral" && grid.solids[0].accessibilityLabel() == "White")
+    #expect(grid.desktop.accessibilityLabel() == "Desktop picture" && grid.desktop.accessibilityRole() == .radioButton)
+    #expect(grid.desktop.isAccessibilitySelected() && !grid.solids[0].isAccessibilitySelected())
+}

@@ -102,6 +102,55 @@ final class OverlayView: NSView {
         onInput?(.keyUp(code: e.keyCode))
     }
 
+    // MARK: Accessibility
+
+    /// The all-in-one mode bar on this display, for VoiceOver (nil, or returning nil: no bar up).
+    /// Asked only by accessibility queries, never while drawing.
+    var modeBarItems: (() -> ModeBarAccessibility.Snapshot?)?
+    /// Presses a bar button (VoiceOver's press), as a click on it would.
+    var onModeBarPress: ((ModeBarItem) -> Void)?
+    /// The bar's elements, made on the first accessibility query, one per button for the run.
+    private var barElements: [ModeBarItem: ModeBarElement] = [:]
+
+    private func barElement(_ item: ModeBarItem) -> ModeBarElement {
+        if let e = barElements[item] { return e }
+        let e = ModeBarElement(item: item, host: self)
+        barElements[item] = e
+        return e
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        let own = super.accessibilityChildren() ?? []
+        guard let bar = modeBarItems?() else { return own }
+        return own + bar.items.map { barElement($0.item) }
+    }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let button: ModeBarElement? = MainActor.assumeIsolated {
+            guard let bar = modeBarItems?(), let hit = bar.items.first(where: { screenRect($0.frame).contains(point) }) else { return nil }
+            return barElement(hit.item)
+        }
+        return button ?? super.accessibilityHitTest(point)
+    }
+
+    /// `r` (view points) on screen.
+    func screenRect(_ r: CGRect) -> CGRect {
+        guard let window else { return r }
+        return window.convertToScreen(convert(r, to: nil))
+    }
+
+    /// The bar's state changed: VoiceOver, if it has asked for the buttons, rereads them.
+    func modeBarChanged() {
+        for e in barElements.values { NSAccessibility.post(element: e, notification: .valueChanged) }
+    }
+
+    /// The run is over: no bar to report, and its elements go.
+    func clearModeBarAccessibility() {
+        modeBarItems = nil
+        onModeBarPress = nil
+        barElements = [:]
+    }
+
     /// Ignore synthetic keystrokes other apps post (e.g. a clipboard tool's ⌘C, macshot #477).
     static func isRealKeyboardEvent(_ e: NSEvent) -> Bool {
         guard let cg = e.cgEvent else { return true }

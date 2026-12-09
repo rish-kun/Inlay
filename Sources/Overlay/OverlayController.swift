@@ -303,6 +303,14 @@ public final class OverlayController {
         }
 
         entry.panel.overlayView.onInput = { [weak self] input in self?.handle(input, displayID: cap.display.id) }
+        if s.bar != nil {
+            // For VoiceOver only: read (and the elements made) when an assistive app asks.
+            entry.panel.overlayView.modeBarItems = { [weak bar = entry.layers.bar] in bar?.accessibilityItems }
+            entry.panel.overlayView.onModeBarPress = { [weak self, weak s] item in
+                guard let self, let s, self.session === s else { return }
+                self.choose(item, in: s)
+            }
+        }
         entry.panel.ignoresMouseEvents = false
         entry.panel.orderFrontRegardless()
         panelsUp = true
@@ -714,6 +722,7 @@ public final class OverlayController {
         for other in s.screens.keys { refresh(other, in: s) }
         refreshBar(in: s)
         CATransaction.commit()
+        if let id = s.activeID { pool.panels[id]?.panel.overlayView.modeBarChanged() }
     }
 
     /// Selects the previous area again, on its display, to adjust or take (Return, or a click in it).
@@ -774,6 +783,7 @@ public final class OverlayController {
         for entry in pool.panels.values {
             entry.panel.ignoresMouseEvents = true
             entry.panel.overlayView.onInput = nil
+            entry.panel.overlayView.clearModeBarAccessibility()
             entry.layers.setZoom(cursor: nil, bounds: .zero)   // a held frozen screen shows unmagnified
             entry.layers.bar.hide()
             entry.layers.setCrosshair(nil, bounds: .zero)

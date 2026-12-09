@@ -126,7 +126,8 @@ extension AppDelegate {
             b.autoBalance = true
             editor.apply(.backdrop(old: editor.editorDocument.backdrop, new: b))
             try? await Task.sleep(for: .milliseconds(400))
-            if let grid = editor.openBackdropPresetsForSelfTest() {
+            // With the keyboard's focus ring: on the chip in use (dark), one along from it (light).
+            if let grid = editor.openBackdropPresetsForSelfTest(focusSteps: name.hasPrefix("dark") ? 0 : 1) {
                 try? await Task.sleep(for: .milliseconds(300))
                 if let view = grid.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: rep)

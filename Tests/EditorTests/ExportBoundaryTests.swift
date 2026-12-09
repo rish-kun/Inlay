@@ -142,3 +142,26 @@ private func near(_ p: RGBA8, _ hex: UInt32, tolerance: Int = 24) -> Bool {
         #expect(e.canvas.selectionLineWidth.map { abs($0 - 1.5 / m) < 0.001 } == true, "\(m)")
     }
 }
+
+@Test @MainActor func aPictureBackdropStillLoadingIsInEveryExport() throws {
+    // A picture fill just picked (it loads off the main thread): an export made at once draws the
+    // picture, not the plain stand-in fill.
+    let dir = FileManager.default.temporaryDirectory.appending(path: "snapline-backdrop-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "red.png")
+    _ = try ImageEncoder.write(TestImages.solid(width: 64, height: 64, rgba: (255, 0, 0, 255)), as: .png, downscaleTo1x: false, scale: 1, to: url)
+    let exports = Exports()
+    let e = makeEditor(exports)
+    e.backdropEdited(Backdrop(fill: .image(path: url.path), padding: 40, shadow: 0), final: true)
+    #expect(e.canvas.wallpaper == nil)   // still loading
+    e.saveImage(nil)
+    let e2 = makeEditor(exports)
+    e2.backdropEdited(Backdrop(fill: .image(path: url.path), padding: 40, shadow: 0), final: true)
+    e2.copyImage(nil)
+    for name in ["save", "copy"] {
+        let img = try #require(exports.images[name], "\(name)")
+        let px = PixelReader.sample(img, pixelRect: CGRect(x: 10, y: 150, width: 10, height: 10), convertToSRGB: true)
+        #expect(!px.isEmpty && px.allSatisfy { $0.r > 240 && $0.g < 20 && $0.b < 20 }, "\(name)")
+    }
+}

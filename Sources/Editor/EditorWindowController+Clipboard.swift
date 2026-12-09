@@ -72,11 +72,23 @@ extension EditorWindowController {
     /// shows now: text being typed committed, and the base, document and images as they are.
     func exportSnapshot() -> SharedPNG {
         finishTextEditing()
-        let base = baseImage, document = editorDocument, scale = scale, wallpaper = canvas.wallpaper
+        let base = baseImage, document = editorDocument, scale = scale, picture = exportPicture()
         let extended = preferences.extendedCanvas, edges = edgeFill
         let images = assets.snapshot(document.annotations.compactMap { if case .image(let id, _) = $0.shape { id } else { nil } })
         return SharedPNG {
-            Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper, extended: extended, edges: edges)
+            // A backdrop picture still loading is waited for here, off the main thread; one that
+            // takes too long fails the copy (which says so) rather than copy a stand-in fill.
+            let wallpaper: CGImage?
+            switch picture {
+            case .ready(let w): wallpaper = w
+            case .loading(let load):
+                switch load.wait(PictureLoad.copyWait) {
+                case .picture(let w): wallpaper = w
+                case .unreadable: wallpaper = nil   // the plain fill the canvas falls back to
+                case .pending: return nil
+                }
+            }
+            return Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper, extended: extended, edges: edges)
         }
     }
 

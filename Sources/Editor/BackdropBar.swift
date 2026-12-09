@@ -400,6 +400,8 @@ final class BackdropBar: NSView, OptionsPanelContent {
         }
         presets.show(content: grid, relativeTo: fillWell, edge: .below)
         presetGrid = grid
+        // Opened from the keyboard (the options panel's focus is on the well): the ring goes on.
+        if fillWell.showsKeyFocus { grid.focusSelected() }
     }
 
     private func reverseColors() {
@@ -489,18 +491,28 @@ final class BackdropSwatch: SLControl {
 
     override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
     override var accessibilityKind: NSAccessibility.Role? { .radioButton }
+    override func accessibilityLabel() -> String? { BackdropFillDrawing.name(fill) }
     override func accessibilityValue() -> Any? { NSNumber(value: isSelected) }
+    override func isAccessibilitySelected() -> Bool { isSelected }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Hovered, the chip lifts a little inside its ring's room.
         let grow: CGFloat = isHovered && !isSelected ? 0 : 1
         BackdropFillDrawing.draw(fill, in: bounds.insetBy(dx: 2 + grow, dy: 2 + grow), radius: 6, ctx: ctx, view: self)
-        if isSelected || showsKeyFocus {
+        // The keyboard's focus: a wider halo in the focus colour, under the selection's line, so
+        // a chip that is both shows both. Colours resolved in this view's appearance (a dynamic
+        // colour's `.cgColor` ignores it).
+        if showsKeyFocus {
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+            ctx.setLineWidth(3)
+            ctx.setStrokeColor(SLTheme.cgColor(SLTheme.focusRing, in: self))
+            ctx.strokePath()
+        }
+        if isSelected {
             ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
             ctx.setLineWidth(1.5)
-            // Resolved in this view's appearance (a dynamic colour's `.cgColor` ignores it).
-            ctx.setStrokeColor(SLTheme.cgColor(isSelected ? SLTheme.accent : SLTheme.focusRing, in: self))
+            ctx.setStrokeColor(SLTheme.cgColor(SLTheme.accent, in: self))
             ctx.strokePath()
         }
     }
@@ -552,8 +564,11 @@ final class BackdropFillWell: SLControl {
 /// The backdrop presets, in a small grid under the fill well: twelve gradients (two rows of six),
 /// six solid colours, then the desktop picture and Image File…. Picking one applies it at once and
 /// keeps the grid open, so fills can be tried in turn.
+/// Shown in an `SLPopover`, it takes the keyboard: the arrows move a focus ring about the grid,
+/// Tab and ⇧Tab through the chips and Image File… in turn, Return or Space picks; Esc (the
+/// popover's) closes. VoiceOver reads it as a radio group of the presets, by name.
 @MainActor
-final class BackdropPresetGrid: NSView {
+final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     var onPick: ((Backdrop.Fill) -> Void)?
     var onChooseImage: (() -> Void)?
     static let columns = 6
@@ -571,9 +586,11 @@ final class BackdropPresetGrid: NSView {
     init(selected: Backdrop.Fill) {
         super.init(frame: .zero)
         for s in swatches {
+            // The fill, not the swatch: a swatch holding a closure that holds it would never be freed.
+            let fill = s.fill
             s.onPress = { [weak self] in
-                self?.select(s.fill)
-                self?.onPick?(s.fill)
+                self?.select(fill)
+                self?.onPick?(fill)
             }
             addSubview(s)
         }
@@ -584,6 +601,9 @@ final class BackdropPresetGrid: NSView {
         select(selected)
         setFrameSize(Self.size(buttonHeight: chooseImage.intrinsicContentSize.height))
         layoutGrid()
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityLabel("Background presets")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -627,5 +647,76 @@ final class BackdropPresetGrid: NSView {
     /// Rings `fill`'s chip, if it's a preset.
     func select(_ fill: Backdrop.Fill) {
         for s in swatches { s.isSelected = s.fill == fill || (s === desktop && { if case .wallpaper = fill { true } else { false } }()) }
+    }
+
+    // MARK: Keyboard
+
+    /// What the keyboard moves through, in reading order: the chips, then Image File….
+    var focusOrder: [SLControl] { swatches + [chooseImage] }
+    /// The place in `focusOrder` with the focus ring (nil: none yet).
+    private(set) var focused: Int?
+
+    /// The grid's rows, as places in `focusOrder`: two of gradients, one of colours, then the
+    /// desktop picture beside Image File….
+    static var rows: [[Int]] {
+        var rows: [[Int]] = [], start = 0
+        for count in [Backdrop.gradientPresets.count, Backdrop.solidPresets.count] {
+            for r in stride(from: 0, to: count, by: columns) { rows.append(Array(start + r ..< start + min(r + columns, count))) }
+            start += count
+        }
+        rows.append([start, start + 1])
+        return rows
+    }
+
+    enum Move { case left, right, up, down, next, previous }
+
+    /// Where `move` takes the focus from `place` (nil: none yet, which starts at `home`).
+    /// ← → step through the reading order (on past a row's end), stopping at the grid's ends;
+    /// ↑ ↓ keep the column (the nearest in a shorter row), stopping at the top and bottom rows;
+    /// Tab and ⇧Tab step through the reading order, round from the end to the start.
+    static func place(after move: Move, from place: Int?, home: Int) -> Int {
+        let rows = rows, count = rows.reduce(0) { $0 + $1.count }
+        guard let place, let row = rows.firstIndex(where: { $0.contains(place) }) else { return home }
+        let column = place - rows[row][0]
+        switch move {
+        case .left: return max(place - 1, 0)
+        case .right: return min(place + 1, count - 1)
+        case .previous: return (place - 1 + count) % count
+        case .next: return (place + 1) % count
+        case .up, .down:
+            let r = move == .up ? max(row - 1, 0) : min(row + 1, rows.count - 1)
+            return rows[r][min(column, rows[r].count - 1)]
+        }
+    }
+
+    /// Puts the focus ring on the chip in use (or the first): the grid was opened from the keyboard.
+    func focusSelected() { setFocus(home) }
+
+    private var home: Int { swatches.firstIndex(where: \.isSelected) ?? 0 }
+
+    private func setFocus(_ i: Int) {
+        focused = i
+        for (k, c) in focusOrder.enumerated() { c.showsKeyFocus = k == i }
+        // VoiceOver follows the ring.
+        NSAccessibility.post(element: focusOrder[i], notification: .focusedUIElementChanged)
+    }
+
+    func popoverKeyDown(_ event: NSEvent) -> Bool {
+        let move: Move
+        switch event.keyCode {
+        case 123: move = .left
+        case 124: move = .right
+        case 126: move = .up
+        case 125: move = .down
+        case 48: move = event.modifierFlags.contains(.shift) ? .previous : .next   // Tab, ⇧Tab
+        case 36, 76, 49:                                                            // Return, Enter, Space
+            guard let focused else { return false }
+            focusOrder[focused].performPress()
+            return true
+        default:
+            return false
+        }
+        setFocus(Self.place(after: move, from: focused, home: home))
+        return true
     }
 }

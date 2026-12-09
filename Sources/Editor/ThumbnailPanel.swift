@@ -880,7 +880,9 @@ public final class ThumbnailPanel {
             swipeOrigin = nil
             switch ThumbnailSwipe.outcome(offset: dx, velocity: velocity, width: home.width) {
             case .dismiss(let direction):
+                // Swiped away is closed, as Esc or ✕ would: the coordinator drops the capture.
                 leave(.fly(direction: direction, velocity: velocity))
+                actions.close()
             case .restore:
                 let back = NSRect(origin: o, size: panel.frame.size)
                 guard !reduceMotion else { panel.setFrame(back, display: false); panel.alphaValue = 1; return }

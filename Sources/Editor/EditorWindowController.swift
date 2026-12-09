@@ -125,7 +125,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var builtHUD: CanvasHUD?
     /// The picture fill (`EditorWindowController+Backdrop`) the canvas has loaded, and the one loading.
     var pictureShown: String?
-    var pictureLoading: String?
+    var pictureLoad: PictureLoad?
     /// Pictures that couldn't be read: not tried again.
     var picturesUnavailable: Set<String> = []
     /// What Auto-balance's margins were last measured from.
@@ -380,7 +380,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
         topBar.dragHandle.onDragStart = { [weak self] event in
-            guard let self, let img = exportImage() else { return }
+            guard let self, pictureReadyForExport(), let img = exportImage() else { return }
             DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
         }
         magnifyObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView,
@@ -686,9 +686,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The final image: crop plus annotations, at native pixels. The one export boundary (Copy,
     /// Save, Save As, Pin, Copy Text, Esc-copy, drag-out): text still being typed is committed
     /// first, so the image holds what the user sees.
+    /// A picture backdrop still loading is waited for (briefly): nil, with a toast, if it isn't ready.
     public func exportImage() -> CGImage? {
         finishTextEditing()
-        return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: canvas.wallpaper,
+        guard pictureReadyForExport(), case .ready(let wallpaper) = exportPicture() else { return nil }
+        return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: wallpaper,
                                extended: preferences.extendedCanvas, edges: edgeFill)
     }
 
@@ -1068,7 +1070,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func pinImage(_ sender: Any?) { exported(actions.pin) }
 
     private func exported(_ action: @MainActor (CGImage) -> Void) {
-        guard fitsOutputLimit() else { return }
+        // The backdrop's picture first: one still loading says so itself, rather than "couldn't export".
+        guard fitsOutputLimit(), pictureReadyForExport() else { return }
         guard let img = exportImage() else { Self.showError("Couldn't export the image"); return }
         action(img)
     }

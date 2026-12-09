@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import Overlay
 
@@ -50,4 +50,39 @@ import Testing
     let c = OverlayGeometry.crosshairLines(at: CGPoint(x: 50.7, y: 20.2), bounds: b, scale: 2)
     #expect(c.vertical == CGRect(x: 50.5, y: 0, width: 0.5, height: 100))
     #expect(c.horizontal == CGRect(x: 0, y: 20, width: 200, height: 0.5))
+}
+
+@Test @MainActor func modeBarButtonsAreVoiceOverElementsWhereTheyAreDrawn() throws {
+    _ = NSApplication.shared
+    let panel = OverlayPanel(frame: CGRect(x: 100, y: 200, width: 1200, height: 800))
+    let view = panel.overlayView
+    view.frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+    let bar = ModeBarLayer()
+    // Normal use: nobody has asked, and no bar is reported.
+    #expect(view.accessibilityChildren()?.contains { $0 is ModeBarElement } != true)
+    let state = ModeBarState(mode: .window, timer: .five, canRecall: true)
+    bar.show(ModeBarRenderer.Look(state: state, hovered: nil, pressed: nil, dark: false, scale: 2),
+             bounds: CGRect(x: 0, y: 0, width: 1200, height: 800), bottom: 28, motion: false)
+    view.modeBarItems = { bar.accessibilityItems }
+    var pressed: [ModeBarItem] = []
+    view.onModeBarPress = { pressed.append($0) }
+
+    let elements = (view.accessibilityChildren() ?? []).compactMap { $0 as? ModeBarElement }
+    #expect(elements.map { $0.accessibilityLabel() ?? "" }
+            == ["Area, 1", "Window, 2", "Fullscreen, 3", "Scrolling, 4", "Text, 5", "Timer: 5 seconds, T", "Previous area, R"])
+    #expect(elements.map { $0.accessibilityRole() } == Array(repeating: .radioButton, count: 5) + [.button, .button])
+    #expect(elements.map { $0.isAccessibilitySelected() } == [false, true, false, false, false, false, false])
+    #expect(elements[5].accessibilityValue() as? String == "5 seconds")
+    // On screen where they're drawn: the panel's origin, the bar's place on it, the button's in the bar.
+    let layout = ModeBarRenderer.layout(state), barOrigin = bar.surface.frame.origin
+    for (e, (_, frame)) in zip(elements, layout.items) {
+        #expect(e.accessibilityFrame() == frame.offsetBy(dx: 100 + barOrigin.x, dy: 200 + barOrigin.y))
+    }
+    let mid = elements[2].accessibilityFrame()
+    #expect(view.accessibilityHitTest(CGPoint(x: mid.midX, y: mid.midY)) as? ModeBarElement === elements[2])
+    #expect(elements[2].accessibilityPerformPress() && pressed == [.mode(.fullscreen)])
+    // The same elements on the next query; none once the bar is down.
+    #expect((view.accessibilityChildren() ?? []).compactMap { $0 as? ModeBarElement }.first === elements[0])
+    bar.hide()
+    #expect(view.accessibilityChildren()?.contains { $0 is ModeBarElement } != true)
 }
