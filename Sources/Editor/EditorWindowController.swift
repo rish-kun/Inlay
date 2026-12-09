@@ -171,6 +171,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Edges snap within 6 pt.
     private var snapRadius: Int { Int((6 * scale).rounded()) }
 
+    /// The pending crop's edges within 5 screen points of image point `p`, at the current zoom.
+    func cropEdges(of r: CGRect, at p: CGPoint) -> CropEdges {
+        CropEdges.hit(r, at: p, tolerance: 5 * scale / max(scrollView.magnification, 0.01))
+    }
+
     /// Shapes whose box snaps to edges in the image when drawn.
     static func snappingShapes(_ s: Shape) -> Bool {
         switch s {
@@ -401,6 +406,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
+        canvas.autoscrollsDrag = { [weak self] in self?.gesture?.cropping == true }
         topBar.dragHandle.onDragStart = { [weak self] event in
             guard let self, pictureReadyForExport(), let img = exportImage() else { return }
             DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
@@ -462,6 +468,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         FlowTrace.mark("showWindow returned")
         #endif
         window.makeFirstResponder(canvas)
+        // A tall image (a scrolling capture) opens fitted to its width, at its top.
+        if let clip = clipView, canvas.frame.height > clip.bounds.height { scrollToTop() }
         NSApp.activate()
         let opened = openedAt
         DispatchQueue.main.async {
@@ -799,6 +807,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 beginText(at: p, existing: nil)
                 return
             }
+            // An edge of the pending crop moves just that edge (trimming a long capture end by end).
+            if currentTool == .crop, let r = pendingCrop, case let edges = cropEdges(of: r, at: p), !edges.isEmpty {
+                let g = ToolController(tool: .crop, style: style(for: .crop))
+                g.beginCropAdjust(r, edges: edges, at: p)
+                gesture = g
+                imageAnchor = imageOriginOnScreen()
+                return
+            }
             // A handle of the current selection wins over everything under it.
             if let sel = selected, let h = handle(of: sel, at: p) {
                 let g = ToolController(tool: currentTool, style: style(for: currentTool))
@@ -841,12 +857,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             guard let g = gesture else { return }
             gesture = nil
             defer { gestureEnded() }
+            // Moved edges stay where they were dropped: snapping could shift the ones left alone.
+            let adjusted = g.adjustsCrop
             var op = g.mouseUp(p, time: time)
             canvas.setPreview(nil)
             let snaps = !command && !g.usedShift
             if currentTool == .crop {
                 if let r = g.pendingCrop {
-                    setPendingCrop(snaps ? EdgeSnapper.snap(r, in: baseImage, radius: snapRadius) : r)
+                    setPendingCrop(snaps && !adjusted ? EdgeSnapper.snap(r, in: baseImage, radius: snapRadius) : r)
                 } else if op == nil, !hadPendingCrop, selectedID == nil {
                     // A plain click on empty space selects the uniform region under it.
                     setPendingCrop(EdgeSnapper.floodBounds(at: p, in: baseImage))
@@ -1041,6 +1059,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let sel = selected, handle(of: sel, at: p) == nil,
            AnnotationGeometry.hitTest(sel, p, tolerance: 4 * scale, scale: scale) {
             canvas.hoverCursor = .openHand
+        } else if currentTool == .crop, let r = pendingCrop, case let edges = cropEdges(of: r, at: p), !edges.isEmpty {
+            canvas.hoverCursor = edges.cursor
         } else {
             canvas.hoverCursor = nil
         }
@@ -1309,13 +1329,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                         display: true)
     }
 
-    /// View ▸ Fit (⌘1): also hands the window back to the document, to re-fit as it changes.
+    /// View ▸ Fit (⌘1): also hands the window back to the document, to re-fit as it changes. The
+    /// menu's Fit shows the whole image; a fit of the editor's own (after a crop in a window the
+    /// user sized) fits a tall image's width instead, at its top, as the editor opens it.
     @objc func zoomToFit(_ sender: Any?) {
         if sender != nil { resumeAutoFit() }
         // Measured after layout. The image keeps the canvas margin on every side, as when the editor opened.
         window?.contentView?.layoutSubtreeIfNeeded()
         let m = 2 * EditorWindowSizing.margin, visible = scrollView.contentSize, img = canvas.bounds.size
-        setZoom(min((visible.width - m) / img.width, (visible.height - m) / img.height))
+        let width = (visible.width - m) / img.width, whole = min(width, (visible.height - m) / img.height)
+        let tall = sender == nil && EditorWindowSizing.isTall(img, whole: whole, width: width)
+        setZoom(tall ? width : whole)
+        if tall { scrollToTop() }
         if sender != nil { showZoomHUD() }
     }
 

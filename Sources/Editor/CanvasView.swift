@@ -658,10 +658,44 @@ final class CanvasView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         onMouse?(.dragged(imagePoint(from: event), shift: event.modifierFlags.contains(.shift), time: event.timestamp))
+        guard autoscrollsDrag?() == true else { return }
+        lastDrag = event
+        if autoscroll(with: event) { redispatchDrag() }
+        if autoscrollTimer == nil {
+            // Keeps scrolling while the pointer rests past the edge (no drag events come then).
+            autoscrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.autoscrollTick() }
+            }
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
+        stopAutoscroll()
         onMouse?(.up(imagePoint(from: event), command: event.modifierFlags.contains(.command), time: event.timestamp))
+    }
+
+    /// While true for the drag under way (a crop being drawn or trimmed), dragging past the
+    /// visible edge of a canvas bigger than the window scrolls it, so a long capture can be cropped.
+    var autoscrollsDrag: (() -> Bool)?
+    private var autoscrollTimer: Timer?
+    private var lastDrag: NSEvent?
+
+    private func autoscrollTick() {
+        guard let e = lastDrag, NSEvent.pressedMouseButtons & 1 != 0, autoscrollsDrag?() == true else { stopAutoscroll(); return }
+        guard !visibleRect.contains(convert(e.locationInWindow, from: nil)) else { return }
+        if autoscroll(with: e) { redispatchDrag() }
+    }
+
+    /// The canvas moved under a pointer that didn't: the drag goes on to the point now under it.
+    private func redispatchDrag() {
+        guard let e = lastDrag else { return }
+        onMouse?(.dragged(imagePoint(from: e), shift: e.modifierFlags.contains(.shift), time: e.timestamp))
+    }
+
+    private func stopAutoscroll() {
+        autoscrollTimer?.invalidate()
+        autoscrollTimer = nil
+        lastDrag = nil
     }
 
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: .crosshair) }

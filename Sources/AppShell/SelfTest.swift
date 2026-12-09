@@ -31,7 +31,8 @@ extension AppDelegate {
 
     /// `--scroll-selftest`: a window with a tall generated page, scrolled programmatically by
     /// 237 pt eight times under a manual-mode session; prints the stitched height against the
-    /// expected one, and memory before and after.
+    /// expected one, and memory before and after. Then automatic runs that must stop by
+    /// themselves at the page's end (`autoScrollRuns`).
     func runScrollSelfTest() {
         Task {
             await capture.warmUp()
@@ -46,6 +47,8 @@ extension AppDelegate {
             scroll.documentView = doc
             window.contentView = scroll
             window.center()
+            // Clear of anything floating above it (a system alert would sit in every frame).
+            if let spot = Self.uncoveredFrame(size: window.frame.size, preferring: window.frame) { window.setFrame(spot, display: false) }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             try? await Task.sleep(for: .milliseconds(700))
@@ -90,6 +93,7 @@ extension AppDelegate {
             malloc_zone_pressure_relief(nil, 0)
             line += String(format: " after-run-%d-mb=%.1f\n", run, Self.footprintMB())
             }
+            line += await Self.autoScrollRuns(scroll: scroll, doc: doc, region: region, display: display)
             window.close()
             window.contentView = nil   // drop the test page's own (tall) backing store
             try? await Task.sleep(for: .seconds(2))
@@ -98,6 +102,87 @@ extension AppDelegate {
             print(line + String(format: " footprint-before-mb=%.1f after-mb=%.1f", before, Self.footprintMB()))
             if ProcessInfo.processInfo.environment["SNAPLINE_STAY"] == nil { exit(0) }
         }
+    }
+
+    /// A frame of `size` on some screen that no window above the floating level overlaps (alerts,
+    /// notifications): `preferring` when it's clear, else the first clear corner or centre of a
+    /// screen's visible frame. Nil when there's none (the test then runs where it is).
+    static func uncoveredFrame(size: CGSize, preferring: CGRect) -> CGRect? {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let primary = DisplayInfo.primaryHeight
+        let covers: [CGRect] = info.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int ?? 0) > Int(CGWindowLevelForKey(.floatingWindow)),
+                  (w[kCGWindowOwnerPID as String] as? Int32) != getpid(),
+                  let d = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: d),
+                  r.width < 1000 else { return nil }   // menu bars span their screen and never reach the window
+            return ScreenGeometry.cgToAppKit(r, primaryHeight: primary)
+        }
+        func clear(_ f: CGRect) -> Bool { !covers.contains { $0.intersects(f) } }
+        if clear(preferring) { return preferring }
+        for screen in NSScreen.screens {
+            let v = screen.visibleFrame.insetBy(dx: 20, dy: 20)
+            guard v.width >= size.width, v.height >= size.height else { continue }
+            let spots = [CGPoint(x: v.midX - size.width / 2, y: v.midY - size.height / 2), CGPoint(x: v.minX, y: v.maxY - size.height),
+                         CGPoint(x: v.maxX - size.width, y: v.maxY - size.height), CGPoint(x: v.minX, y: v.minY),
+                         CGPoint(x: v.maxX - size.width, y: v.minY)]
+            if let f = spots.map({ CGRect(origin: $0, size: size) }).first(where: clear) { return f }
+        }
+        return nil
+    }
+
+    /// Automatic scrolling on the same page, with nobody finishing it: the session scrolls the page
+    /// itself through its `scrollDriver` (no wheel events, the pointer never moves) and must stop at
+    /// the page's end with all of it. `plain` jumps each step; `smooth` animates each step over
+    /// 300 ms and scrolls 1.3× what it's asked (as some apps do), on a page that loads its last
+    /// third a second after reaching its end; `up` starts at the bottom and scrolls up.
+    static func autoScrollRuns(scroll: NSScrollView, doc: NSView, region: CGRect, display: DisplayInfo) async -> String {
+        var line = ""
+        let fullHeight: CGFloat = 3000
+        for name in ["plain", "smooth", "up"] {
+            let smooth = name == "smooth"
+            doc.setFrameSize(NSSize(width: doc.frame.width, height: smooth ? 2000 : fullHeight))
+            doc.needsDisplay = true
+            let maxY = { doc.frame.height - scroll.contentView.bounds.height }
+            func set(_ y: CGFloat) {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: min(max(y, 0), maxY())))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            set(name == "up" ? maxY() : 0)
+            try? await Task.sleep(for: .milliseconds(400))
+            let session = ScrollSession(region: region, display: display, mode: .auto(name == "up" ? .up : .down), maxHeight: 20_000, speed: 2)
+            var grown = false
+            // Positive scrolls up: the page's top comes into view (the flipped page's y falls).
+            session.scrollDriver = { points in
+                let from = scroll.contentView.bounds.origin.y
+                guard smooth else { set(from - points); return }
+                let to = from - points * 1.3
+                Task { @MainActor in
+                    for i in 1...6 {
+                        set(from + (to - from) * CGFloat(i) / 6)
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    // The end reached: the rest of the page arrives a second later.
+                    if !grown, scroll.contentView.bounds.origin.y >= maxY() - 1 {
+                        grown = true
+                        try? await Task.sleep(for: .seconds(1))
+                        doc.setFrameSize(NSSize(width: doc.frame.width, height: fullHeight))
+                        doc.needsDisplay = true
+                    }
+                }
+            }
+            let start = ContinuousClock.now
+            let outcome = await session.run()
+            let secs = Double((ContinuousClock.now - start).components.seconds)
+            let expected = Int(fullHeight * display.scale)
+            if case .image(let img, _) = outcome {
+                let ok = abs(img.height - expected) <= Int(2 * display.scale) && session.stopReason == .reachedEnd
+                line += "auto-\(name) scroll-height=\(img.height) expected=\(expected) stop=\(session.stopReason.map { "\($0)" } ?? "none")"
+                line += " seconds=\(Int(secs)) \(ok ? "ok" : "FAIL")\n"
+            } else {
+                line += "auto-\(name) scroll-failed \(outcome) FAIL\n"
+            }
+        }
+        return line
     }
 
     /// `--ocr-selftest`: recognizes a full-display capture twice and prints time and memory.

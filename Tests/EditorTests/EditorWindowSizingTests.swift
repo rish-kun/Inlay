@@ -88,9 +88,10 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
                 let l = layout(px, scale: scale, on: screen)
                 #expect(screen.contains(l.frame), "\(px) on \(screen)")
                 #expect(l.magnification > 0 && l.magnification <= 1)
-                // The image at its magnification fits inside the canvas.
+                // The image at its magnification fits inside the canvas; a tall one (a scrolling
+                // capture) fits its width and scrolls.
                 #expect(CGFloat(px.0) / scale * l.magnification <= l.frame.width + 0.01)
-                #expect(CGFloat(px.1) / scale * l.magnification <= l.frame.height - chrome + 0.01)
+                #expect(CGFloat(px.1) / scale * l.magnification <= l.frame.height - chrome + 0.01 || px.1 > 2 * px.0, "\(px) on \(screen)")
                 // A scaled-down image's window keeps clear of the screen edges (screens with room for it).
                 if l.magnification < 1, screen.height > 2 * EditorWindowSizing.minSize.height { #expect(screen.insetBy(dx: 11.5, dy: 11.5).contains(l.frame), "\(px) on \(screen)") }
             }
@@ -230,9 +231,11 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
     #expect(EditorWindowSizing.zoomToShow(CGSize(width: 256, height: 186), width: 443, maxHeight: maxHeight, chromeHeight: chrome) == 1)
     // Shottr's reference with a backdrop (939×581 pt) in its 859 pt window: as wide as fits, margins kept.
     #expect(EditorWindowSizing.zoomToShow(CGSize(width: 939, height: 581), width: 859, maxHeight: maxHeight, chromeHeight: chrome) == 843.0 / 939)
-    // A tall framed image: as tall as the screen's inset allows.
-    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 400, height: 2000), width: 859, maxHeight: maxHeight, chromeHeight: chrome)
-            == (maxHeight - chrome - 16) / 2000)
+    // A framed image too tall to show whole above 50% of its width-fit zoom: as tall as the screen's inset allows.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 400, height: 1500), width: 859, maxHeight: maxHeight, chromeHeight: chrome)
+            == (maxHeight - chrome - 16) / 1500)
+    // Taller than that it's a long capture: it fits the width (here 100%) and scrolls.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 400, height: 2000), width: 859, maxHeight: maxHeight, chromeHeight: chrome) == 1)
 }
 
 @Test func refittedWindowKeepsItsTopEdgeOrMovesUpAtTheScreenBottom() {
@@ -720,4 +723,28 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
     // A window near the right edge keeps its centre's height but is pulled back on screen.
     let edge = EditorWindowSizing.layout(imageSize: size, chromeHeight: chrome, visibleFrame: main, center: CGPoint(x: 1800, y: 570))
     #expect(edge.frame == CGRect(x: 1419, y: 115, width: 501, height: 911))
+}
+
+@Test func scrollingCaptureFitsItsWidthAndScrollsInsteadOfShrinkingToASliver() {
+    // 1200×12000 px @2x: fitted whole it would show at 14%, 87 pt wide.
+    let l = layout((1200, 12000))
+    #expect(l.magnification == 1)
+    // 600 pt of image + margins wide, the inset screen's height tall.
+    #expect(l.frame == CGRect(x: 652, y: 103, width: 616, height: 935))
+}
+
+@Test func tallCaptureWiderThanTheScreenFitsTheScreensWidth() {
+    let l = layout((5000, 30000))
+    // 1920 − 2 × 12 inset − 16 margins = 1880 pt for 2500 pt of image.
+    #expect(abs(l.magnification - 1880.0 / 2500) < 1e-9)
+    #expect(l.frame.height == 935 && l.frame.width == 1896)
+}
+
+@Test func croppedTallCaptureKeepsFittingItsWidth() {
+    let l = EditorWindowSizing.refit(canvasSize: CGSize(width: 600, height: 5000), canvasTopLeft: nil, currentZoom: 1,
+                                     frame: CGRect(x: 652, y: 103, width: 616, height: 935), chromeHeight: chrome, visibleFrame: main)
+    #expect(l.magnification == 1)
+    #expect(l.frame.size == CGSize(width: 616, height: 935))
+    // A restored window's zoom follows the same rule.
+    #expect(EditorWindowSizing.zoomToShow(CGSize(width: 600, height: 6000), width: 616, maxHeight: 935, chromeHeight: chrome) == 1)
 }

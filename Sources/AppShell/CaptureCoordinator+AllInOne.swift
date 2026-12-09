@@ -87,21 +87,11 @@ extension CaptureCoordinator {
     }
 
     /// A scrolling capture of `region` (global CG points): Inlay scrolls when it may (Accessibility),
-    /// otherwise the user does. Esc cancels, Return finishes.
+    /// otherwise the user does, and the HUD says why. Esc cancels, Return finishes.
     private func scroll(_ region: CGRect, on d: DisplayInfo) async {
-        let mode: ScrollMode = AccessibilityPrompt.isTrusted ? .auto(.down) : .manual
-        // Let the overlay leave the screen before filming starts.
-        try? await Task.sleep(for: .milliseconds(150))
-        let session = ScrollSession(region: region, display: d, mode: mode, maxHeight: settings.scrollMaxHeight, speed: settings.scrollSpeed)
-        let keys = [hotkeys?.registerTemporary(keyCode: 53) { session.cancel() },
-                    hotkeys?.registerTemporary(keyCode: 36) { session.finish() }].compactMap { $0 }
-        let outcome = await session.run()
-        keys.forEach { hotkeys?.unregisterTemporary($0) }
-        switch outcome {
-        case .image(let img, let scale): await deliver(img, scale: scale, kind: mode == .manual ? .manualScrolling : .scrolling)
-        case .cancelled: break
-        case .failed(let message): Toast.show(message, kind: .error)
-        }
+        let auto = AccessibilityPrompt.isTrusted
+        await runScrollSession(region, on: d, mode: auto ? .auto(.down) : .manual, note: auto ? nil : AccessibilityPrompt.manualNote,
+                               kind: auto ? .scrolling : .manualScrolling)
     }
 
     // MARK: - Window captures with padding

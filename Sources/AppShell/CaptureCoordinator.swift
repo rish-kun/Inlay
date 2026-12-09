@@ -158,16 +158,22 @@ public final class CaptureCoordinator {
     }
 
     /// Select an area, then capture it while the page scrolls (Inlay scrolls in auto
-    /// modes; the user does in manual mode). Esc cancels, Return finishes.
+    /// modes; the user does in manual mode). Esc cancels, Return finishes. Without Accessibility,
+    /// auto modes explain that once, then fall back to manual scrolling (the HUD says why).
     private func runScrolling(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant) async {
-        let mode: ScrollMode = switch kind {
+        var mode: ScrollMode = switch kind {
         case .scrollingUp: .auto(.up)
         case .manualScrolling: .manual
         default: .auto(.down)
         }
+        var note: String?
         if mode != .manual, !AccessibilityPrompt.isTrusted {
-            AccessibilityPrompt.show { [weak self] in Task { await self?.perform(.manualScrolling) } }
-            return
+            guard AccessibilityPrompt.hasExplained else {
+                AccessibilityPrompt.show { [weak self] in Task { await self?.perform(.manualScrolling) } }
+                return
+            }
+            mode = .manual
+            note = AccessibilityPrompt.manualNote
         }
         let d: DisplayInfo, localRect: CGRect
         switch await selectOnScreen(.area, false, triggeredAt, false) {
@@ -177,15 +183,28 @@ public final class CaptureCoordinator {
         }
         let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
         let region = ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight)
+        await runScrollSession(region, on: d, mode: mode, note: note, kind: mode == .manual && kind != .manualScrolling ? .manualScrolling : kind)
+    }
+
+    /// Films `region` (global CG points) while the page scrolls, then delivers the stitched image.
+    /// Esc cancels, Return finishes; a capture that stopped short of the page's end says why.
+    func runScrollSession(_ region: CGRect, on d: DisplayInfo, mode: ScrollMode, note: String?, kind: CaptureKind) async {
         // Let the overlay leave the screen before filming starts.
         try? await Task.sleep(for: .milliseconds(150))
         let session = ScrollSession(region: region, display: d, mode: mode, maxHeight: settings.scrollMaxHeight, speed: settings.scrollSpeed)
+        session.note = note
         let keys = [hotkeys?.registerTemporary(keyCode: 53) { session.cancel() },
                     hotkeys?.registerTemporary(keyCode: 36) { session.finish() }].compactMap { $0 }
         let outcome = await session.run()
         keys.forEach { hotkeys?.unregisterTemporary($0) }
         switch outcome {
-        case .image(let img, let scale): await deliver(img, scale: scale, kind: kind)
+        case .image(let img, let scale):
+            await deliver(img, scale: scale, kind: kind)
+            switch session.stopReason {
+            case .maxHeight: Toast.show("Stopped at the \(settings.scrollMaxHeight.formatted()) px limit")
+            case .lostTrack: Toast.show("Stopped where the page stopped lining up")
+            case .reachedEnd, .pointerAway, nil: break
+            }
         case .cancelled: break
         case .failed(let message): Toast.show(message, kind: .error)
         }
@@ -309,11 +328,13 @@ public final class CaptureCoordinator {
         }
         switch plan.present {
         case .editor:
-            openEditor(image, scale: scale, historyID: historyID)
+            let editor = openEditor(image, scale: scale, historyID: historyID)
+            if kind.isScrolling { editor.beginTrim() }
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
                                 stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
-                                actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save))
+                                actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save,
+                                                     trims: kind.isScrolling))
         case .none:
             break
         }
@@ -322,12 +343,17 @@ public final class CaptureCoordinator {
     /// The card's buttons, sharing the capture's PNG encode. A card closed (Esc or its close badge)
     /// before anyone used the capture discards it from Restore Previous; `used` when it was already
     /// copied or saved automatically. Copy, Save, Recognize Text and a drag-out use it.
-    func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG? = nil, used: Bool = false) -> ThumbnailActions {
+    /// `trims`: Edit opens the editor ready to trim the capture's ends (a scrolling capture).
+    func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG? = nil, used: Bool = false,
+                     trims: Bool = false) -> ThumbnailActions {
         let usedFlag = Flag()
         usedFlag.on = used
         let png = png ?? SharedPNG(image)
         return ThumbnailActions(
-            edit: { [weak self] in self?.openEditor(image, scale: scale, historyID: historyID) },
+            edit: { [weak self] in
+                let editor = self?.openEditor(image, scale: scale, historyID: historyID)
+                if trims { editor?.beginTrim() }
+            },
             copy: { [pasteboard] in
                 usedFlag.on = true
                 Task { Toast.show(await Output.copy(png, pasteboard: pasteboard) ? "Copied" : "Couldn't copy the image") }

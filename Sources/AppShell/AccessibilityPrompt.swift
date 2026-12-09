@@ -2,8 +2,9 @@ import AppKit
 import ApplicationServices
 import SnaplineUI
 
-/// Auto-scrolling posts scroll events, which needs Accessibility. Asked for only when
-/// auto-scrolling is first used; manual scrolling needs nothing.
+/// Auto-scrolling posts scroll events, which needs Accessibility. Explained once, when
+/// auto-scrolling is first used without it; after that a scrolling capture falls back to manual
+/// scrolling with `manualNote` in its HUD. Manual scrolling needs nothing.
 @MainActor
 enum AccessibilityPrompt {
     private static var window: NSWindow?
@@ -12,6 +13,12 @@ enum AccessibilityPrompt {
     private static let askedKey = "didPromptAccessibility"
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    /// The explanation (and the system's own prompt) has been shown once.
+    static var hasExplained: Bool { UserDefaults.standard.bool(forKey: askedKey) }
+
+    /// The scrolling HUD's hint when Inlay can't scroll for want of Accessibility.
+    static let manualNote = "Scroll the page, then click Done. To let Inlay scroll, allow Accessibility in System Settings."
 
     /// Shows the system prompt the first time, then Inlay's explanation.
     static func show(useManual: @escaping () -> Void) {

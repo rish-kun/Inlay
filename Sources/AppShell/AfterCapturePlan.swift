@@ -1,5 +1,10 @@
 public enum CaptureKind: Sendable { case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, scrolling, scrollingUp, manualScrolling }
 
+extension CaptureKind {
+    /// A scrolling capture: a long image that usually wants its ends trimmed.
+    public var isScrolling: Bool { [.scrolling, .scrollingUp, .manualScrolling].contains(self) }
+}
+
 public enum Presentation: Sendable, Equatable { case editor, thumbnail, none }
 
 /// What happens after a capture, from the "After screenshot" settings.

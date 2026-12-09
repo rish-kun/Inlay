@@ -2,8 +2,8 @@ import AppKit
 import SnaplineUI
 
 /// What a scrolling capture shows: a dashed frame just outside the region (click-through,
-/// never in the frames) and a side panel with a live preview, the height so far, and
-/// Done / Cancel. Neither panel takes focus from the page being scrolled.
+/// never in the frames) and a side panel with a live preview, the height so far, a hint, and
+/// Stop (Done when the user scrolls) / Cancel. Neither panel takes focus from the page being scrolled.
 @MainActor
 final class ScrollHUD {
     private let frame: NSPanel
@@ -14,7 +14,7 @@ final class ScrollHUD {
     static let sideWidth: CGFloat = 180
 
     /// `region` in global AppKit points.
-    init(region: CGRect, manual: Bool, onDone: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(region: CGRect, manual: Bool, status text: String, onDone: @escaping () -> Void, onCancel: @escaping () -> Void) {
         frame = NSPanel(contentRect: region.insetBy(dx: -4, dy: -4), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         frame.isOpaque = false
         frame.backgroundColor = .clear
@@ -42,11 +42,11 @@ final class ScrollHUD {
         side.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let card = SurfaceCard()
-        status.text = manual ? "Scroll the page, then click Done" : "Scrolling… Esc to cancel"
+        status.text = text
         status.color = SLTheme.info
         status.maxWidth = Self.sideWidth - 24
         heightLabel.color = SLTheme.label
-        let done = SLButton(title: "Done", style: .primary)
+        let done = SLButton(title: manual ? "Done" : "Stop", style: .primary)
         done.onPress = onDone
         let cancel = SLButton(title: "Cancel")
         cancel.onPress = onCancel
@@ -72,6 +72,8 @@ final class ScrollHUD {
     }
 
     var windowNumbers: [Int] { [frame.windowNumber, side.windowNumber] }
+
+    func setStatus(_ text: String) { status.text = text }
 
     func update(height: Int, strip: CGImage?, direction: ScrollDirection) {
         heightLabel.text = height > 0 ? "\(height.formatted()) px" : "Starting…"

@@ -87,10 +87,13 @@ public final class Stitcher {
     }
 }
 
-/// When to stop a scrolling capture.
+/// When to stop a scrolling capture. The session decides manual captures with this, and paces
+/// automatic ones with `AutoScrollPacer` (which shares its reasons).
 public struct ScrollProgress {
     public enum Mode: Sendable { case auto, manual }
-    public enum StopReason: Equatable, Sendable { case reachedEnd, lostTrack, maxHeight }
+    /// `pointerAway`: automatic scrolling without its HUD (the command line) waited too long for
+    /// the pointer to come back over the region.
+    public enum StopReason: Equatable, Sendable { case reachedEnd, lostTrack, maxHeight, pointerAway }
     public enum Decision: Equatable, Sendable {
         case `continue`
         case stop(StopReason)

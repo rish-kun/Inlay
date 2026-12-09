@@ -4,7 +4,8 @@ import SnaplineUI
 /// Where the editor window opens and how far its image is zoomed, Shottr-style: the image at
 /// 100% whenever that fits on the screen (scaled to fit otherwise), the window hugging it with
 /// a small even margin, never below a modest minimum, centred on the screen's visible frame
-/// and always fully inside it.
+/// and always fully inside it. A tall image (a scrolling capture) fits its width instead and
+/// scrolls, rather than shrinking to a sliver (`fitZoom`).
 enum EditorWindowSizing {
     struct Layout: Equatable {
         /// Window frame in screen coordinates (equal to the content rect: the title bar is drawn inside).
@@ -23,6 +24,22 @@ enum EditorWindowSizing {
     static let margin: CGFloat = 8
     /// The gap kept between the window and each edge of the visible frame.
     static let screenInset: CGFloat = 12
+    /// A long image (at least twice as tall as wide) whose whole-fit zoom is below this share of
+    /// its fit-the-width zoom is tall: it fits its width and scrolls.
+    static let tallShare: CGFloat = 0.5
+
+    /// The zoom that shows a `size` image in `room` (both in points): whole, at up to 100%; or,
+    /// for a tall image, as wide as the room allows (up to 100%), scrolling vertically.
+    static func fitZoom(_ size: CGSize, room: CGSize) -> CGFloat {
+        let width = min(1, max(1, room.width) / max(size.width, 1))
+        let whole = min(width, max(1, room.height) / max(size.height, 1))
+        return isTall(size, whole: whole, width: width) ? width : whole
+    }
+
+    /// A long image that fitted whole would show at under `tallShare` of its width-fit zoom.
+    static func isTall(_ size: CGSize, whole: CGFloat, width: CGFloat) -> Bool {
+        size.height >= 2 * size.width && whole < width * tallShare
+    }
 
     /// - Parameters:
     ///   - imageSize: the image in points (pixels ÷ backing scale).
@@ -37,12 +54,13 @@ enum EditorWindowSizing {
         let maxW = max(1, visibleFrame.width - 2 * screenInset), maxH = max(1, visibleFrame.height - 2 * screenInset)
         let roomW = max(1, maxW - 2 * margin), roomH = max(1, maxH - chromeHeight - 2 * margin)
         let w = max(1, imageSize.width), h = max(1, imageSize.height)
-        let magnification = min(1, roomW / w, roomH / h)
+        let magnification = fitZoom(CGSize(width: w, height: h), room: CGSize(width: roomW, height: roomH))
         // A minimum larger than the screen gives way to the screen.
         // Whole points, rounded up (ignoring float noise) so the scaled image always fits.
         func whole(_ v: CGFloat) -> CGFloat { (v - 0.001).rounded(.up) }
-        let width = min(visibleFrame.width, max(minSize.width, whole(w * magnification + 2 * margin)))
-        let height = min(visibleFrame.height, max(minSize.height, whole(h * magnification + 2 * margin + chromeHeight)))
+        // A tall image, fitted to its width, takes the inset screen's height and scrolls.
+        let width = min(visibleFrame.width, max(minSize.width, min(maxW, whole(w * magnification + 2 * margin))))
+        let height = min(visibleFrame.height, max(minSize.height, min(maxH, whole(h * magnification + 2 * margin + chromeHeight))))
         let c = center ?? CGPoint(x: visibleFrame.midX, y: visibleFrame.midY)
         let origin = CGPoint(x: (c.x - width / 2).rounded(), y: (c.y - height / 2).rounded())
         var frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
@@ -60,10 +78,11 @@ enum EditorWindowSizing {
     }
 
     /// The zoom that shows a `canvas`-point image whole, with margins, in a window `width` wide
-    /// and at most `maxHeight` tall under `chromeHeight` of title bar: never above 100%.
+    /// and at most `maxHeight` tall under `chromeHeight` of title bar: never above 100%. A tall
+    /// image fits the width instead (see `fitZoom`).
     static func zoomToShow(_ canvas: CGSize, width: CGFloat, maxHeight: CGFloat, chromeHeight: CGFloat,
                            margin: CGFloat = margin) -> CGFloat {
-        max(0.01, min(1, (width - 2 * margin) / max(canvas.width, 1), (maxHeight - chromeHeight - 2 * margin) / max(canvas.height, 1)))
+        max(0.01, fitZoom(canvas, room: CGSize(width: width - 2 * margin, height: maxHeight - chromeHeight - 2 * margin)))
     }
 
     /// A restored capture's saved window frame, when it still lies whole on one of the screens'
@@ -93,7 +112,7 @@ enum EditorWindowSizing {
                       chromeHeight: CGFloat, visibleFrame: CGRect, minSize: CGSize = minSize, margin: CGFloat = margin) -> Layout {
         let maxW = max(1, visibleFrame.width - 2 * screenInset), maxH = max(1, visibleFrame.height - 2 * screenInset)
         let w = max(1, canvasSize.width), h = max(1, canvasSize.height)
-        let m = zoom ?? min(1, max(1, maxW - 2 * margin) / w, max(1, maxH - chromeHeight - 2 * margin) / h)
+        let m = zoom ?? fitZoom(CGSize(width: w, height: h), room: CGSize(width: maxW - 2 * margin, height: maxH - chromeHeight - 2 * margin))
         func whole(_ v: CGFloat) -> CGFloat { (v - 0.001).rounded(.up) }
         // As big as the canvas at that zoom with its margins, up to the inset screen (a zoom of the
         // user's may not fit; the canvas scrolls then), never below the minimum.

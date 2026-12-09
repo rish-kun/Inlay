@@ -25,6 +25,8 @@ final class ToolController {
         case moving(original: Annotation, start: CGPoint, current: CGPoint)
         /// Dragging a handle; `origin` is where the handle was, so the grab offset is kept.
         case reshaping(original: Annotation, handle: Handle, origin: CGPoint, start: CGPoint)
+        /// Dragging edges of a pending crop.
+        case adjustingCrop(original: CGRect, edges: CropEdges, start: CGPoint)
     }
     private var gesture: Gesture?
     /// One id per drawing gesture, so the preview and the committed shape match
@@ -72,6 +74,24 @@ final class ToolController {
         return .none
     }
 
+    /// Starts dragging `edges` of the pending crop `rect` from `p`.
+    func beginCropAdjust(_ rect: CGRect, edges: CropEdges, at p: CGPoint) {
+        pendingCrop = rect
+        gesture = .adjustingCrop(original: rect, edges: edges, start: p)
+    }
+
+    /// The gesture moves edges of a pending crop (not snapped to the image's content on release).
+    var adjustsCrop: Bool { if case .adjustingCrop = gesture { true } else { false } }
+
+    /// The gesture draws or adjusts a crop: dragging past the canvas's visible edge scrolls it.
+    var cropping: Bool {
+        switch gesture {
+        case .adjustingCrop: true
+        case .creating: tool == .crop
+        default: false
+        }
+    }
+
     func mouseDragged(_ p: CGPoint, shift: Bool, time: TimeInterval = 0) -> ToolFeedback {
         usedShift = shift
         if let anchor = holdAnchor, hypot(p.x - anchor.x, p.y - anchor.y) <= holdTolerance {
@@ -96,6 +116,10 @@ final class ToolController {
             return duplicating ? .preview(moved) : .moving(moved)
         case .reshaping(let original, let handle, let origin, let start):
             return .moving(reshaped(original, handle, origin, start, p, shift: shift))
+        case .adjustingCrop(let original, let edges, let start):
+            let r = edges.moved(original, dx: p.x - start.x, dy: p.y - start.y)
+            pendingCrop = r
+            return .cropPreview(r)
         case nil:
             return .none
         }
@@ -132,6 +156,9 @@ final class ToolController {
         case .reshaping(let original, let handle, let origin, let start):
             let new = reshaped(original, handle, origin, start, p, shift: lastShift)
             return new == original ? nil : .update(old: original, new: new)
+        case .adjustingCrop(let original, let edges, let start):
+            pendingCrop = edges.moved(original, dx: p.x - start.x, dy: p.y - start.y)
+            return nil
         case nil:
             return nil
         }
