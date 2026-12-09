@@ -1,0 +1,4873 @@
+{
+  "name": "inlay",
+  "version": "0.1.0",
+  "protocol": 1,
+  "schema_hash": "5dc741c390815dcc",
+  "usage": "inlay <noun> <verb> [positionals] [--flags]",
+  "conventions": {
+    "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
+    "flags": "Long form only (-h aside). Booleans take --x / --no-x. Points are x,y, rects x,y,w,h, lists comma-separated. --name=value works too. A command's own --text shadows the global one.",
+    "wire": "Args are sent with snake_case names (max-height → max_height); points [x,y], rects [x,y,w,h]. Only the flags given are sent; the app applies defaults (those listed here are documentation; highlight's colour defaults to yellow).",
+    "coordinates": {
+      "screen": "global points, origin top-left of the main display, y down (capture rects, window frames, displays)",
+      "document": "image pixels of the document's base image, origin top-left, y down (annotations, crop); may go past the image",
+      "preview": "document pixel = origin + preview pixel / preview_scale (doc preview's origin and preview_scale); --grid labels are document pixels"
+    },
+    "ids": {
+      "doc": "d<N> (unique for the app run) or last",
+      "annotation": "a<N> (unique within its document, never reused)",
+      "history": "entry id, latest or latest~N",
+      "window": "CGWindowID (windows list)",
+      "display": "main, mouse, an index from 1, or a CGDirectDisplayID"
+    },
+    "colors": {
+      "forms": [
+        "#RRGGBB",
+        "#RRGGBBAA",
+        "palette name"
+      ],
+      "palette": [
+        "red",
+        "teal",
+        "blue",
+        "navy",
+        "cream",
+        "purple",
+        "yellow",
+        "pink"
+      ],
+      "palette_hex": {
+        "red": "#FF0C01",
+        "teal": "#00A490",
+        "blue": "#00AFEE",
+        "navy": "#1C2B41",
+        "cream": "#F7F4E7",
+        "purple": "#7758EF",
+        "yellow": "#FFDC2C",
+        "pink": "#FA3C63"
+      },
+      "highlighter": [
+        "yellow",
+        "lemon",
+        "lime",
+        "mint",
+        "cyan",
+        "sky",
+        "lavender",
+        "rose"
+      ],
+      "highlighter_hex": {
+        "yellow": "#FFF68D",
+        "lemon": "#F2FE01",
+        "lime": "#D8FF55",
+        "mint": "#DDF5C6",
+        "cyan": "#ADF6FF",
+        "sky": "#C2EAFE",
+        "lavender": "#E6E6FF",
+        "rose": "#FFDAEF"
+      }
+    },
+    "size_steps": {
+      "stroke_pt": [
+        1.5,
+        2,
+        3,
+        4,
+        6,
+        8,
+        12,
+        16
+      ],
+      "font_pt": [
+        12,
+        14,
+        18,
+        24,
+        32,
+        40,
+        56,
+        72
+      ],
+      "counter_radius_pt": [
+        9,
+        10,
+        12,
+        14,
+        17,
+        20,
+        26,
+        32
+      ],
+      "magnifier_zoom": [
+        1.5,
+        2,
+        2.5,
+        3,
+        4,
+        5,
+        6,
+        8
+      ]
+    },
+    "backdrop": {
+      "presets": [
+        "coral",
+        "sonoma",
+        "monterey",
+        "big-sur",
+        "ventura",
+        "sky",
+        "mint",
+        "peach",
+        "lavender",
+        "lagoon",
+        "dusk",
+        "graphite",
+        "white",
+        "light-gray",
+        "paper",
+        "gray",
+        "dark-gray",
+        "black",
+        "desktop"
+      ],
+      "aspects": [
+        "auto",
+        "1:1",
+        "4:3",
+        "16:9",
+        "3:2",
+        "9:16",
+        "4:5",
+        "1.91:1"
+      ]
+    },
+    "files": "The app writes images itself: to --out PATH, else <doc>-<n>.png in the per-user output directory ($INLAY_OUT_DIR overrides; files older than 24 h are swept). --stdout streams the bytes (JSON then goes to stderr); --base64 adds `data` (at most 8 MB). Relative paths are resolved against the caller's working directory. Files are never overwritten without --force.",
+    "app": "The running Inlay app does the work over a per-user Unix socket; the CLI launches it hidden when needed (not for status, cancel or app quit; --no-launch never does). Allow command-line control must be on in Settings ▸ Advanced, or commands fail with disabled.",
+    "quiet": "Command-line work is silent and headless: no sound, flash, countdown, toast, editor or card, and nothing is activated or raised. --show (a visible editor) and --interactive (the human selects) are the opt-ins for anything visible; --then copy,save,edit,pin,card runs only the actions asked for. Settings key notify-on-command-line-capture (off by default) shows a toast for each capture.",
+    "workflow": "1. inlay status. 2. inlay displays list: the screens and their frames in points. 3. capture: capture area --display N --from X,Y --to X,Y (or --rect), capture window --app NAME|BUNDLE_ID [--title T] or --window-id ID (from windows list; works for covered windows, without raising them), or capture fullscreen --display N. 4. doc add / doc preview --labels --grid 200 to check / doc export --out PATH.",
+    "idempotence": "update, delete, crop, backdrop, resize, spotlight and settings set set state; doc add --key K returns the annotation already added with K (existing: true)."
+  },
+  "exit_codes": {
+    "0": "ok",
+    "1": "failed",
+    "2": "usage",
+    "3": "app_unreachable",
+    "4": "permission_denied",
+    "5": "cancelled",
+    "6": "not_found",
+    "7": "busy",
+    "8": "disabled",
+    "9": "protocol_mismatch",
+    "124": "timeout"
+  },
+  "error_codes": {
+    "internal": 1,
+    "io_error": 1,
+    "invalid_state": 1,
+    "no_text": 1,
+    "too_large": 1,
+    "usage": 2,
+    "unknown_command": 2,
+    "app_unreachable": 3,
+    "permission_denied": 4,
+    "cancelled": 5,
+    "not_found": 6,
+    "busy": 7,
+    "disabled": 8,
+    "protocol_mismatch": 9,
+    "timeout": 124
+  },
+  "global_flags": [
+    {
+      "name": "json",
+      "type": "bool",
+      "wire": "json",
+      "default": true,
+      "client_only": true,
+      "summary": "Print one JSON object (the default)."
+    },
+    {
+      "name": "text",
+      "type": "bool",
+      "wire": "text",
+      "default": false,
+      "client_only": true,
+      "summary": "Print a short human-readable summary instead of JSON."
+    },
+    {
+      "name": "pretty",
+      "type": "bool",
+      "wire": "pretty",
+      "default": false,
+      "client_only": true,
+      "summary": "Indent the JSON."
+    },
+    {
+      "name": "timeout",
+      "type": "duration",
+      "wire": "timeout",
+      "min": 0.1,
+      "max": 3600,
+      "client_only": true,
+      "summary": "Give up after this many seconds (30 by default; 300 for interactive, scrolling or delayed captures)."
+    },
+    {
+      "name": "launch",
+      "type": "bool",
+      "wire": "launch",
+      "default": true,
+      "client_only": true,
+      "summary": "Launch the app if it isn't running; --no-launch fails with app_unreachable instead."
+    },
+    {
+      "name": "socket",
+      "type": "path",
+      "wire": "socket",
+      "client_only": true,
+      "summary": "Talk to the app on this socket (default: $INLAY_SOCKET, else the per-user socket)."
+    },
+    {
+      "name": "help",
+      "type": "bool",
+      "wire": "help",
+      "default": false,
+      "client_only": true,
+      "summary": "Show help for the command (also -h)."
+    }
+  ],
+  "commands": [
+    {
+      "name": "status",
+      "wire": "status",
+      "summary": "Report whether the app is running, enabled and permitted.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "running": "bool",
+        "app_version": "string",
+        "protocol": "int",
+        "schema_hash": "string",
+        "cli_enabled": "bool",
+        "permissions": "{screen_recording: bool, accessibility: bool}",
+        "busy": "bool",
+        "docs": "int"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "control",
+      "gated": false,
+      "timeout_s": 30,
+      "examples": [
+        "inlay status",
+        "inlay status --text"
+      ]
+    },
+    {
+      "name": "app launch",
+      "wire": "app.launch",
+      "summary": "Launch the app (hidden) and wait for it to answer.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "running": "bool",
+        "launched": "bool",
+        "app_version": "string"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "control",
+      "gated": false,
+      "timeout_s": 30,
+      "examples": [
+        "inlay app launch"
+      ]
+    },
+    {
+      "name": "app quit",
+      "wire": "app.quit",
+      "summary": "Quit the app; open editors are kept in history, as when the human quits.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "quitting": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay app quit"
+      ]
+    },
+    {
+      "name": "app settings",
+      "wire": "app.settings",
+      "summary": "Open the app's Settings window.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "tab",
+          "type": "enum",
+          "wire": "tab",
+          "values": [
+            "general",
+            "capture",
+            "hotkeys",
+            "advanced"
+          ],
+          "default": "general",
+          "summary": "Which tab to show."
+        }
+      ],
+      "result": {
+        "tab": "string"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "control",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay app settings --tab advanced"
+      ]
+    },
+    {
+      "name": "permissions request",
+      "wire": "permissions.request",
+      "summary": "Open the System Settings pane for a permission. It can't grant anything.",
+      "positionals": [
+        {
+          "name": "permission",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "screen-recording",
+            "accessibility"
+          ],
+          "summary": "The permission."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "permission": "string",
+        "granted": "bool",
+        "opened": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay permissions request screen-recording"
+      ]
+    },
+    {
+      "name": "cancel",
+      "wire": "cancel",
+      "summary": "Cancel the capture in flight (from any client).",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "cancelled": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "control",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay cancel"
+      ]
+    },
+    {
+      "name": "displays list",
+      "wire": "displays.list",
+      "summary": "Start here: list the screens, with their frames in global points, to aim captures (capture area --display N).",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "count": "int",
+        "displays": "[{index (from 1), id (CGDirectDisplayID), name, main, frame: rect (global points), pixel_size: [w,h], scale (pixels per point), has_mouse}]",
+        "coordinates": "string (the convention: global points, origin top-left of the main display, y down)"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay displays list"
+      ]
+    },
+    {
+      "name": "windows list",
+      "wire": "windows.list",
+      "summary": "List capturable windows, frontmost first: normal windows on every Space, including covered and minimized ones (--all adds other layers). Never Inlay's own.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "Only windows of apps whose name or bundle id contains this (case-insensitive)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "wire": "title",
+          "summary": "Only windows whose title contains this (case-insensitive)."
+        },
+        {
+          "name": "all",
+          "type": "bool",
+          "wire": "all",
+          "default": false,
+          "summary": "Include windows of every layer, not just normal ones."
+        }
+      ],
+      "result": {
+        "windows": "[{id, app, bundle_id, pid, title, frame: rect, display, layer, frontmost, on_screen, occluded, minimized, space: current|other|all}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay windows list --app Safari",
+        "inlay windows list --title Inbox --all"
+      ]
+    },
+    {
+      "name": "capture area",
+      "wire": "capture.area",
+      "summary": "Capture a screen area: --rect x,y,w,h or two corners --from X,Y --to X,Y, in global points or, with --display N, points from that display's top-left (displays list). Or --interactive.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "summary": "Area x,y,w,h in points (global, or relative to --display)."
+        },
+        {
+          "name": "from",
+          "type": "point",
+          "wire": "from",
+          "requires": [
+            "to"
+          ],
+          "summary": "One corner X,Y in points (global, or relative to --display); with --to."
+        },
+        {
+          "name": "to",
+          "type": "point",
+          "wire": "to",
+          "requires": [
+            "from"
+          ],
+          "summary": "The opposite corner X,Y; with --from. Any order."
+        },
+        {
+          "name": "display",
+          "type": "int",
+          "wire": "display",
+          "keywords": [
+            "main",
+            "mouse"
+          ],
+          "min": 1,
+          "summary": "Read --rect/--from/--to relative to this display's top-left: main, mouse, an index from 1 (displays list), or a CGDirectDisplayID."
+        },
+        {
+          "name": "interactive",
+          "type": "bool",
+          "wire": "interactive",
+          "default": false,
+          "summary": "The human selects in the frozen overlay (the only capture that shows anything)."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "rect",
+            "from",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "display",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)",
+        "clipped": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay capture area --rect 100,120,800,600 --out ./area.png",
+        "inlay capture area --display 2 --from 0,0 --to 640,400 --out ./corner.png",
+        "inlay capture area --interactive --then copy"
+      ]
+    },
+    {
+      "name": "capture window",
+      "wire": "capture.window",
+      "summary": "Capture one window's own content without activating or raising it, even when it's covered. Shadow, background and padding default to Settings ▸ Capture.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "window-id",
+          "type": "int",
+          "wire": "window_id",
+          "min": 0,
+          "summary": "The window's id, from windows list."
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "The frontmost window of the app whose name or bundle id contains this (case-insensitive)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "wire": "title",
+          "summary": "The frontmost window whose title contains this (case-insensitive); with --app, among that app's windows."
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "wire": "active",
+          "default": false,
+          "summary": "The frontmost app's frontmost window."
+        },
+        {
+          "name": "interactive",
+          "type": "bool",
+          "wire": "interactive",
+          "default": false,
+          "summary": "The human selects in the frozen overlay (the only capture that shows anything)."
+        },
+        {
+          "name": "shadow",
+          "type": "bool",
+          "wire": "shadow",
+          "default_from": "settings:window-shadow",
+          "summary": "Keep the window's shadow."
+        },
+        {
+          "name": "background",
+          "type": "enum",
+          "wire": "background",
+          "values": [
+            "wallpaper",
+            "transparent",
+            "solid",
+            "trim-shadow"
+          ],
+          "default_from": "settings:window-background",
+          "summary": "What the window sits on."
+        },
+        {
+          "name": "padding",
+          "type": "int",
+          "wire": "padding",
+          "min": 0,
+          "max": 100,
+          "default_from": "settings:window-padding",
+          "summary": "Points of space around the window."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_least_one",
+          "args": [
+            "window-id",
+            "app",
+            "title",
+            "active",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "window-id",
+            "app",
+            "active",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "window-id",
+            "title",
+            "active",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)",
+        "window": "{id, app, title}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay capture window --app Safari --out ./shot.png",
+        "inlay capture window --window-id 4242 --no-shadow",
+        "inlay capture window --app com.apple.Safari --title Inbox",
+        "inlay capture window --active --background wallpaper --padding 24"
+      ]
+    },
+    {
+      "name": "capture fullscreen",
+      "wire": "capture.fullscreen",
+      "summary": "Capture a whole display.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "display",
+          "type": "int",
+          "wire": "display",
+          "keywords": [
+            "main",
+            "mouse"
+          ],
+          "min": 1,
+          "default": "mouse",
+          "summary": "main, mouse (the display under the pointer), an index from 1, or a CGDirectDisplayID."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay capture fullscreen --out ./full.png",
+        "inlay capture fullscreen --display main --no-cursor"
+      ]
+    },
+    {
+      "name": "capture previous",
+      "wire": "capture.previous",
+      "summary": "Capture the last area again; not_found if there isn't one, unless --interactive.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "interactive",
+          "type": "bool",
+          "wire": "interactive",
+          "default": false,
+          "summary": "If there's no previous area, let the human select one."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay capture previous --out ./again.png"
+      ]
+    },
+    {
+      "name": "capture scroll",
+      "wire": "capture.scroll",
+      "summary": "Scrolling capture of an area. Automatic scrolling needs Accessibility.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "summary": "Screen rect x,y,w,h in global points (top-left of the main display, y down)."
+        },
+        {
+          "name": "interactive",
+          "type": "bool",
+          "wire": "interactive",
+          "default": false,
+          "summary": "The human selects in the frozen overlay (the only capture that shows anything)."
+        },
+        {
+          "name": "direction",
+          "type": "enum",
+          "wire": "direction",
+          "values": [
+            "down",
+            "up"
+          ],
+          "default": "down",
+          "summary": "Which way to scroll."
+        },
+        {
+          "name": "manual",
+          "type": "bool",
+          "wire": "manual",
+          "default": false,
+          "summary": "The human scrolls; Return finishes."
+        },
+        {
+          "name": "max-height",
+          "type": "int",
+          "wire": "max_height",
+          "min": 1000,
+          "max": 200000,
+          "default_from": "settings:scroll-max-height",
+          "summary": "Stop at this height, in pixels."
+        },
+        {
+          "name": "speed",
+          "type": "int",
+          "wire": "speed",
+          "min": 0,
+          "max": 3,
+          "default_from": "settings:scroll-speed",
+          "summary": "Auto-scroll step, 0 (gentle) to 3 (fast)."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "rect",
+            "interactive"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 300,
+      "examples": [
+        "inlay capture scroll --rect 200,100,900,700 --out ./long.png",
+        "inlay capture scroll --interactive --manual"
+      ]
+    },
+    {
+      "name": "capture pick",
+      "wire": "capture.pick",
+      "summary": "All-in-One: the human chooses the mode in the overlay. A Text pick returns OCR instead of an image.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "mode",
+          "type": "enum",
+          "wire": "mode",
+          "values": [
+            "area",
+            "window",
+            "fullscreen",
+            "scrolling",
+            "text"
+          ],
+          "default_from": "settings:all-in-one-mode",
+          "summary": "Preselect a mode."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format of the file."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default_from": "settings:capture-cursor",
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "then",
+          "type": "enum",
+          "wire": "then",
+          "values": [
+            "copy",
+            "save",
+            "edit",
+            "pin",
+            "card"
+          ],
+          "list": true,
+          "min_count": 1,
+          "max_count": 5,
+          "summary": "After-capture actions to run; none run unless asked."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on); --no-history skips it."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the image file; --no-file only makes the document."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id",
+        "path": "path|null",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point)",
+        "display": "int (CGDirectDisplayID)",
+        "rect": "rect (screen points)",
+        "mode": "string",
+        "text": "string (text mode only)",
+        "lines": "[{text, box}] (text mode only)",
+        "codes": "[string] (text mode only)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 300,
+      "examples": [
+        "inlay capture pick",
+        "inlay capture pick --mode window --out ./pick.png"
+      ]
+    },
+    {
+      "name": "ocr",
+      "wire": "ocr",
+      "summary": "Recognize text and QR codes. Boxes are in document or image pixels: use them to aim annotations.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "summary": "Recognize this document's image."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "stdin": true,
+          "summary": "Recognize this image file (- reads stdin)."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "summary": "Capture this screen area (global points) and recognize it; the capture isn't kept."
+        },
+        {
+          "name": "interactive",
+          "type": "bool",
+          "wire": "interactive",
+          "default": false,
+          "summary": "The human selects the area."
+        },
+        {
+          "name": "lang",
+          "type": "string",
+          "wire": "lang",
+          "keywords": [
+            "auto"
+          ],
+          "default_from": "settings:ocr-language",
+          "summary": "Recognition language (BCP-47), or auto."
+        },
+        {
+          "name": "join",
+          "type": "bool",
+          "wire": "join",
+          "default_from": "settings:ocr-remove-line-breaks",
+          "summary": "Remove line breaks from `text`."
+        },
+        {
+          "name": "copy",
+          "type": "bool",
+          "wire": "copy",
+          "default": false,
+          "summary": "Copy the text to the clipboard."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "doc",
+            "file",
+            "rect",
+            "interactive"
+          ]
+        }
+      ],
+      "result": {
+        "text": "string",
+        "lines": "[{text, box: rect}]",
+        "codes": "[string]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": true,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay ocr --doc d1",
+        "inlay ocr --file ./shot.png --join",
+        "inlay ocr --rect 0,0,600,200 --copy"
+      ]
+    },
+    {
+      "name": "open",
+      "wire": "open",
+      "summary": "Open an image file (- reads stdin) or the clipboard as a document.",
+      "positionals": [
+        {
+          "name": "file",
+          "type": "path",
+          "stdin": true,
+          "summary": "The image file, or - for stdin."
+        }
+      ],
+      "flags": [
+        {
+          "name": "clipboard",
+          "type": "bool",
+          "wire": "clipboard",
+          "default": false,
+          "summary": "Open the image on the clipboard."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "scale",
+          "type": "number",
+          "wire": "scale",
+          "min": 0.25,
+          "max": 8,
+          "default": 1,
+          "summary": "Pixels per point of the image."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "file",
+            "clipboard"
+          ]
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "width": "int",
+        "height": "int",
+        "scale": "number"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay open ./mock.png",
+        "inlay open --clipboard --show",
+        "inlay open ./retina.png --scale 2"
+      ]
+    },
+    {
+      "name": "history list",
+      "wire": "history.list",
+      "summary": "Kept captures, newest first (empty if keeping history is off).",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "entries": "[{id, created, width, height, edited, annotations}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay history list"
+      ]
+    },
+    {
+      "name": "history restore",
+      "wire": "history.restore",
+      "summary": "Reopen a kept capture as a document, as it was left.",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "history_id",
+          "required": true,
+          "summary": "History entry id, latest, or latest~N."
+        }
+      ],
+      "flags": [
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the document in a visible editor and activate the app (otherwise it stays hidden)."
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "width": "int",
+        "height": "int",
+        "scale": "number"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay history restore latest",
+        "inlay history restore latest~2 --show"
+      ]
+    },
+    {
+      "name": "history delete",
+      "wire": "history.delete",
+      "summary": "Delete one kept capture.",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "history_id",
+          "required": true,
+          "summary": "History entry id, latest, or latest~N."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "deleted": "[history_id]"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay history delete latest"
+      ]
+    },
+    {
+      "name": "history clear",
+      "wire": "history.clear",
+      "summary": "Delete every kept capture. Needs --yes.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "yes",
+          "type": "bool",
+          "wire": "yes",
+          "required": true,
+          "summary": "Confirm."
+        }
+      ],
+      "result": {
+        "deleted": "int"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay history clear --yes"
+      ]
+    },
+    {
+      "name": "doc list",
+      "wire": "doc.list",
+      "summary": "Open documents, including editors the human opened.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "docs": "[{id, source: capture|file|clipboard|history|editor, width, height, annotations, shown, can_undo, can_redo}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc list"
+      ]
+    },
+    {
+      "name": "doc info",
+      "wire": "doc.info",
+      "summary": "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop and canvas fill.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "doc": "doc_id",
+        "source": "cli|editor",
+        "width": "int",
+        "height": "int",
+        "scale": "number",
+        "crop": "rect",
+        "canvas": "rect",
+        "output_scale": "number",
+        "output_size": "[w,h]",
+        "spotlight_darkness": "int",
+        "backdrop": "object|null",
+        "extended_canvas": "string",
+        "annotations": "int",
+        "shown": "bool",
+        "selected": "annotation_id|null",
+        "can_undo": "bool",
+        "can_redo": "bool"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc info d1"
+      ]
+    },
+    {
+      "name": "doc annotations",
+      "wire": "doc.annotations",
+      "summary": "Annotations in z-order (bottom first), in the §3.4 JSON form plus bounds.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "type",
+          "type": "enum",
+          "wire": "type",
+          "values": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "spotlight",
+            "blur",
+            "magnifier",
+            "ruler",
+            "freehand",
+            "image"
+          ],
+          "summary": "Only this type."
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "annotations": "[annotation]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc annotations d1",
+        "inlay doc annotations last --type arrow"
+      ]
+    },
+    {
+      "name": "doc add",
+      "wire": "doc.add",
+      "summary": "Add an annotation to a document.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "type",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "spotlight",
+            "blur",
+            "magnifier",
+            "ruler",
+            "freehand",
+            "image"
+          ],
+          "summary": "Annotation type."
+        }
+      ],
+      "flags": [
+        {
+          "name": "from",
+          "type": "point",
+          "wire": "from",
+          "for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "summary": "Start point x,y."
+        },
+        {
+          "name": "to",
+          "type": "point",
+          "wire": "to",
+          "for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "summary": "End point x,y."
+        },
+        {
+          "name": "via",
+          "type": "point",
+          "wire": "via",
+          "for": [
+            "arrow"
+          ],
+          "summary": "Control point x,y the arrow bends through."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "for": [
+            "rect",
+            "oval",
+            "highlight",
+            "spotlight",
+            "blur",
+            "image"
+          ],
+          "summary": "Rect x,y,w,h."
+        },
+        {
+          "name": "at",
+          "type": "point",
+          "wire": "at",
+          "for": [
+            "text",
+            "counter",
+            "magnifier",
+            "image"
+          ],
+          "summary": "Text origin, counter or magnifier centre, or image centre x,y."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "wire": "text",
+          "for": [
+            "text"
+          ],
+          "stdin": true,
+          "summary": "The text; \\n for new lines, - reads stdin."
+        },
+        {
+          "name": "number",
+          "type": "int",
+          "wire": "number",
+          "min": 0,
+          "max": 9999,
+          "for": [
+            "counter"
+          ],
+          "summary": "The counter's number (default: the next one)."
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "wire": "radius",
+          "min": 4,
+          "max": 4000,
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Magnifier radius in pixels."
+        },
+        {
+          "name": "points",
+          "type": "points",
+          "wire": "points",
+          "min_count": 2,
+          "for": [
+            "freehand"
+          ],
+          "summary": "The stroke, \"x,y x,y …\" (at least 2 points)."
+        },
+        {
+          "name": "oval",
+          "type": "bool",
+          "wire": "oval",
+          "default": false,
+          "for": [
+            "spotlight"
+          ],
+          "summary": "An oval hole instead of a rectangle."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "wire": "kind",
+          "values": [
+            "straight",
+            "curved",
+            "double",
+            "hand-drawn"
+          ],
+          "default": "straight",
+          "for": [
+            "arrow"
+          ],
+          "summary": "Arrow kind; curved without --via bends gently about the midpoint."
+        },
+        {
+          "name": "line",
+          "type": "enum",
+          "wire": "line",
+          "values": [
+            "solid",
+            "dashed"
+          ],
+          "default": "solid",
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "freehand"
+          ],
+          "summary": "Line style."
+        },
+        {
+          "name": "fill",
+          "type": "enum",
+          "wire": "fill",
+          "values": [
+            "none",
+            "hand-drawn",
+            "translucent",
+            "opaque"
+          ],
+          "default": "none",
+          "for": [
+            "rect",
+            "oval"
+          ],
+          "summary": "Fill."
+        },
+        {
+          "name": "style",
+          "type": "enum",
+          "wire": "style",
+          "values": [
+            "plain",
+            "background",
+            "outline"
+          ],
+          "default": "plain",
+          "for": [
+            "text"
+          ],
+          "summary": "Text style."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "wire": "color",
+          "default": "red",
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "magnifier",
+            "ruler",
+            "freehand"
+          ],
+          "summary": "#RRGGBB, #RRGGBBAA or a palette name (highlight: the highlighter palette, default yellow)."
+        },
+        {
+          "name": "size",
+          "type": "int",
+          "wire": "size",
+          "min": 0,
+          "max": 7,
+          "default": 2,
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "magnifier",
+            "blur",
+            "freehand"
+          ],
+          "summary": "The size slider, 0–7 (stroke 1.5–16 pt, font 12–72 pt; a magnifier's zoom)."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "wire": "mode",
+          "values": [
+            "blur",
+            "blur-text",
+            "pixelate",
+            "pixelate-text",
+            "erase",
+            "erase-text"
+          ],
+          "default": "blur",
+          "for": [
+            "blur"
+          ],
+          "summary": "Blur/Erase mode; the -text modes cover only words and fail with no_text if there are none."
+        },
+        {
+          "name": "zoom",
+          "type": "number",
+          "wire": "zoom",
+          "min": 1.5,
+          "max": 8,
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Magnifier zoom (default: from --size)."
+        },
+        {
+          "name": "units",
+          "type": "enum",
+          "wire": "units",
+          "values": [
+            "px",
+            "pt"
+          ],
+          "default": "px",
+          "for": [
+            "ruler"
+          ],
+          "summary": "Ruler units."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "wire": "label",
+          "for": [
+            "ruler"
+          ],
+          "summary": "Ruler label (default: the measured length, as the ruler imprints it)."
+        },
+        {
+          "name": "recognize",
+          "type": "bool",
+          "wire": "recognize",
+          "default": false,
+          "for": [
+            "freehand"
+          ],
+          "summary": "Turn the stroke into a line, rect or oval when it looks like one."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "for": [
+            "image"
+          ],
+          "stdin": true,
+          "summary": "The picture to insert (- reads stdin)."
+        },
+        {
+          "name": "clipboard",
+          "type": "bool",
+          "wire": "clipboard",
+          "default": false,
+          "for": [
+            "image"
+          ],
+          "summary": "Insert the picture on the clipboard."
+        },
+        {
+          "name": "source-scale",
+          "type": "number",
+          "wire": "source_scale",
+          "min": 0.25,
+          "max": 8,
+          "default": 1,
+          "for": [
+            "image"
+          ],
+          "summary": "Pixels per point of the inserted picture."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "wire": "key",
+          "summary": "Idempotence key: if an annotation was already added with it, that one is returned (existing: true)."
+        },
+        {
+          "name": "select",
+          "type": "bool",
+          "wire": "select",
+          "default": false,
+          "summary": "Select the new annotation."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "all",
+          "args": [
+            "from",
+            "to"
+          ],
+          "for": [
+            "arrow",
+            "line",
+            "ruler"
+          ]
+        },
+        {
+          "rule": "all",
+          "args": [
+            "rect"
+          ],
+          "for": [
+            "rect",
+            "oval",
+            "highlight",
+            "spotlight",
+            "blur"
+          ]
+        },
+        {
+          "rule": "all",
+          "args": [
+            "at",
+            "text"
+          ],
+          "for": [
+            "text"
+          ]
+        },
+        {
+          "rule": "all",
+          "args": [
+            "at"
+          ],
+          "for": [
+            "counter"
+          ]
+        },
+        {
+          "rule": "all",
+          "args": [
+            "at",
+            "radius"
+          ],
+          "for": [
+            "magnifier"
+          ]
+        },
+        {
+          "rule": "all",
+          "args": [
+            "points"
+          ],
+          "for": [
+            "freehand"
+          ]
+        },
+        {
+          "rule": "exactly_one",
+          "args": [
+            "file",
+            "clipboard"
+          ],
+          "for": [
+            "image"
+          ]
+        },
+        {
+          "rule": "exactly_one",
+          "args": [
+            "rect",
+            "at"
+          ],
+          "for": [
+            "image"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "zoom",
+            "size"
+          ],
+          "for": [
+            "magnifier"
+          ]
+        }
+      ],
+      "scoped_by": "type",
+      "result": {
+        "doc": "doc_id",
+        "annotation": "annotation (§3.4 JSON form, with bounds)",
+        "existing": "bool"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc add d1 arrow --from 10,20 --to 200,120",
+        "inlay doc add d1 rect --rect 812,402,180,48 --color red --size 3",
+        "inlay doc add d1 text --at 560,250 --text \"Click here\" --style background",
+        "inlay doc add d1 counter --at 300,200",
+        "inlay doc add d1 blur --rect 40,90,400,30 --mode blur-text",
+        "inlay doc add d1 highlight --rect 100,300,420,28 --color lime",
+        "inlay doc add d1 image --file ./logo.png --at 400,300 --key logo"
+      ]
+    },
+    {
+      "name": "doc update",
+      "wire": "doc.update",
+      "summary": "Change an annotation; only the fields given change. One undo step.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "annotation",
+          "type": "annotation_id",
+          "required": true,
+          "summary": "Annotation id (a<N>)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "from",
+          "type": "point",
+          "wire": "from",
+          "for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "summary": "Start point x,y."
+        },
+        {
+          "name": "to",
+          "type": "point",
+          "wire": "to",
+          "for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "summary": "End point x,y."
+        },
+        {
+          "name": "via",
+          "type": "point",
+          "wire": "via",
+          "for": [
+            "arrow"
+          ],
+          "summary": "Control point x,y the arrow bends through."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "for": [
+            "rect",
+            "oval",
+            "highlight",
+            "spotlight",
+            "blur",
+            "image"
+          ],
+          "summary": "Rect x,y,w,h."
+        },
+        {
+          "name": "at",
+          "type": "point",
+          "wire": "at",
+          "for": [
+            "text",
+            "counter",
+            "magnifier",
+            "image"
+          ],
+          "summary": "Text origin, counter or magnifier centre, or image centre x,y."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "wire": "text",
+          "for": [
+            "text"
+          ],
+          "stdin": true,
+          "summary": "The text; \\n for new lines, - reads stdin."
+        },
+        {
+          "name": "number",
+          "type": "int",
+          "wire": "number",
+          "min": 0,
+          "max": 9999,
+          "for": [
+            "counter"
+          ],
+          "summary": "The counter's number (default: the next one)."
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "wire": "radius",
+          "min": 4,
+          "max": 4000,
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Magnifier radius in pixels."
+        },
+        {
+          "name": "points",
+          "type": "points",
+          "wire": "points",
+          "min_count": 2,
+          "for": [
+            "freehand"
+          ],
+          "summary": "The stroke, \"x,y x,y …\" (at least 2 points)."
+        },
+        {
+          "name": "oval",
+          "type": "bool",
+          "wire": "oval",
+          "for": [
+            "spotlight"
+          ],
+          "summary": "An oval hole instead of a rectangle."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "wire": "kind",
+          "values": [
+            "straight",
+            "curved",
+            "double",
+            "hand-drawn"
+          ],
+          "for": [
+            "arrow"
+          ],
+          "summary": "Arrow kind; curved without --via bends gently about the midpoint."
+        },
+        {
+          "name": "line",
+          "type": "enum",
+          "wire": "line",
+          "values": [
+            "solid",
+            "dashed"
+          ],
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "freehand"
+          ],
+          "summary": "Line style."
+        },
+        {
+          "name": "fill",
+          "type": "enum",
+          "wire": "fill",
+          "values": [
+            "none",
+            "hand-drawn",
+            "translucent",
+            "opaque"
+          ],
+          "for": [
+            "rect",
+            "oval"
+          ],
+          "summary": "Fill."
+        },
+        {
+          "name": "style",
+          "type": "enum",
+          "wire": "style",
+          "values": [
+            "plain",
+            "background",
+            "outline"
+          ],
+          "for": [
+            "text"
+          ],
+          "summary": "Text style."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "wire": "color",
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "magnifier",
+            "ruler",
+            "freehand"
+          ],
+          "summary": "#RRGGBB, #RRGGBBAA or a palette name (highlight: the highlighter palette, default yellow)."
+        },
+        {
+          "name": "size",
+          "type": "int",
+          "wire": "size",
+          "min": 0,
+          "max": 7,
+          "for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "magnifier",
+            "blur",
+            "freehand"
+          ],
+          "summary": "The size slider, 0–7 (stroke 1.5–16 pt, font 12–72 pt; a magnifier's zoom)."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "wire": "mode",
+          "values": [
+            "blur",
+            "blur-text",
+            "pixelate",
+            "pixelate-text",
+            "erase",
+            "erase-text"
+          ],
+          "for": [
+            "blur"
+          ],
+          "summary": "Blur/Erase mode; the -text modes cover only words and fail with no_text if there are none."
+        },
+        {
+          "name": "zoom",
+          "type": "number",
+          "wire": "zoom",
+          "min": 1.5,
+          "max": 8,
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Magnifier zoom (default: from --size)."
+        },
+        {
+          "name": "units",
+          "type": "enum",
+          "wire": "units",
+          "values": [
+            "px",
+            "pt"
+          ],
+          "for": [
+            "ruler"
+          ],
+          "summary": "Ruler units."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "wire": "label",
+          "for": [
+            "ruler"
+          ],
+          "summary": "Ruler label (default: the measured length, as the ruler imprints it)."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "zoom",
+            "size"
+          ]
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "annotation": "annotation (§3.4 JSON form, with bounds)"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc update d1 a4 --color blue --size 4",
+        "inlay doc update d1 a2 --to 320,200"
+      ]
+    },
+    {
+      "name": "doc delete",
+      "wire": "doc.delete",
+      "summary": "Delete annotations (one undo step each). Ids already gone are skipped.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "annotation",
+          "type": "annotation_id",
+          "list": true,
+          "min_count": 1,
+          "summary": "Annotation ids (a<N>), one or more."
+        }
+      ],
+      "flags": [
+        {
+          "name": "all",
+          "type": "bool",
+          "wire": "all",
+          "default": false,
+          "summary": "Delete every annotation."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "annotation",
+            "all"
+          ]
+        }
+      ],
+      "result": {
+        "deleted": "[annotation_id]"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc delete d1 a3 a4",
+        "inlay doc delete d1 --all"
+      ]
+    },
+    {
+      "name": "doc move",
+      "wire": "doc.move",
+      "summary": "Move annotations by an offset, or put their bounds' top-left at a point.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "annotation",
+          "type": "annotation_id",
+          "required": true,
+          "list": true,
+          "min_count": 1,
+          "summary": "Annotation ids (a<N>), one or more."
+        }
+      ],
+      "flags": [
+        {
+          "name": "by",
+          "type": "point",
+          "wire": "by",
+          "summary": "Offset dx,dy in document pixels."
+        },
+        {
+          "name": "to",
+          "type": "point",
+          "wire": "to",
+          "summary": "Where the top-left of the bounds goes, x,y."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "by",
+            "to"
+          ]
+        }
+      ],
+      "result": {
+        "annotations": "[annotation]"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc move d1 a2 --by 10,-4",
+        "inlay doc move d1 a5 --to 40,40"
+      ]
+    },
+    {
+      "name": "doc reorder",
+      "wire": "doc.reorder",
+      "summary": "Change an annotation's place in the z-order.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "annotation",
+          "type": "annotation_id",
+          "required": true,
+          "summary": "Annotation id (a<N>)."
+        },
+        {
+          "name": "position",
+          "type": "enum",
+          "values": [
+            "front",
+            "back",
+            "forward",
+            "backward"
+          ],
+          "summary": "Where it goes."
+        }
+      ],
+      "flags": [
+        {
+          "name": "index",
+          "type": "int",
+          "wire": "index",
+          "min": 0,
+          "summary": "Its new index, 0 = bottom."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "position",
+            "index"
+          ]
+        }
+      ],
+      "result": {
+        "annotation": "annotation_id",
+        "index": "int",
+        "order": "[annotation_id]"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc reorder d1 a3 front",
+        "inlay doc reorder d1 a3 --index 0"
+      ]
+    },
+    {
+      "name": "doc select",
+      "wire": "doc.select",
+      "summary": "Select an annotation (handles show while the document is visible), or none.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "annotation",
+          "type": "annotation_id",
+          "required": true,
+          "keywords": [
+            "none"
+          ],
+          "summary": "Annotation id (a<N>)."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "selected": "annotation_id|null"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc select d1 a2",
+        "inlay doc select d1 none"
+      ]
+    },
+    {
+      "name": "doc undo",
+      "wire": "doc.undo",
+      "summary": "Undo the last edits.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "steps",
+          "type": "int",
+          "wire": "steps",
+          "min": 1,
+          "max": 1000,
+          "default": 1,
+          "summary": "How many steps."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "undone": "[op kind]",
+        "can_undo": "bool",
+        "can_redo": "bool"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc undo d1",
+        "inlay doc undo d1 --steps 3"
+      ]
+    },
+    {
+      "name": "doc redo",
+      "wire": "doc.redo",
+      "summary": "Redo undone edits.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "steps",
+          "type": "int",
+          "wire": "steps",
+          "min": 1,
+          "max": 1000,
+          "default": 1,
+          "summary": "How many steps."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "redone": "[op kind]",
+        "can_undo": "bool",
+        "can_redo": "bool"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc redo d1"
+      ]
+    },
+    {
+      "name": "doc crop",
+      "wire": "doc.crop",
+      "summary": "Crop to a rect in document pixels (it may reach past the image, within the model's limits), or reset.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "summary": "Crop rect x,y,w,h."
+        },
+        {
+          "name": "reset",
+          "type": "bool",
+          "wire": "reset",
+          "default": false,
+          "summary": "Back to the whole image."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "rect",
+            "reset"
+          ]
+        }
+      ],
+      "result": {
+        "crop": "rect",
+        "width": "int",
+        "height": "int"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc crop d1 --rect 0,0,1200,800",
+        "inlay doc crop d1 --reset"
+      ]
+    },
+    {
+      "name": "doc erase",
+      "wire": "doc.erase",
+      "summary": "Erase an area, as Select & Crop then Delete does (an erase conceal).",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "required": true,
+          "summary": "Area x,y,w,h."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "annotation": "annotation (§3.4 JSON form, with bounds)"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc erase d1 --rect 20,20,300,40"
+      ]
+    },
+    {
+      "name": "doc rotate",
+      "wire": "doc.rotate",
+      "summary": "Rotate the document a quarter turn (undoable).",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "direction",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "cw",
+            "ccw"
+          ],
+          "summary": "Which way."
+        }
+      ],
+      "flags": [
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "width": "int",
+        "height": "int"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc rotate d1 cw"
+      ]
+    },
+    {
+      "name": "doc rasterize",
+      "wire": "doc.rasterize",
+      "summary": "Bake annotations into the image. Clears undo; invalid_state if there are none.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "width": "int",
+        "height": "int",
+        "undo_cleared": "bool"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc rasterize d1"
+      ]
+    },
+    {
+      "name": "doc resize",
+      "wire": "doc.resize",
+      "summary": "Set the export scale.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "scale",
+          "type": "percent",
+          "wire": "scale",
+          "required": true,
+          "min": 25,
+          "max": 400,
+          "summary": "Export scale, 25%–400%."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "output_scale": "number",
+        "output_size": "[w,h]"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc resize d1 --scale 50%"
+      ]
+    },
+    {
+      "name": "doc spotlight",
+      "wire": "doc.spotlight",
+      "summary": "Set the dim all spotlights share.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "darkness",
+          "type": "int",
+          "wire": "darkness",
+          "required": true,
+          "min": 1,
+          "max": 9,
+          "summary": "1 (light) to 9 (dark)."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "darkness": "int"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc spotlight d1 --darkness 7"
+      ]
+    },
+    {
+      "name": "doc canvas",
+      "wire": "doc.canvas",
+      "summary": "What shows past the image when annotations extend the canvas, for this document.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "fill",
+          "type": "enum",
+          "wire": "fill",
+          "required": true,
+          "values": [
+            "image-background",
+            "transparent"
+          ],
+          "summary": "Canvas fill."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "fill": "string"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc canvas d1 --fill transparent"
+      ]
+    },
+    {
+      "name": "doc backdrop",
+      "wire": "doc.backdrop",
+      "summary": "Frame the screenshot on a backdrop (one undo step). Unspecified fields keep their values; the first starts from the last backdrop used.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "preset",
+          "type": "enum",
+          "wire": "preset",
+          "values": [
+            "coral",
+            "sonoma",
+            "monterey",
+            "big-sur",
+            "ventura",
+            "sky",
+            "mint",
+            "peach",
+            "lavender",
+            "lagoon",
+            "dusk",
+            "graphite",
+            "white",
+            "light-gray",
+            "paper",
+            "gray",
+            "dark-gray",
+            "black",
+            "desktop"
+          ],
+          "summary": "A preset fill."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "wire": "color",
+          "summary": "A solid colour."
+        },
+        {
+          "name": "gradient",
+          "type": "color",
+          "wire": "gradient",
+          "list": true,
+          "min_count": 2,
+          "max_count": 2,
+          "summary": "A two-colour gradient C1,C2."
+        },
+        {
+          "name": "gradient-kind",
+          "type": "enum",
+          "wire": "gradient_kind",
+          "values": [
+            "vertical",
+            "diagonal",
+            "radial"
+          ],
+          "default": "diagonal",
+          "requires": [
+            "gradient"
+          ],
+          "summary": "Gradient direction."
+        },
+        {
+          "name": "mesh",
+          "type": "color",
+          "wire": "mesh",
+          "list": true,
+          "min_count": 4,
+          "max_count": 4,
+          "summary": "Four corner colours C1,C2,C3,C4: top-left, top-right, bottom-left, bottom-right."
+        },
+        {
+          "name": "image",
+          "type": "path",
+          "wire": "image",
+          "stdin": true,
+          "summary": "A picture, scaled to fill (- reads stdin)."
+        },
+        {
+          "name": "desktop",
+          "type": "bool",
+          "wire": "desktop",
+          "default": false,
+          "summary": "The current desktop picture."
+        },
+        {
+          "name": "blur",
+          "type": "number",
+          "wire": "blur",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "requires": [
+            "desktop"
+          ],
+          "summary": "Desktop picture blur."
+        },
+        {
+          "name": "padding",
+          "type": "number",
+          "wire": "padding",
+          "min": 0,
+          "max": 200,
+          "summary": "Points of backdrop around the screenshot."
+        },
+        {
+          "name": "shadow",
+          "type": "number",
+          "wire": "shadow",
+          "min": 0,
+          "max": 1,
+          "summary": "Shadow strength."
+        },
+        {
+          "name": "inset",
+          "type": "number",
+          "wire": "inset",
+          "min": 0,
+          "max": 60,
+          "summary": "Points of frame in the screenshot's own edge colour."
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "wire": "radius",
+          "min": 0,
+          "max": 40,
+          "summary": "Outer corner radius, in points."
+        },
+        {
+          "name": "inner-radius",
+          "type": "number",
+          "wire": "inner_radius",
+          "min": 0,
+          "max": 40,
+          "summary": "The screenshot's corner radius, in points."
+        },
+        {
+          "name": "aspect",
+          "type": "enum",
+          "wire": "aspect",
+          "values": [
+            "auto",
+            "1:1",
+            "4:3",
+            "16:9",
+            "3:2",
+            "9:16",
+            "4:5",
+            "1.91:1"
+          ],
+          "summary": "Aspect ratio of the whole picture."
+        },
+        {
+          "name": "balance",
+          "type": "bool",
+          "wire": "balance",
+          "summary": "Auto-balance: pad unevenly so the content sits optically centred."
+        },
+        {
+          "name": "off",
+          "type": "bool",
+          "wire": "off",
+          "default": false,
+          "summary": "Remove the backdrop (can't be combined with other backdrop flags)."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "preset",
+            "color",
+            "gradient",
+            "mesh",
+            "image",
+            "desktop",
+            "off"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "padding"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "shadow"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "inset"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "radius"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "inner-radius"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "aspect"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "balance"
+          ]
+        }
+      ],
+      "result": {
+        "backdrop": "object|null"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc backdrop d1 --preset sonoma --aspect 16:9 --padding 64",
+        "inlay doc backdrop d1 --gradient \"#A1C4FD,#C2E9FB\" --gradient-kind vertical",
+        "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance",
+        "inlay doc backdrop d1 --off"
+      ]
+    },
+    {
+      "name": "doc export",
+      "wire": "doc.export",
+      "summary": "Export the image a human would get from Copy or Save.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the image here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default": "png",
+          "summary": "Image format."
+        },
+        {
+          "name": "quality",
+          "type": "number",
+          "wire": "quality",
+          "min": 0,
+          "max": 1,
+          "default_from": "app",
+          "summary": "JPEG/HEIC quality."
+        },
+        {
+          "name": "stdout",
+          "type": "bool",
+          "wire": "stdout",
+          "default": false,
+          "client_only": true,
+          "summary": "Stream the image bytes to stdout; the JSON goes to stderr."
+        },
+        {
+          "name": "base64",
+          "type": "bool",
+          "wire": "base64",
+          "default": false,
+          "summary": "Include the image as base64 in `data` (at most 8 MB)."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "stdout",
+            "base64"
+          ]
+        }
+      ],
+      "result": {
+        "path": "path",
+        "width": "int",
+        "height": "int",
+        "bytes": "int",
+        "format": "string",
+        "data": "string (base64, with --base64)"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc export d1 --out ./final.png",
+        "inlay doc export d1 --format jpeg --quality 0.8 --stdout"
+      ]
+    },
+    {
+      "name": "doc preview",
+      "wire": "doc.preview",
+      "summary": "A downscaled image for the agent's own eyes, optionally with a<N> labels and a grid in document pixels. Never copied or saved elsewhere.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "max-side",
+          "type": "int",
+          "wire": "max_side",
+          "min": 64,
+          "max": 8192,
+          "default": 1600,
+          "summary": "Longest side, in pixels."
+        },
+        {
+          "name": "labels",
+          "type": "bool",
+          "wire": "labels",
+          "default": false,
+          "summary": "Tag each annotation with its id."
+        },
+        {
+          "name": "grid",
+          "type": "int",
+          "wire": "grid",
+          "min": 10,
+          "max": 100000,
+          "summary": "A labelled grid every N document pixels."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the preview here (default: the output directory)."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        }
+      ],
+      "result": {
+        "path": "path",
+        "width": "int",
+        "height": "int",
+        "preview_scale": "number (preview px per document px)",
+        "origin": "[x,y] (the document pixel at the preview's top-left; document = origin + preview / preview_scale)",
+        "bytes": "int"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc preview d1 --labels --grid 200 --out ./check.png"
+      ]
+    },
+    {
+      "name": "doc copy",
+      "wire": "doc.copy",
+      "summary": "Copy the image to the clipboard.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "copied": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc copy d1"
+      ]
+    },
+    {
+      "name": "doc save",
+      "wire": "doc.save",
+      "summary": "Save the image: to --path, into --dir, or into the save folder with the file-name template and format.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "path",
+          "type": "path",
+          "wire": "path",
+          "summary": "Save to this file."
+        },
+        {
+          "name": "dir",
+          "type": "path",
+          "wire": "dir",
+          "summary": "Save into this folder, named by the template."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "auto",
+            "png",
+            "jpeg",
+            "heic"
+          ],
+          "default_from": "settings:save-format",
+          "summary": "Image format."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "path",
+            "dir"
+          ]
+        }
+      ],
+      "result": {
+        "path": "path",
+        "bytes": "int",
+        "format": "string"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc save d1",
+        "inlay doc save d1 --path ./out/final.png --force"
+      ]
+    },
+    {
+      "name": "doc pin",
+      "wire": "doc.pin",
+      "summary": "Pin the image on screen in a floating window.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "pinned": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc pin d1"
+      ]
+    },
+    {
+      "name": "doc show",
+      "wire": "doc.show",
+      "summary": "Put the document's editor on screen and activate the app.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "shown": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc show d1"
+      ]
+    },
+    {
+      "name": "doc hide",
+      "wire": "doc.hide",
+      "summary": "Take the document's editor off screen.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "shown": "bool"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc hide d1"
+      ]
+    },
+    {
+      "name": "doc close",
+      "wire": "doc.close",
+      "summary": "Close the document (kept in capture history if that's on; --discard drops it).",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "discard",
+          "type": "bool",
+          "wire": "discard",
+          "default": false,
+          "summary": "Drop it from history too."
+        }
+      ],
+      "result": {
+        "closed": "bool",
+        "capture": "history_id|null"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc close d1",
+        "inlay doc close d1 --discard"
+      ]
+    },
+    {
+      "name": "settings list",
+      "wire": "settings.list",
+      "summary": "Every settable key with its type, value and default.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "settings": "[{key, type, value, default, values?, min?, max?}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay settings list"
+      ]
+    },
+    {
+      "name": "settings get",
+      "wire": "settings.get",
+      "summary": "One setting's value.",
+      "positionals": [
+        {
+          "name": "key",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "after-capture-show",
+            "after-capture-copy",
+            "after-capture-save",
+            "area-presentation",
+            "thumbnail-hide",
+            "thumbnail-auto-close",
+            "capture-sound",
+            "save-format",
+            "save-folder",
+            "file-name-template",
+            "downscale-retina",
+            "capture-cursor",
+            "window-background",
+            "window-solid-color",
+            "window-shadow",
+            "window-padding",
+            "hide-desktop-icons",
+            "crosshair-lines",
+            "all-in-one-mode",
+            "extended-canvas",
+            "esc-copies",
+            "color-format",
+            "contrast-mode",
+            "convert-to-srgb",
+            "ocr-language",
+            "ocr-remove-line-breaks",
+            "scroll-max-height",
+            "scroll-speed",
+            "keep-capture-history",
+            "hide-menu-bar-icon",
+            "launch-at-login",
+            "notify-on-command-line-capture"
+          ],
+          "summary": "The setting."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "key": "string",
+        "value": "bool|number|string"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay settings get save-format"
+      ]
+    },
+    {
+      "name": "settings set",
+      "wire": "settings.set",
+      "summary": "Change a setting; VALUE is checked against the key's type.",
+      "positionals": [
+        {
+          "name": "key",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "after-capture-show",
+            "after-capture-copy",
+            "after-capture-save",
+            "area-presentation",
+            "thumbnail-hide",
+            "thumbnail-auto-close",
+            "capture-sound",
+            "save-format",
+            "save-folder",
+            "file-name-template",
+            "downscale-retina",
+            "capture-cursor",
+            "window-background",
+            "window-solid-color",
+            "window-shadow",
+            "window-padding",
+            "hide-desktop-icons",
+            "crosshair-lines",
+            "all-in-one-mode",
+            "extended-canvas",
+            "esc-copies",
+            "color-format",
+            "contrast-mode",
+            "convert-to-srgb",
+            "ocr-language",
+            "ocr-remove-line-breaks",
+            "scroll-max-height",
+            "scroll-speed",
+            "keep-capture-history",
+            "hide-menu-bar-icon",
+            "launch-at-login",
+            "notify-on-command-line-capture"
+          ],
+          "summary": "The setting."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true,
+          "summary": "The new value, typed per the key (see settings list)."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "key": "string",
+        "value": "bool|number|string",
+        "previous": "bool|number|string"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay settings set save-format png",
+        "inlay settings set window-padding 24",
+        "inlay settings set capture-sound true"
+      ]
+    },
+    {
+      "name": "describe",
+      "wire": "describe",
+      "summary": "Print the command reference as JSON (no app needed), one command, readable Markdown, or the agent skill file.",
+      "positionals": [
+        {
+          "name": "command",
+          "type": "string",
+          "list": true,
+          "summary": "A command's words, e.g. doc add."
+        }
+      ],
+      "flags": [
+        {
+          "name": "skill",
+          "type": "bool",
+          "wire": "skill",
+          "default": false,
+          "summary": "Print the agent skill file (SKILL.md)."
+        },
+        {
+          "name": "markdown",
+          "type": "bool",
+          "wire": "markdown",
+          "default": false,
+          "summary": "A readable Markdown reference."
+        },
+        {
+          "name": "install",
+          "type": "enum",
+          "wire": "install",
+          "values": [
+            "claude",
+            "codex"
+          ],
+          "requires": [
+            "skill"
+          ],
+          "summary": "With --skill: write it into that agent's skills folder."
+        },
+        {
+          "name": "dir",
+          "type": "path",
+          "wire": "dir",
+          "requires": [
+            "install"
+          ],
+          "summary": "With --install: the skills folder to use instead."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "skill",
+            "markdown"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "skill",
+            "command"
+          ]
+        }
+      ],
+      "result": {},
+      "mutates": false,
+      "edits": false,
+      "needs_app": false,
+      "interactive": false,
+      "lane": "control",
+      "gated": false,
+      "timeout_s": 30,
+      "examples": [
+        "inlay describe",
+        "inlay describe doc add",
+        "inlay describe --markdown",
+        "inlay describe --skill --install claude"
+      ]
+    },
+    {
+      "name": "batch",
+      "wire": "batch",
+      "summary": "Read JSON lines {\"cmd\":…,\"args\":…} from stdin and print one reply line per request.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "keep-going",
+          "type": "bool",
+          "wire": "keep_going",
+          "default": false,
+          "summary": "Carry on after a failed request."
+        }
+      ],
+      "result": {},
+      "mutates": false,
+      "edits": false,
+      "needs_app": false,
+      "interactive": false,
+      "lane": "queue",
+      "gated": false,
+      "timeout_s": 300,
+      "examples": [
+        "inlay batch < steps.jsonl",
+        "inlay batch --keep-going < steps.jsonl"
+      ]
+    },
+    {
+      "name": "install",
+      "wire": "install",
+      "summary": "Symlink this CLI into ~/.local/bin (or --dir). Turn on Allow command-line control in Settings yourself.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "dir",
+          "type": "path",
+          "wire": "dir",
+          "default": "~/.local/bin",
+          "summary": "Folder for the link."
+        }
+      ],
+      "result": {
+        "path": "path",
+        "target": "path",
+        "on_path": "bool",
+        "path_line": "string (for ~/.zprofile)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": false,
+      "interactive": false,
+      "lane": "queue",
+      "gated": false,
+      "timeout_s": 30,
+      "examples": [
+        "inlay install",
+        "inlay install --dir ~/bin"
+      ]
+    },
+    {
+      "name": "uninstall",
+      "wire": "uninstall",
+      "summary": "Remove the link install made (only if it points into an Inlay bundle).",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "dir",
+          "type": "path",
+          "wire": "dir",
+          "default": "~/.local/bin",
+          "summary": "Folder of the link."
+        }
+      ],
+      "result": {
+        "removed": "bool",
+        "path": "path"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": false,
+      "interactive": false,
+      "lane": "queue",
+      "gated": false,
+      "timeout_s": 30,
+      "examples": [
+        "inlay uninstall"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "name": "after-capture-show",
+      "type": "bool",
+      "wire": "after_capture_show",
+      "default": true,
+      "summary": "Show the editor or card after a capture."
+    },
+    {
+      "name": "after-capture-copy",
+      "type": "bool",
+      "wire": "after_capture_copy",
+      "default": true,
+      "summary": "Copy each capture."
+    },
+    {
+      "name": "after-capture-save",
+      "type": "bool",
+      "wire": "after_capture_save",
+      "default": false,
+      "summary": "Save each capture to the save folder."
+    },
+    {
+      "name": "area-presentation",
+      "type": "enum",
+      "wire": "area_presentation",
+      "values": [
+        "editor",
+        "thumbnail"
+      ],
+      "default": "thumbnail",
+      "summary": "What an area capture opens in."
+    },
+    {
+      "name": "thumbnail-hide",
+      "type": "enum",
+      "wire": "thumbnail_hide",
+      "values": [
+        "auto",
+        "manual"
+      ],
+      "default": "auto",
+      "summary": "When the card hides: a click outside it, or only its close button."
+    },
+    {
+      "name": "thumbnail-auto-close",
+      "type": "enum",
+      "wire": "thumbnail_auto_close",
+      "values": [
+        "never",
+        "5s",
+        "10s",
+        "30s",
+        "60s"
+      ],
+      "default": "never",
+      "summary": "When the card closes by itself."
+    },
+    {
+      "name": "capture-sound",
+      "type": "bool",
+      "wire": "capture_sound",
+      "default": false,
+      "summary": "Play the screen-capture sound."
+    },
+    {
+      "name": "save-format",
+      "type": "enum",
+      "wire": "save_format",
+      "values": [
+        "auto",
+        "png",
+        "jpeg",
+        "heic"
+      ],
+      "default": "auto",
+      "summary": "Format for saved captures."
+    },
+    {
+      "name": "save-folder",
+      "type": "path",
+      "wire": "save_folder",
+      "default": "~/Desktop",
+      "summary": "Where captures are saved."
+    },
+    {
+      "name": "file-name-template",
+      "type": "string",
+      "wire": "file_name_template",
+      "default": "SCR-%Y%m%d-%T",
+      "summary": "strftime-style name for saved files."
+    },
+    {
+      "name": "downscale-retina",
+      "type": "bool",
+      "wire": "downscale_retina",
+      "default": false,
+      "summary": "Save Retina captures at 1×."
+    },
+    {
+      "name": "capture-cursor",
+      "type": "enum",
+      "wire": "capture_cursor",
+      "values": [
+        "auto",
+        "include",
+        "exclude"
+      ],
+      "default": "exclude",
+      "summary": "Include the pointer in captures."
+    },
+    {
+      "name": "window-background",
+      "type": "enum",
+      "wire": "window_background",
+      "values": [
+        "wallpaper",
+        "transparent",
+        "solid",
+        "trim-shadow"
+      ],
+      "default": "transparent",
+      "summary": "What window captures sit on."
+    },
+    {
+      "name": "window-solid-color",
+      "type": "color",
+      "wire": "window_solid_color",
+      "default": "#E9E9EB",
+      "summary": "The solid window background, #RRGGBB."
+    },
+    {
+      "name": "window-shadow",
+      "type": "bool",
+      "wire": "window_shadow",
+      "default": true,
+      "summary": "Window captures keep their shadow."
+    },
+    {
+      "name": "window-padding",
+      "type": "int",
+      "wire": "window_padding",
+      "min": 0,
+      "max": 100,
+      "default": 0,
+      "summary": "Points of space around window captures."
+    },
+    {
+      "name": "hide-desktop-icons",
+      "type": "bool",
+      "wire": "hide_desktop_icons",
+      "default": false,
+      "summary": "Leave desktop icons out of screen and area captures."
+    },
+    {
+      "name": "crosshair-lines",
+      "type": "bool",
+      "wire": "crosshair_lines",
+      "default": false,
+      "summary": "Lines through the pointer while selecting an area."
+    },
+    {
+      "name": "all-in-one-mode",
+      "type": "enum",
+      "wire": "all_in_one_mode",
+      "values": [
+        "area",
+        "window",
+        "fullscreen",
+        "scrolling",
+        "text"
+      ],
+      "default": "area",
+      "summary": "The mode All-in-One starts in."
+    },
+    {
+      "name": "extended-canvas",
+      "type": "enum",
+      "wire": "extended_canvas",
+      "values": [
+        "image-background",
+        "transparent"
+      ],
+      "default": "image-background",
+      "summary": "What an extended canvas shows past the image."
+    },
+    {
+      "name": "esc-copies",
+      "type": "bool",
+      "wire": "esc_copies",
+      "default": true,
+      "summary": "Esc in the editor copies before closing."
+    },
+    {
+      "name": "color-format",
+      "type": "enum",
+      "wire": "color_format",
+      "values": [
+        "hex",
+        "hex-no-hash",
+        "css-rgba",
+        "rgb",
+        "oklch"
+      ],
+      "default": "hex",
+      "summary": "Format of colours copied in the editor."
+    },
+    {
+      "name": "contrast-mode",
+      "type": "enum",
+      "wire": "contrast_mode",
+      "values": [
+        "wcag",
+        "apca"
+      ],
+      "default": "wcag",
+      "summary": "Contrast measure."
+    },
+    {
+      "name": "convert-to-srgb",
+      "type": "bool",
+      "wire": "convert_to_srgb",
+      "default": true,
+      "summary": "Convert captures to sRGB."
+    },
+    {
+      "name": "ocr-language",
+      "type": "string",
+      "wire": "ocr_language",
+      "keywords": [
+        "auto"
+      ],
+      "default": "auto",
+      "summary": "Recognition language (BCP-47), or auto to detect it."
+    },
+    {
+      "name": "ocr-remove-line-breaks",
+      "type": "bool",
+      "wire": "ocr_remove_line_breaks",
+      "default": false,
+      "summary": "Join recognized lines."
+    },
+    {
+      "name": "scroll-max-height",
+      "type": "int",
+      "wire": "scroll_max_height",
+      "min": 1000,
+      "max": 200000,
+      "default": 20000,
+      "summary": "Scrolling capture stops at this height, in pixels."
+    },
+    {
+      "name": "scroll-speed",
+      "type": "int",
+      "wire": "scroll_speed",
+      "min": 0,
+      "max": 3,
+      "default": 2,
+      "summary": "Auto-scroll step, 0 (gentle) to 3 (fast)."
+    },
+    {
+      "name": "keep-capture-history",
+      "type": "bool",
+      "wire": "keep_capture_history",
+      "default": true,
+      "summary": "Keep recent captures on disk for Restore Previous."
+    },
+    {
+      "name": "hide-menu-bar-icon",
+      "type": "bool",
+      "wire": "hide_menu_bar_icon",
+      "default": false,
+      "summary": "Hide the menu bar icon."
+    },
+    {
+      "name": "launch-at-login",
+      "type": "bool",
+      "wire": "launch_at_login",
+      "default": false,
+      "summary": "Open Inlay at login."
+    },
+    {
+      "name": "notify-on-command-line-capture",
+      "type": "bool",
+      "wire": "notify_on_command_line_capture",
+      "default": false,
+      "summary": "Show a toast when a command-line capture is taken (off: command-line captures are silent)."
+    }
+  ],
+  "types": {
+    "int": "whole number",
+    "number": "number",
+    "bool": "--x / --no-x (JSON true/false)",
+    "string": "text",
+    "enum": "one of `values`",
+    "point": "x,y (JSON [x,y])",
+    "rect": "x,y,w,h with w,h > 0 (JSON [x,y,w,h])",
+    "points": "\"x,y x,y …\" (JSON [[x,y],…])",
+    "color": "#RRGGBB, #RRGGBBAA or a palette name",
+    "path": "file or folder; made absolute against the caller's cwd; - reads stdin where `stdin` is true",
+    "doc_id": "d<N> or last",
+    "annotation_id": "a<N>",
+    "history_id": "entry id, latest or latest~N",
+    "duration": "seconds, fractions allowed",
+    "percent": "150 or 150%",
+    "annotation": {
+      "type": "object",
+      "description": "An annotation as doc annotations prints it and batch accepts; fields mirror doc add's flags.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^a[0-9]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "spotlight",
+            "blur",
+            "magnifier",
+            "ruler",
+            "freehand",
+            "image"
+          ]
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "x-for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "description": "Start point x,y."
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "x-for": [
+            "arrow",
+            "line",
+            "ruler"
+          ],
+          "description": "End point x,y."
+        },
+        "via": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "x-for": [
+            "arrow"
+          ],
+          "description": "Control point x,y the arrow bends through."
+        },
+        "rect": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "x-for": [
+            "rect",
+            "oval",
+            "highlight",
+            "spotlight",
+            "blur",
+            "image"
+          ],
+          "description": "Rect x,y,w,h."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "x-for": [
+            "text",
+            "counter",
+            "magnifier",
+            "image"
+          ],
+          "description": "Text origin, counter or magnifier centre, or image centre x,y."
+        },
+        "text": {
+          "type": "string",
+          "x-for": [
+            "text"
+          ],
+          "description": "The text; \\n for new lines, - reads stdin."
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999,
+          "x-for": [
+            "counter"
+          ],
+          "description": "The counter's number (default: the next one)."
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 4,
+          "maximum": 4000,
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Magnifier radius in pixels."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "x-for": [
+            "freehand"
+          ],
+          "description": "The stroke, \"x,y x,y …\" (at least 2 points)."
+        },
+        "oval": {
+          "type": "boolean",
+          "x-for": [
+            "spotlight"
+          ],
+          "description": "An oval hole instead of a rectangle."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "straight",
+            "curved",
+            "double",
+            "hand-drawn"
+          ],
+          "x-for": [
+            "arrow"
+          ],
+          "description": "Arrow kind; curved without --via bends gently about the midpoint."
+        },
+        "line": {
+          "type": "string",
+          "enum": [
+            "solid",
+            "dashed"
+          ],
+          "x-for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "freehand"
+          ],
+          "description": "Line style."
+        },
+        "fill": {
+          "type": "string",
+          "enum": [
+            "none",
+            "hand-drawn",
+            "translucent",
+            "opaque"
+          ],
+          "x-for": [
+            "rect",
+            "oval"
+          ],
+          "description": "Fill."
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "background",
+            "outline"
+          ],
+          "x-for": [
+            "text"
+          ],
+          "description": "Text style."
+        },
+        "color": {
+          "type": "string",
+          "x-for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "highlight",
+            "magnifier",
+            "ruler",
+            "freehand"
+          ],
+          "description": "#RRGGBB, #RRGGBBAA or a palette name (highlight: the highlighter palette, default yellow)."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7,
+          "x-for": [
+            "arrow",
+            "line",
+            "rect",
+            "oval",
+            "text",
+            "counter",
+            "magnifier",
+            "blur",
+            "freehand"
+          ],
+          "description": "The size slider, 0–7 (stroke 1.5–16 pt, font 12–72 pt; a magnifier's zoom)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "blur",
+            "blur-text",
+            "pixelate",
+            "pixelate-text",
+            "erase",
+            "erase-text"
+          ],
+          "x-for": [
+            "blur"
+          ],
+          "description": "Blur/Erase mode; the -text modes cover only words and fail with no_text if there are none."
+        },
+        "zoom": {
+          "type": "number",
+          "minimum": 1.5,
+          "maximum": 8,
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Magnifier zoom (default: from --size)."
+        },
+        "units": {
+          "type": "string",
+          "enum": [
+            "px",
+            "pt"
+          ],
+          "x-for": [
+            "ruler"
+          ],
+          "description": "Ruler units."
+        },
+        "label": {
+          "type": "string",
+          "x-for": [
+            "ruler"
+          ],
+          "description": "Ruler label (default: the measured length, as the ruler imprints it)."
+        },
+        "words": {
+          "type": "integer",
+          "x-for": [
+            "blur"
+          ],
+          "description": "Words covered (blur's -text modes only; output only)."
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Bounding box x,y,w,h in document pixels (output only)."
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ]
+    }
+  }
+}

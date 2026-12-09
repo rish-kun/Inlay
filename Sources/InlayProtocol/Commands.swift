@@ -9,7 +9,18 @@ public enum Commands {
     public static let version = "0.1.0"
 
     /// Every command, grouped as `inlay --help` lists them.
-    public static let all: [Command] = system + capture + recognitionAndOpen + history + documents + settingsCommands + client
+    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + settingsCommands + client)
+        .map(exportWording)
+
+    /// `--export [PATH]` (added by `Command.init` to every editing command) overwrites its file on
+    /// each step, unlike `--out`, which needs `--force`.
+    private static func exportWording(_ c: Command) -> Command {
+        var c = c
+        if let i = c.args.firstIndex(where: { $0.name == "export" }) {
+            c.args[i].summary = "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+        return c
+    }
 
     /// Commands by wire name (`doc.add`).
     public static let byWire: [String: Command] = {
@@ -33,9 +44,9 @@ public enum Commands {
         ("app", "Launch or quit the app, or open its Settings."),
         ("permissions", "Open the System Settings pane for a permission."),
         ("cancel", "Cancel the capture in flight."),
-        ("displays", "List displays."),
-        ("windows", "List windows that can be captured."),
-        ("capture", "Take a screenshot: area, window, fullscreen, previous area, scrolling, or All-in-One."),
+        ("displays", "List the screens and their frames (start here to aim captures)."),
+        ("windows", "List windows that can be captured, including covered and minimized ones."),
+        ("capture", "Take a screenshot, silently: area, window, fullscreen, previous area, scrolling, or All-in-One."),
         ("ocr", "Recognize text and QR codes in a document, a file or a screen area."),
         ("open", "Open an image file or the clipboard as a document."),
         ("history", "List, restore or delete kept captures."),
@@ -106,8 +117,10 @@ public enum Commands {
     private static let stdout = Arg("stdout", .bool, summary: "Stream the image bytes to stdout; the JSON goes to stderr.", default: false,
                                     clientOnly: true)
     private static let base64 = Arg("base64", .bool, summary: "Include the image as base64 in `data` (at most 8 MB).", default: false)
-    private static let show = Arg("show", .bool, summary: "Open the document in a visible editor and activate the app.", default: false)
-    private static let interactive = Arg("interactive", .bool, summary: "The human selects in the frozen overlay.", default: false)
+    private static let show = Arg("show", .bool, summary: "Open the document in a visible editor and activate the app (otherwise it stays hidden).",
+                                  default: false)
+    private static let interactive = Arg("interactive", .bool, summary: "The human selects in the frozen overlay (the only capture that shows anything).",
+                                         default: false)
     private static let screenRect = Arg("rect", .rect, summary: "Screen rect x,y,w,h in global points (top-left of the main display, y down).")
 
     private static let captureResult = [
@@ -121,7 +134,7 @@ public enum Commands {
         out(),
         Arg("format", .enum, summary: "Image format of the file.", values: ["png", "jpeg", "heic"], default: "png"),
         force, stdout, base64,
-        Arg("delay", .duration, summary: "Wait this many seconds first, showing the countdown (cancel or Esc stops it).",
+        Arg("delay", .duration, summary: "Wait this many seconds first (inlay cancel stops it); the countdown shows only with --show.",
             min: 0, max: 60, default: 0),
         Arg("cursor", .bool, summary: "Include the pointer.", defaultFrom: "settings:capture-cursor"),
         Arg("then", .enum, summary: "After-capture actions to run; none run unless asked.", values: thenActions, list: true,
@@ -162,29 +175,38 @@ public enum Commands {
         Command("cancel", summary: "Cancel the capture in flight (from any client).",
                 result: [ResultField("cancelled", "bool")], mutates: true, lane: .control, handler: .system, launchesApp: false,
                 examples: ["inlay cancel"]),
-        Command("displays list", summary: "List displays (frames in global points).",
-                result: [ResultField("displays", "[{id, index, name, frame: rect, scale, pixel_size: [w,h], main, has_mouse}]")],
+        Command("displays list", summary: "Start here: list the screens, with their frames in global points, to aim captures (capture area --display N).",
+                result: [ResultField("count", "int"),
+                         ResultField("displays", "[{index (from 1), id (CGDirectDisplayID), name, main, frame: rect (global points), pixel_size: [w,h], scale (pixels per point), has_mouse}]"),
+                         ResultField("coordinates", "string (the convention: global points, origin top-left of the main display, y down)")],
                 handler: .system, examples: ["inlay displays list"]),
-        Command("windows list", summary: "List capturable windows, frontmost first. Normal windows only unless --all; never Inlay's own.",
-                args: [Arg("app", .string, summary: "Only windows of apps whose name contains this (case-insensitive)."),
+        Command("windows list", summary: "List capturable windows, frontmost first: normal windows on every Space, including covered and minimized ones (--all adds other layers). Never Inlay's own.",
+                args: [Arg("app", .string, summary: "Only windows of apps whose name or bundle id contains this (case-insensitive)."),
                        Arg("title", .string, summary: "Only windows whose title contains this (case-insensitive)."),
                        Arg("all", .bool, summary: "Include windows of every layer, not just normal ones.", default: false)],
-                result: [ResultField("windows", "[{id, app, bundle_id, pid, title, frame: rect, display, layer, frontmost, on_screen}]")],
+                result: [ResultField("windows", "[{id, app, bundle_id, pid, title, frame: rect, display, layer, frontmost, on_screen, occluded, minimized, space: current|other|all}]")],
                 handler: .system, examples: ["inlay windows list --app Safari", "inlay windows list --title Inbox --all"]),
     ]
 
     // MARK: - Capture
 
     static let capture: [Command] = [
-        Command("capture area", summary: "Capture a screen area, given or picked by the human.",
-                args: [screenRect, interactive] + captureCommon,
-                groups: [ArgGroup(.exactlyOne, ["rect", "interactive"])] + captureGroups,
+        Command("capture area", summary: "Capture a screen area: --rect x,y,w,h or two corners --from X,Y --to X,Y, in global points or, with --display N, points from that display's top-left (displays list). Or --interactive.",
+                args: [Arg("rect", .rect, summary: "Area x,y,w,h in points (global, or relative to --display)."),
+                       Arg("from", .point, summary: "One corner X,Y in points (global, or relative to --display); with --to.", requires: ["to"]),
+                       Arg("to", .point, summary: "The opposite corner X,Y; with --from. Any order.", requires: ["from"]),
+                       Arg("display", .int, summary: "Read --rect/--from/--to relative to this display's top-left: main, mouse, an index from 1 (displays list), or a CGDirectDisplayID.",
+                           keywords: ["main", "mouse"], min: 1),
+                       interactive] + captureCommon,
+                groups: [ArgGroup(.exactlyOne, ["rect", "from", "interactive"]), ArgGroup(.atMostOne, ["display", "interactive"])] + captureGroups,
                 result: captureResult + [ResultField("clipped", "bool")], mutates: true, interactive: true, handler: .capture,
-                examples: ["inlay capture area --rect 100,120,800,600 --out ./area.png", "inlay capture area --interactive --then copy"]),
-        Command("capture window", summary: "Capture one window. Shadow, background and padding default to Settings ▸ Capture.",
-                args: [Arg("id", .int, summary: "CGWindowID, from windows list.", min: 0),
-                       Arg("app", .string, summary: "The frontmost window of the app whose name contains this."),
-                       Arg("title", .string, summary: "With --app: the frontmost window whose title contains this.", requires: ["app"]),
+                examples: ["inlay capture area --rect 100,120,800,600 --out ./area.png",
+                           "inlay capture area --display 2 --from 0,0 --to 640,400 --out ./corner.png",
+                           "inlay capture area --interactive --then copy"]),
+        Command("capture window", summary: "Capture one window's own content without activating or raising it, even when it's covered. Shadow, background and padding default to Settings ▸ Capture.",
+                args: [Arg("window-id", .int, summary: "The window's id, from windows list.", min: 0),
+                       Arg("app", .string, summary: "The frontmost window of the app whose name or bundle id contains this (case-insensitive)."),
+                       Arg("title", .string, summary: "The frontmost window whose title contains this (case-insensitive); with --app, among that app's windows."),
                        Arg("active", .bool, summary: "The frontmost app's frontmost window.", default: false),
                        interactive,
                        Arg("shadow", .bool, summary: "Keep the window's shadow.", defaultFrom: "settings:window-shadow"),
@@ -192,10 +214,13 @@ public enum Commands {
                            defaultFrom: "settings:window-background"),
                        Arg("padding", .int, summary: "Points of space around the window.", min: 0, max: 100,
                            defaultFrom: "settings:window-padding")] + captureCommon,
-                groups: [ArgGroup(.exactlyOne, ["id", "app", "active", "interactive"])] + captureGroups,
+                groups: [ArgGroup(.atLeastOne, ["window-id", "app", "title", "active", "interactive"]),
+                         ArgGroup(.atMostOne, ["window-id", "app", "active", "interactive"]),
+                         ArgGroup(.atMostOne, ["window-id", "title", "active", "interactive"])] + captureGroups,
                 result: captureResult + [ResultField("window", "{id, app, title}")], mutates: true, interactive: true,
                 handler: .capture,
-                examples: ["inlay capture window --app Safari --out ./shot.png", "inlay capture window --id 4242 --no-shadow",
+                examples: ["inlay capture window --app Safari --out ./shot.png", "inlay capture window --window-id 4242 --no-shadow",
+                           "inlay capture window --app com.apple.Safari --title Inbox",
                            "inlay capture window --active --background wallpaper --padding 24"]),
         Command("capture fullscreen", summary: "Capture a whole display.",
                 args: [Arg("display", .int, summary: "main, mouse (the display under the pointer), an index from 1, or a CGDirectDisplayID.",
@@ -384,15 +409,15 @@ public enum Commands {
                 handler: .doc, examples: ["inlay doc list"]),
         Command("doc info", summary: "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop and canvas fill.",
                 args: [doc()],
-                result: [ResultField("doc", "doc_id"), ResultField("width", "int"), ResultField("height", "int"), ResultField("scale", "number"),
-                         ResultField("crop", "rect"), ResultField("canvas", "rect"), ResultField("output_scale", "number"),
+                result: [ResultField("doc", "doc_id"), ResultField("source", "cli|editor"), ResultField("width", "int"),
+                         ResultField("height", "int"), ResultField("scale", "number"), ResultField("crop", "rect"), ResultField("canvas", "rect"), ResultField("output_scale", "number"),
                          ResultField("output_size", "[w,h]"), ResultField("spotlight_darkness", "int"), ResultField("backdrop", "object|null"),
                          ResultField("extended_canvas", "string"), ResultField("annotations", "int"), ResultField("shown", "bool"),
-                         ResultField("can_undo", "bool"), ResultField("can_redo", "bool")],
+                         ResultField("selected", "annotation_id|null"), ResultField("can_undo", "bool"), ResultField("can_redo", "bool")],
                 handler: .doc, examples: ["inlay doc info d1"]),
         Command("doc annotations", summary: "Annotations in z-order (bottom first), in the §3.4 JSON form plus bounds.",
                 args: [doc(), Arg("type", .enum, summary: "Only this type.", values: annotationTypes)],
-                result: [ResultField("annotations", "[annotation]")], handler: .doc,
+                result: [ResultField("doc", "doc_id"), ResultField("annotations", "[annotation]")], handler: .doc,
                 examples: ["inlay doc annotations d1", "inlay doc annotations last --type arrow"]),
         Command("doc add", summary: "Add an annotation to a document.",
                 args: [doc(), Arg("type", .enum, kind: .positional, summary: "Annotation type.", required: true, values: annotationTypes)]
@@ -491,7 +516,9 @@ public enum Commands {
                        Arg("grid", .int, summary: "A labelled grid every N document pixels.", min: 10, max: 100_000),
                        out("Write the preview here (default: the output directory)."), force],
                 result: [ResultField("path", "path"), ResultField("width", "int"), ResultField("height", "int"),
-                         ResultField("preview_scale", "number (preview px per document px)"), ResultField("bytes", "int")],
+                         ResultField("preview_scale", "number (preview px per document px)"),
+                         ResultField("origin", "[x,y] (the document pixel at the preview's top-left; document = origin + preview / preview_scale)"),
+                         ResultField("bytes", "int")],
                 handler: .doc, examples: ["inlay doc preview d1 --labels --grid 200 --out ./check.png"]),
         Command("doc copy", summary: "Copy the image to the clipboard.",
                 args: [doc()], result: [ResultField("copied", "bool")], mutates: true, handler: .doc, examples: ["inlay doc copy d1"]),
@@ -556,6 +583,8 @@ public enum Commands {
         Arg("keep-capture-history", .bool, summary: "Keep recent captures on disk for Restore Previous.", default: true),
         Arg("hide-menu-bar-icon", .bool, summary: "Hide the menu bar icon.", default: false),
         Arg("launch-at-login", .bool, summary: "Open Inlay at login.", default: false),
+        Arg("notify-on-command-line-capture", .bool,
+            summary: "Show a toast when a command-line capture is taken (off: command-line captures are silent).", default: false),
     ]
 
     public static var settingKeys: [String] { settings.map(\.name) }
@@ -617,5 +646,67 @@ public enum Commands {
 
     /// Hash of the command table, reported by `status` and `describe`; a CLI whose hash differs
     /// from the app's warns once on stderr.
-    public static let schemaHash: String = SchemaHash.hex(SchemaHash.fnv1a64(schemaJSON.serialized(sortedKeys: true)))
+    /// (Hashed straight from the values: the same bytes as `schemaJSON.serialized(sortedKeys: true)`,
+    /// a test checks, without building that 68 KB string, which took ~1.5 ms of each `status`.)
+    public static let schemaHash: String = {
+        var h = CanonicalHash()
+        h.add(schemaJSON)
+        return SchemaHash.hex(h.value)
+    }()
+}
+
+/// FNV-1a 64 over JSON written compactly with sorted keys, byte for byte as `JSON.serialized`.
+struct CanonicalHash {
+    private(set) var value: UInt64 = 0xcbf2_9ce4_8422_2325
+
+    private mutating func byte(_ b: UInt8) {
+        value ^= UInt64(b)
+        value &*= 0x0000_0100_0000_01B3
+    }
+
+    private mutating func ascii(_ s: StaticString) {
+        s.withUTF8Buffer { for b in $0 { byte(b) } }
+    }
+
+    private mutating func string(_ s: String) {
+        byte(UInt8(ascii: "\""))
+        var plain = true
+        for b in s.utf8 where b < 0x20 || b == UInt8(ascii: "\"") || b == UInt8(ascii: "\\") || b == 0xE2 {
+            plain = false
+            break
+        }
+        if plain {
+            for b in s.utf8 { byte(b) }
+        } else {
+            var escaped = ""
+            JSON.writeString(s, into: &escaped)
+            for b in escaped.utf8.dropFirst().dropLast() { byte(b) }
+        }
+        byte(UInt8(ascii: "\""))
+    }
+
+    mutating func add(_ json: JSON) {
+        switch json {
+        case .null: ascii("null")
+        case .bool(let b): if b { ascii("true") } else { ascii("false") }
+        case .number(let n): for b in JSON.format(n).utf8 { byte(b) }
+        case .string(let s): string(s)
+        case .array(let items):
+            byte(UInt8(ascii: "["))
+            for (i, item) in items.enumerated() {
+                if i > 0 { byte(UInt8(ascii: ",")) }
+                add(item)
+            }
+            byte(UInt8(ascii: "]"))
+        case .object(let pairs):
+            byte(UInt8(ascii: "{"))
+            for (i, pair) in pairs.sorted(by: { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }).enumerated() {
+                if i > 0 { byte(UInt8(ascii: ",")) }
+                string(pair.key)
+                byte(UInt8(ascii: ":"))
+                add(pair.value)
+            }
+            byte(UInt8(ascii: "}"))
+        }
+    }
 }

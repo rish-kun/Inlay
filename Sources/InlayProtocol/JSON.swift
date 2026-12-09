@@ -169,6 +169,12 @@ extension JSON {
 
     static func writeString(_ s: String, into out: inout String) {
         out += "\""
+        // Most strings (names, ids, help text) need no escaping: append them in one go.
+        if !s.utf8.contains(where: { $0 < 0x20 || $0 == 0x22 || $0 == 0x5C || $0 == 0xE2 }) {
+            out += s
+            out += "\""
+            return
+        }
         for scalar in s.unicodeScalars {
             switch scalar {
             case "\"": out += "\\\""
