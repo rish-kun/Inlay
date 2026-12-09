@@ -1,5 +1,6 @@
-// Inlay landing page: page texture, the hero demo, the Annotate tabs, and Copy on the command sample.
-// Everything here is an enhancement; the page reads fine without it.
+// Inlay landing page: texture, the top bar, the hero demo, tabs, reveals, the FAQ and Copy.
+// Everything here is an enhancement; the page reads fine without it. Scroll work is one passive
+// listener that only reads scrollY and toggles classes; everything else waits on observers.
 (function () {
   'use strict';
 
@@ -47,6 +48,16 @@
     side: function (u, v) {
       var dy = (v - 0.5) / 0.5;
       return 1 - smooth(0.08, 1, Math.sqrt(u * u + dy * dy));
+    },
+    // A strip across the whole page for the demo to rest on, lighter where the demo covers it.
+    shelf: function (u, v) {
+      var across = 0.6 + 0.4 * smooth(0.1, 0.5, Math.abs(u - 0.5));
+      return smooth(0, 0.3, v) * (1 - smooth(0.6, 1, v)) * across;
+    },
+    // Dense in the top right corner of a band.
+    corner: function (u, v) {
+      var dx = 1 - u;
+      return 1 - smooth(0.04, 1, Math.sqrt(dx * dx * 0.8 + v * v * 1.25));
     }
   };
 
@@ -130,16 +141,14 @@
       root.style.setProperty('--grain-dark', grainTile(255, 12));
     } catch (e) { /* a plain page is fine */ }
 
-    var main = document.getElementById('main');
-    var closing = document.querySelector('.closing');
+    var agents = document.getElementById('agents');
     var fields = [
-      addField(main, 'ht-hero', 'hero', 1),
-      addField(document.getElementById('features'), 'ht-side', 'side', 2),
-      addField(document.getElementById('agents'), 'ht-side ht-right', 'side', 3),
-      addField(document.getElementById('light'), 'ht-side', 'side', 4),
-      addField(document.getElementById('install'), 'ht-side ht-right', 'side', 5),
-      addField(closing, 'ht-side ht-close', 'side', 6),
-      addField(closing, 'ht-side ht-close ht-right', 'side', 7)
+      addField(document.getElementById('main'), 'ht-hero', 'hero', 1),
+      addField(document.querySelector('.stage'), 'ht-shelf', 'shelf', 2),
+      addField(agents, 'ht-band', 'corner', 3),
+      addField(agents, 'ht-band ht-low', 'corner', 4),
+      addField(document.getElementById('light'), 'ht-side ht-right', 'side', 5),
+      addField(document.getElementById('questions'), 'ht-side', 'side', 6)
     ].filter(Boolean);
 
     function drawAll() { fields.forEach(renderField); }
@@ -152,6 +161,187 @@
       clearTimeout(timer);
       timer = setTimeout(drawAll, 160);
     });
+  })();
+
+  // ---------- Top bar: condenses once the page moves, steps aside on a fast scroll down,
+  // returns on any scroll up, and marks the section being read ----------
+
+  (function topBar() {
+    var bar = document.getElementById('bar');
+    var links = document.getElementById('bar-links');
+    var menu = document.getElementById('bar-menu');
+    if (!bar || !links) return;
+    var anchors = Array.prototype.slice.call(links.querySelectorAll('a[href^="#"]'));
+    var phone = window.matchMedia('(max-width: 720px)');
+    var current = null;
+    var holdUntil = 0; // while a link's own scroll is running, the bar stays
+
+    // The menu, on phones.
+    function setMenu(open) {
+      bar.classList.toggle('menu-open', open);
+      if (menu) menu.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) bar.classList.remove('is-hidden');
+    }
+    function menuOpen() { return bar.classList.contains('menu-open'); }
+    if (menu) {
+      menu.hidden = false;
+      menu.addEventListener('click', function () { setMenu(!menuOpen()); });
+      document.addEventListener('click', function (e) {
+        if (menuOpen() && !bar.contains(e.target)) setMenu(false);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && menuOpen()) { setMenu(false); menu.focus(); }
+      });
+      links.addEventListener('click', function (e) {
+        if (e.target.closest('a')) setMenu(false);
+      });
+      onChange(phone, function () { setMenu(false); measure(); });
+    }
+
+    // The sliding pill. Link positions are read here, never while scrolling.
+    var spans = [], total = 0;
+    function measure() {
+      total = links.offsetWidth;
+      spans = anchors.map(function (a) { return [a.offsetLeft, a.offsetWidth]; });
+      place();
+    }
+    function place() {
+      var i = anchors.indexOf(current);
+      if (i < 0 || !spans[i] || !total) { links.classList.remove('has-current'); return; }
+      links.style.setProperty('--l', spans[i][0] + 'px');
+      links.style.setProperty('--r', (total - spans[i][0] - spans[i][1]) + 'px');
+      links.classList.add('has-current');
+    }
+    function setCurrent(anchor) {
+      if (anchor === current) return;
+      current = anchor;
+      anchors.forEach(function (a) {
+        if (a === anchor) a.setAttribute('aria-current', 'location');
+        else a.removeAttribute('aria-current');
+      });
+      place();
+    }
+    measure();
+    var resizeTimer = 0;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(measure, 150);
+    });
+
+    // Which section sits under a line 40% down the window.
+    if ('IntersectionObserver' in window) {
+      var byId = {};
+      anchors.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+      var sections = Array.prototype.slice.call(document.querySelectorAll('main > section'));
+      var seen = sections.map(function () { return false; });
+      var spy = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          seen[sections.indexOf(entry.target)] = entry.isIntersecting;
+        });
+        var at = seen.lastIndexOf(true);
+        if (at >= 0) setCurrent(byId[sections[at].id] || null); // between sections, keep the last
+      }, { rootMargin: '-40% 0px -59% 0px' });
+      sections.forEach(function (section) { spy.observe(section); });
+    }
+
+    // Scrolling: one frame-paced read of scrollY, class changes only.
+    var lastY = window.scrollY, lastT = 0, down = 0, up = 0, queued = false;
+    function frame(now) {
+      queued = false;
+      var y = window.scrollY;
+      var dy = y - lastY;
+      var dt = Math.max(now - lastT, 1);
+      lastY = y;
+      lastT = now;
+      bar.classList.toggle('is-scrolled', y > 24);
+      if (dt > 250) down = up = 0; // a new gesture, or a jump (a restored position, a hash)
+      if (y < 200 || menuOpen() || now < holdUntil || dt > 250) {
+        if (dt <= 250) { down = up = 0; bar.classList.remove('is-hidden'); }
+      } else if (dy > 0) {
+        up = 0;
+        down += dy;
+        if (down > 140 && dy / dt > 0.9) { // a quick flick, not a reading pace
+          bar.classList.add('is-hidden');
+        }
+      } else if (dy < 0) {
+        down = 0;
+        up -= dy;
+        if (up > 16) bar.classList.remove('is-hidden');
+      }
+    }
+    window.addEventListener('scroll', function () {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(frame);
+    }, { passive: true });
+    frame(0);
+
+    document.addEventListener('click', function (e) {
+      var link = e.target.closest && e.target.closest('a[href^="#"]');
+      if (!link) return;
+      holdUntil = performance.now() + 1500;
+      bar.classList.remove('is-hidden');
+    });
+  })();
+
+  // ---------- Reveals: pieces rise into place as they are reached. Anything already on
+  // screen is left alone, and nothing is hidden unless this code is running ----------
+
+  (function reveals() {
+    if (calmQuery.matches || !('IntersectionObserver' in window)) return;
+    var items = Array.prototype.slice.call(document.querySelectorAll('[data-reveal]'));
+    var limit = window.innerHeight * 0.96;
+    var waiting = items.filter(function (el) {
+      if (el.getBoundingClientRect().top < limit) { el.removeAttribute('data-reveal'); return false; }
+      return true;
+    });
+    if (!waiting.length) return;
+    root.classList.add('motion');
+
+    function settle(el) {
+      el.removeAttribute('data-reveal');
+      el.classList.remove('is-in');
+      el.style.removeProperty('--i');
+    }
+    var watcher = new IntersectionObserver(function (entries) {
+      var order = 0; // pieces arriving together follow one another
+      entries.forEach(function (entry) {
+        var el = entry.target;
+        if (!entry.isIntersecting && entry.boundingClientRect.top >= 0) return;
+        watcher.unobserve(el);
+        el.style.setProperty('--i', Math.min(order++, 8));
+        el.classList.add('is-in');
+        setTimeout(settle, 1700, el);
+      });
+    }, { rootMargin: '0px 0px -7% 0px', threshold: 0.05 });
+    waiting.forEach(function (el) { watcher.observe(el); });
+  })();
+
+  // ---------- The strip of modes and shortcuts: still without this, slow with it ----------
+
+  (function marquee() {
+    var box = document.getElementById('marquee');
+    var track = box && box.querySelector('.marquee-track');
+    if (!track || calmQuery.matches) return;
+    var items = Array.prototype.slice.call(track.children);
+    box.classList.add('is-live');
+    var width = track.scrollWidth;
+    if (!width) { box.classList.remove('is-live'); return; }
+    var copies = Math.max(2, Math.ceil(window.innerWidth / width) + 1);
+    for (var c = 1; c < copies; c++) {
+      items.forEach(function (item) {
+        var clone = item.cloneNode(true);
+        clone.setAttribute('aria-hidden', 'true');
+        track.appendChild(clone);
+      });
+    }
+    box.style.setProperty('--marquee-x', (-100 / copies) + '%');
+    box.style.setProperty('--marquee-s', Math.round(width / 38) + 's');
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) {
+        box.classList.toggle('is-off', !entries[entries.length - 1].isIntersecting);
+      }).observe(box);
+    }
   })();
 
   // ---------- Hero demo: the still stays until the video has a frame to show ----------
@@ -287,7 +477,16 @@
       panel.classList.toggle('switched', on && byUser && panel.hidden);
       panel.hidden = !on;
     });
+    slideTo(list, tab);
     if (focus) tab.focus();
+  }
+
+  // The pill behind the selected tab (the same trick as the top bar's).
+  function slideTo(list, tab) {
+    if (!list.querySelector('.tab-ind') || !list.offsetWidth) return;
+    list.style.setProperty('--l', tab.offsetLeft + 'px');
+    list.style.setProperty('--r', (list.offsetWidth - tab.offsetLeft - tab.offsetWidth) + 'px');
+    list.classList.add('has-ind');
   }
 
   document.querySelectorAll('[role="tablist"]').forEach(function (list) {
@@ -308,7 +507,52 @@
     });
     var first = list.querySelector('[aria-selected="true"]') || tabsIn(list)[0];
     if (first) selectTab(first, false, false);
+    var tabTimer = 0;
+    window.addEventListener('resize', function () {
+      clearTimeout(tabTimer);
+      tabTimer = setTimeout(function () {
+        var on = list.querySelector('[aria-selected="true"]');
+        if (on) slideTo(list, on);
+      }, 150);
+    });
   });
+
+  // ---------- Questions open and close at the toast's pace ----------
+
+  (function questions() {
+    if (!Element.prototype.animate) return;
+    var EASE = 'cubic-bezier(0.2, 0.9, 0.25, 1)';
+    document.querySelectorAll('.faq details').forEach(function (item) {
+      var summary = item.querySelector('summary');
+      var body = item.querySelector('.faq-a');
+      if (!summary || !body) return;
+      var running = null;
+      summary.addEventListener('click', function (e) {
+        if (calmQuery.matches) return; // the browser's own instant toggle
+        e.preventDefault();
+        var opening = !item.open || item.classList.contains('is-closing');
+        if (running) running.cancel();
+        if (opening) {
+          item.classList.remove('is-closing');
+          item.open = true;
+          running = body.animate(
+            [{ height: '0px', opacity: 0 }, { height: body.scrollHeight + 'px', opacity: 1 }],
+            { duration: 340, easing: EASE });
+          running.onfinish = function () { running = null; };
+        } else {
+          item.classList.add('is-closing');
+          running = body.animate(
+            [{ height: body.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }],
+            { duration: 260, easing: EASE });
+          running.onfinish = function () {
+            item.open = false;
+            item.classList.remove('is-closing');
+            running = null;
+          };
+        }
+      });
+    });
+  })();
 
   // ---------- The page's own notice, in the shape of Inlay's ----------
 
@@ -357,7 +601,18 @@
       var source = document.getElementById(button.getAttribute('data-copy'));
       if (!source) return;
       copyText(source.textContent.trim() + '\n').then(
-        function () { notify('Copied', true); },
+        function () {
+          notify('Copied', true);
+          var label = button.getAttribute('data-label') || button.textContent;
+          button.setAttribute('data-label', label);
+          button.textContent = 'Copied';
+          button.classList.add('done');
+          clearTimeout(button.resetTimer);
+          button.resetTimer = setTimeout(function () {
+            button.textContent = label;
+            button.classList.remove('done');
+          }, 1800);
+        },
         function () { notify('Couldn’t copy. Select the text instead.', false); }
       );
     });

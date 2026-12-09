@@ -1,0 +1,64 @@
+# Inlay
+
+> Inlay is a free, open-source screenshot app for macOS. It captures an area, a window, the full screen or a scrolling page, lets you annotate the result, and includes an `inlay` command-line tool so AI agents can take and edit screenshots through the running app.
+
+- Price and license: free and open source under the MIT License. No trial, no paid tier and no account.
+- Requirements: macOS 26 (Tahoe) or later.
+- Size: about 5 MB; around 25 MB of memory while sitting ready in the menu bar; 0% CPU at idle.
+- Privacy: Inlay makes no network connections. Captures stay on your Mac until you paste, save or drag them somewhere.
+- Version: 0.1.0. Built by a student, in the open, inspired by Shottr and CleanShot X.
+
+## What it does
+
+- Capture: an area, a window (with or without its shadow), the full screen, or a whole scrolling page. `⇧⌘6` opens the All-in-One bar with a self-timer; a single shortcut repeats the last area.
+- Annotate: straight, curved or double arrows; plain, outlined or pill text; outlined or filled shapes; highlighter, spotlight, numbered steps, blur and pixelate (including text-only blur), magnifier and ruler; crop and rotate.
+- Backdrop: frame a shot on a gradient, a solid colour, your wallpaper or your own image, in aspect ratios like 16:9 and 1:1.
+- Share: every capture lands on a small corner card. Hover to copy or save, drag it into any app, or swipe it away.
+- Pin: keep a capture above every other window.
+- Text and QR: recognize text (OCR) and QR codes, and pick any colour as HEX, RGB or OKLCH.
+- Default shortcuts: All-in-One capture `⇧⌘6`, fullscreen screenshot `⇧⌘1`, area capture `⇧⌘2`, recognize text or QR `⌃⌥⌘O`.
+
+## Install
+
+1. Download [Inlay.zip](https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip) and double-click to unzip it.
+2. Move Inlay into your Applications folder, then open it.
+3. Inlay isn't notarized, so macOS blocks the first launch. Open System Settings ▸ Privacy & Security and click Open Anyway.
+4. Allow Screen Recording when macOS asks.
+
+## The `inlay` command, for AI agents
+
+The `inlay` command lets ChatGPT, Claude, Gemini, or any agent that can run commands, capture screens or windows, annotate, preview, export and run OCR through Inlay. It is quiet by default: no flashes, sounds or focus changes, only a small dot on the menu-bar icon while a command runs. It can capture another app's window in the background without bringing it forward, even when the window is covered.
+
+Command-line control is off by default. To enable it, open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool.
+
+```sh
+# List screens, then capture an area between two points
+inlay displays list
+inlay capture area --display 1 --from 100,80 --to 900,600 --out ./area.png
+
+# Capture another app's window in the background, even if covered
+inlay capture window --app Safari --out ./safari.png
+
+# Annotate, then export the finished image
+inlay doc add last arrow --from 620,300 --to 805,420 --kind curved
+inlay doc export last --out ./final.png
+
+# Read text straight off the capture
+inlay ocr --doc last
+
+# Print a ready-made skill file for your agent
+inlay describe --skill
+```
+
+## Links
+
+- [Website](https://rish-kun.github.io/Inlay/): overview, demo video, install steps and questions
+- [README](https://github.com/rish-kun/Inlay/blob/HEAD/README.md): features, shortcuts, agent setup and building from source
+- [Agent skill file](https://github.com/rish-kun/Inlay/blob/HEAD/docs/agents/inlay-skill.md): how an agent should use the `inlay` command, including privacy rules, coordinates and error codes
+- [Releases](https://github.com/rish-kun/Inlay/releases): downloads
+- [Source code](https://github.com/rish-kun/Inlay)
+- [License](https://github.com/rish-kun/Inlay/blob/HEAD/LICENSE): MIT
+
+## Optional
+
+- [Report a problem](https://github.com/rish-kun/Inlay/issues)
