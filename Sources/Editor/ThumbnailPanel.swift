@@ -53,6 +53,27 @@ public struct ThumbnailKeyGrab {
 private final class ThumbnailWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    /// The rest of a double or triple click is dropped: the first click already acted (opened the
+    /// editor, closed the card), and the next card of the stack has slid in under the pointer.
+    private var droppingClick = false
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where event.clickCount > 1:
+            droppingClick = true
+            return
+        case .leftMouseDown:
+            droppingClick = false
+        case .leftMouseDragged where droppingClick:
+            return
+        case .leftMouseUp where droppingClick:
+            droppingClick = false
+            return
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
 }
 
 /// Shrinks a capture into the card's preview on a background queue.
@@ -89,6 +110,8 @@ final class ThumbnailHost: NSView {
     let surface = SLFloatingSurface(cornerRadius: ThumbnailView.radius, palette: .card)
     /// The pointer entered or left the strip past the card's far edge, where older cards peek out.
     var onPeekHover: ((Bool) -> Void)?
+    /// A click in that strip.
+    var onPeekPress: (() -> Void)?
     private var peekArea: NSTrackingArea?
     private(set) weak var card: ThumbnailView?
 
@@ -139,6 +162,8 @@ final class ThumbnailHost: NSView {
 
     override func mouseEntered(with event: NSEvent) { onPeekHover?(true) }
     override func mouseExited(with event: NSEvent) { onPeekHover?(false) }
+    override func mouseDown(with event: NSEvent) { onPeekPress?() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// A transform that scales by `scale` about `pivot` (this view's coordinates) and then moves by `offset`.
     func transform(scale: CGFloat, about pivot: CGPoint, offset: CGVector = .zero) -> CATransform3D {
@@ -149,9 +174,12 @@ final class ThumbnailHost: NSView {
         return CATransform3DTranslate(t, -p.x, -p.y, 0)
     }
 
-    /// Only the card takes the pointer; the shadow's margin doesn't.
+    /// Only the card takes the pointer, and the strip where older cards peek out (a click there
+    /// fans the stack out); the rest of the shadow's margin doesn't.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        cardRect.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+        let p = convert(point, from: superview)
+        if cardRect.contains(p) { return super.hitTest(point) }
+        return peekArea.map { $0.rect.contains(p) } == true ? self : nil
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -306,7 +334,13 @@ public final class ThumbnailPanel {
     private static func recycle(_ w: ThumbnailWindow) {
         w.orderOut(nil)
         host(of: w)?.detach()
-        w.alphaValue = 1
+        // Replaces a reflow or exit still under way (a capture can't wait for a fade), which would
+        // otherwise go on moving or fading the window once the next card has it.
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            w.animator().setFrame(w.frame, display: false)
+            w.animator().alphaValue = 1
+        }
         w.ignoresMouseEvents = false
         if spare == nil { spare = w }
     }
@@ -373,6 +407,25 @@ public final class ThumbnailPanel {
     public static func pressButtonForSelfTest(_ index: Int) { currentView?.pressButtonForSelfTest(index) }
     /// Self-test: card actions run so far, to show a stray key ran none.
     public private(set) static var actionsPerformedForSelfTest = 0
+    /// Self-test: the pointer into (or out of) the front card's peek strip, as its tracking area reports it.
+    public static func peekHoverForSelfTest(_ inside: Bool) { cards.last?.peekHoverChanged(inside) }
+    /// Self-test: the pointer onto (or off) card `index` (oldest first), as its tracking area reports it.
+    public static func cardHoverForSelfTest(_ index: Int, _ inside: Bool) {
+        guard cards.indices.contains(index) else { return }
+        let card = cards[index]
+        card.view.setHovered(inside, animated: false)
+        card.hoverChanged(inside)
+    }
+    /// Self-test: card `index`'s hover Copy, hover Save and close badge, on screen (hover it first).
+    public static func hoverTargetsForSelfTest(_ index: Int) -> [CGRect] {
+        guard cards.indices.contains(index), let o = cards[index].view.hoverOverlay else { return [] }
+        let w = cards[index].panel
+        return [o.copyButton, o.saveButton, cards[index].view.closeBadge].map { w.convertToScreen($0.convert($0.bounds, to: nil)) }
+    }
+    /// Self-test: whether the stack is fanned out.
+    public static var expandedForSelfTest: Bool { expanded }
+    /// Self-test: cards on their way out.
+    public static var leavingCountForSelfTest: Int { leaving.count }
     #endif
 
     /// Takes every card away at once, releasing their hot keys and monitors.
@@ -433,6 +486,12 @@ public final class ThumbnailPanel {
         for card in leaving { card.finishLeave() }
     }
 
+    /// A card's window, in the stack or on its way out.
+    private static func isCardWindow(_ w: NSWindow?) -> Bool {
+        guard let w else { return false }
+        return cards.contains { $0.panel === w } || leaving.contains { $0.panel === w }
+    }
+
     private var visibleFrame: CGRect {
         (NSScreen.screens.first { $0.frame.intersects(home) } ?? NSScreen.main)?.visibleFrame ?? home.insetBy(dx: -2000, dy: -2000)
     }
@@ -481,6 +540,10 @@ public final class ThumbnailPanel {
         host.frame = panel.contentView?.bounds ?? host.frame
         host.attach(view)
         host.onPeekHover = { [weak self] inside in self?.peekHoverChanged(inside) }
+        // A click on the peeks, or on a card tucked behind the front one, fans the stack out: the
+        // cards behind are too little seen to act on, and fanned out each one opens on a click.
+        host.onPeekPress = { Self.fanOut() }
+        view.onTuckedPress = { Self.fanOut() }
         // No fade: the card is there the moment the selection ends, as in Shottr; it settles into
         // place from a little nearer the screen's edge (`springIn`). It never becomes key, so the
         // app the user was in keeps the keyboard.
@@ -596,10 +659,10 @@ public final class ThumbnailPanel {
             }
         case .ownClicks:
             // Clicks in Inlay's own windows (editor, Settings) never reach a global monitor. A
-            // click on any card of the stack is no click outside.
+            // click on any card of the stack, one on its way out included, is no click outside.
             m = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
                 MainActor.assumeIsolated {
-                    if let self, !Self.cards.contains(where: { $0.panel === event.window }) { self.send(.outsideClick) }
+                    if let self, !Self.isCardWindow(event.window) { self.send(.outsideClick) }
                 }
                 return event
             }
@@ -657,9 +720,27 @@ public final class ThumbnailPanel {
 
     private func peekHoverChanged(_ inside: Bool) {
         Self.setHovering(Self.peekKey, inside)
-        if inside, !Self.expanded, Self.cards.count > 1, Self.cards.last === self {
-            Self.expanded = true
-            Self.relayout(animated: true)
+        if inside, Self.cards.last === self { Self.fanOut() }
+    }
+
+    /// Fans the stack out into a column, every card whole and usable: the pointer on the peeks, or
+    /// a click on them (or on a card tucked behind the front one). It folds back once the pointer
+    /// has been off the stack for `collapseDelay`.
+    private static func fanOut() {
+        guard !expanded, !hidden, cards.count > 1 else { return }
+        expanded = true
+        relayout(animated: true)
+        if hovering.isEmpty { foldLater() }
+    }
+
+    /// Folds a fanned-out stack back after `collapseDelay`, unless the pointer comes back first.
+    private static func foldLater() {
+        guard expanded, collapseTimer == nil else { return }
+        collapseTimer = clock.after(collapseDelay) {
+            collapseTimer = nil
+            guard hovering.isEmpty, expanded else { return }
+            expanded = false
+            relayout(animated: true)
         }
     }
 
@@ -672,13 +753,8 @@ public final class ThumbnailPanel {
         if now {
             collapseTimer?.cancel()
             collapseTimer = nil
-        } else if expanded, collapseTimer == nil {
-            collapseTimer = clock.after(collapseDelay) {
-                collapseTimer = nil
-                guard hovering.isEmpty, expanded else { return }
-                expanded = false
-                relayout(animated: true)
-            }
+        } else {
+            foldLater()
         }
         guard was != now else { return }
         for card in cards { if now { card.pauseCountdown() } else { card.runCountdown() } }
@@ -771,6 +847,7 @@ public final class ThumbnailPanel {
         let pivot = CGPoint(x: rect.midX, y: up ? rect.maxY : rect.minY)
         let transform = slot.scale == 1 ? CATransform3DIdentity : host.transform(scale: slot.scale, about: pivot)
         panel.ignoresMouseEvents = slot.alpha == 0 || Self.inert
+        view.isTucked = frontRect != nil
         let from = layer.presentation()?.sublayerTransform ?? layer.sublayerTransform
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -820,8 +897,15 @@ public final class ThumbnailPanel {
             next.home = Layout.front(size: next.home.size, base: base, direction: Self.direction, visibleFrame: next.visibleFrame)
             if handOnKeys { next.send(.reclaim(pointerInside: NSMouseInRect(NSEvent.mouseLocation, next.home, false))) }
         }
-        if Self.hovering.isEmpty { Self.cards.forEach { $0.runCountdown() } }
+        if Self.hovering.isEmpty {
+            Self.cards.forEach { $0.runCountdown() }
+            // It went from under the pointer (opened, closed): a fanned-out stack folds back
+            // unless the pointer comes onto the card that takes its place.
+            Self.foldLater()
+        }
         Self.relayout(animated: true)
+        // On its way out it takes no clicks: they go to whatever is under it (the card taking its place).
+        panel.ignoresMouseEvents = true
         let motion = !reduceMotion
         switch exit {
         case .instant:
@@ -913,6 +997,7 @@ public final class ThumbnailPanel {
         countdownTimer = nil
         view.tearDown()
         host.onPeekHover = nil
+        host.onPeekPress = nil
         host.setPeekZone(nil)
     }
 }
@@ -932,6 +1017,10 @@ final class ThumbnailView: NSView {
     /// A swipe in progress: how far sideways (points), then where it ended and how fast.
     enum SwipePhase: Equatable { case changed(CGFloat), ended(offset: CGFloat, velocity: CGFloat) }
     var onSwipe: ((SwipePhase) -> Void)?
+    /// Tucked behind the front card of a folded stack, only its edge showing: the whole card takes
+    /// a click as one (`onTuckedPress`), none of its buttons or the image's press does.
+    var isTucked = false
+    var onTuckedPress: (() -> Void)?
     /// The capture's size in pixels: the hover overlay's corner, and what VoiceOver says the card is.
     var pixelSize: CGSize = .zero {
         didSet { setAccessibilityLabel("Screenshot preview, \(ThumbnailHoverOverlay.sizeText(pixelSize)) pixels") }
@@ -1343,15 +1432,25 @@ final class ThumbnailView: NSView {
         onDragOut = nil
         onHover = nil
         onSwipe = nil
+        onTuckedPress = nil
         frameDrag = nil
         scrollSwipe = nil
     }
 
     // MARK: - Pointer: a click, or a press held still for `longPressDelay`, edits; a drag drags the file out
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isTucked else { return super.hitTest(point) }
+        return frame.contains(point) ? self : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         endPress()
         hideTip()
+        if isTucked {
+            onTuckedPress?()
+            return
+        }
         guard wellRect.contains(convert(event.locationInWindow, from: nil)) else {
             // On the frame: a sideways drag swipes the card away.
             frameDrag = (NSEvent.mouseLocation, false)

@@ -55,13 +55,14 @@ import TestSupport
 }
 
 @MainActor private func showStacked(_ clock: ManualClock, keys: ThumbnailKeyGrab? = nil, autoClose: ThumbnailAutoClose = .never,
-                                    closed: (@MainActor () -> Void)? = nil) -> ThumbnailPanel {
+                                    hide: ThumbnailHide = .manual, closed: (@MainActor () -> Void)? = nil,
+                                    edited: (@MainActor () -> Void)? = nil) -> ThumbnailPanel {
     ThumbnailPanel.clock = clock
     ThumbnailPanel.keyGrab = keys
     ThumbnailPanel.accessibilityTrusted = { false }
     ThumbnailPanel.show(image: TestImages.solid(width: 400, height: 300, rgba: (1, 2, 3, 255)), scale: 1, anchor: anchorAwayFromPointer(),
-                        hide: .manual, autoClose: autoClose, stacks: true, fileName: { "x" },
-                        actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: closed ?? {}))
+                        hide: hide, autoClose: autoClose, stacks: true, fileName: { "x" },
+                        actions: ThumbnailActions(edit: edited ?? {}, copy: {}, save: {}, close: closed ?? {}))
     let card = ThumbnailPanel.currentPanel!
     card.firstFrameDone()
     return card
@@ -137,4 +138,62 @@ import TestSupport
 @MainActor private func crossing(_ type: NSEvent.EventType, _ area: NSTrackingArea) -> NSEvent {
     NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
                            trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)!
+}
+
+/// A press and release at `p` (screen points) in `window`, through `NSApp.sendEvent` as AppKit
+/// delivers a click; `count` is the click's place in a double or triple click.
+@MainActor private func click(_ window: NSWindow, at p: CGPoint, count: Int = 1) {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: p), modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)!)
+    }
+}
+
+/// A point on the card's image.
+@MainActor private func onImage(_ card: ThumbnailPanel) -> CGPoint { CGPoint(x: card.home.midX, y: card.home.maxY - 30) }
+
+@MainActor @Test func aDoubleClickOnTheFrontCardOpensItAloneNotTheCardThatTakesItsPlace() {
+    let clock = ManualClock()
+    defer { resetStack() }
+    var edited: [Int] = []
+    let older = showStacked(clock, edited: { edited.append(0) })
+    let newer = showStacked(clock, edited: { edited.append(1) })
+    let spot = onImage(newer)
+    click(newer.window, at: spot)
+    // The double click's second press lands where the front card was, now the older card's place.
+    click(older.window, at: spot, count: 2)
+    #expect(edited == [1] && ThumbnailPanel.currentPanel === older)
+}
+
+@MainActor @Test func aClickOnACardOnItsWayOutIsNoClickOutsideTheStack() {
+    let clock = ManualClock()
+    defer { resetStack() }
+    _ = showStacked(clock, hide: .auto)
+    let front = showStacked(clock, hide: .auto)
+    clock.advance(.seconds(2))   // both settled: a click outside closes the lot
+    front.cardView.closeBadge.performPress()   // fades out
+    #expect(ThumbnailPanel.count == 1 && front.window.isVisible && front.window.ignoresMouseEvents)
+    click(front.window, at: onImage(front))
+    #expect(ThumbnailPanel.count == 1)
+}
+
+@MainActor @Test func aClickOnTheFoldedStacksPeeksFansItOutAndAFannedBackCardOpens() {
+    let clock = ManualClock()
+    defer { resetStack() }
+    var edited: [Int] = []
+    let back = showStacked(clock, edited: { edited.append(0) })
+    let front = showStacked(clock, edited: { edited.append(1) })
+    ThumbnailPanel.relayout(animated: false)
+    // Its peek, past the front card's top edge: the click fans the stack out and opens nothing.
+    click(back.window, at: CGPoint(x: back.home.midX, y: front.home.maxY + 3))
+    #expect(ThumbnailPanel.expanded && edited.isEmpty)
+    // The pointer isn't on it, so it folds back; the front card's peek strip fans it out too.
+    clock.advance(ThumbnailPanel.collapseDelay)
+    #expect(!ThumbnailPanel.expanded)
+    click(front.window, at: CGPoint(x: front.home.midX, y: front.home.maxY + 3))
+    #expect(ThumbnailPanel.expanded && edited.isEmpty)
+    // Fanned out, the back card is whole and a click on it opens it.
+    ThumbnailPanel.relayout(animated: false)
+    click(back.window, at: onImage(back))
+    #expect(edited == [0] && ThumbnailPanel.currentPanel === front)
 }

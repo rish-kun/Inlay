@@ -23,6 +23,7 @@ extension AppDelegate {
         if args.contains("--ocr-selftest") { runOCRSelfTest(); return true }
         if args.contains("--scroll-selftest") { runScrollSelfTest(); return true }
         if args.contains("--flow-selftest") { runFlowSelfTest(); return true }
+        if args.contains("--stack-selftest") { runStackSelfTest(); return true }
         if args.contains("--ux-snapshots") { runUXSnapshots(); return true }
         return false
     }
