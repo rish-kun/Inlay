@@ -8,10 +8,13 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "Inlay", targets: ["Inlay"]),
+        // The `inlay` command line. Not called `inlay`: on a case-insensitive disk it would collide with
+        // the app's `Inlay` binary. build-app.sh copies it to Inlay.app/Contents/Helpers/inlay.
+        .executable(name: "InlayCLI", targets: ["InlayCLI"]),
     ],
     targets: [
         .executableTarget(name: "Inlay", dependencies: ["AppShell", "Capture", "Recognition"], swiftSettings: settings),
-        .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI", "Recognition", "Pin", "ScrollCapture"], swiftSettings: settings),
+        .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI", "Recognition", "Pin", "ScrollCapture", "InlayProtocol"], swiftSettings: settings),
         .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Recognition"], swiftSettings: settings),
         // Shottr-style custom-drawn controls; AppKit only.
         .target(name: "SnaplineUI", swiftSettings: settings),
@@ -25,6 +28,13 @@ let package = Package(
         .target(name: "Pin", dependencies: ["Editor", "SnaplineUI"], swiftSettings: settings),
         // Vision OCR and QR detection.
         .target(name: "Recognition", swiftSettings: settings),
+        // The CLI's wire format and command table, shared by the CLI and the app. Foundation-free.
+        .target(name: "InlayProtocol", swiftSettings: settings),
+        // The thin `inlay` client: parses, sends one request to the running app, prints the reply. Foundation-free.
+        // SwiftPM links Foundation into every executable; -dead_strip_dylibs drops it again (nothing uses it),
+        // which saves ~2 ms of start-up per call.
+        .executableTarget(name: "InlayCLI", dependencies: ["InlayProtocol"], swiftSettings: settings,
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip_dylibs"])]),
         // Test-only helpers; not part of any product, never linked into the app.
         .target(name: "TestSupport", swiftSettings: settings),
 
@@ -37,6 +47,7 @@ let package = Package(
         .testTarget(name: "PinTests", dependencies: ["Pin"], swiftSettings: settings),
         .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "TestSupport", "Imaging"], swiftSettings: settings),
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "InlayProtocolTests", dependencies: ["InlayProtocol"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport", "Recognition"], swiftSettings: settings),
     ]
 )
