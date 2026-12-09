@@ -13,9 +13,10 @@ import os
 /// Runs a capture end to end: permission check → capture → copy/save → editor or thumbnail.
 @MainActor
 public final class CaptureCoordinator {
-    private let settings: Settings
-    private let capture: CaptureService
-    private let overlay: OverlayController
+    // Internal for the all-in-one capture (CaptureCoordinator+AllInOne.swift).
+    let settings: Settings
+    let capture: CaptureService
+    let overlay: OverlayController
     private var editors: [ObjectIdentifier: EditorWindowController] = [:]
     /// Restore Previous Capture's store (set by the app; tests and self-test builds leave it nil,
     /// so they never keep captures), and which entry each editor shows.
@@ -26,7 +27,8 @@ public final class CaptureCoordinator {
     private var historyGeneration = 0
     /// The store, while the setting to keep captures is on.
     private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : nil }
-    private var busy = false
+    /// A capture is under way. When it ends, cards hidden for it come back (unless it left a new card, which did that).
+    var busy = false { didSet { if !busy { ThumbnailPanel.restoreAfterCapture() } } }
     /// For Esc/Return while a scrolling capture runs.
     public var hotkeys: HotkeyCenter?
     /// Where Copy puts captures (the card, the after-capture copy, the editor); tests use their own.
@@ -65,17 +67,18 @@ public final class CaptureCoordinator {
         return await overlay.run(mode: mode, showsCursor: cursor, triggeredAt: t, presentsBeneath: beneath)
     }
 
-    /// Our toast and card must not end up in the capture, and the card's Return and Esc hot keys
-    /// must not outlive it into the overlay (or the editor's Add Capture, or a countdown).
+    /// Our toast and cards must not end up in the capture, and a card's Return and Esc hot keys
+    /// must not outlive it into the overlay (or the editor's Add Capture, or a countdown). The card
+    /// stack steps off the screen and comes back once the capture is done, with the new card in front.
     static func dismissHUDs() async {
-        let hadHUD = Toast.hideNow() || ThumbnailPanel.isShowing
-        ThumbnailPanel.dismiss()
-        if hadHUD { try? await Task.sleep(for: .milliseconds(80)) }
+        let toast = Toast.hideNow()
+        let cards = ThumbnailPanel.hideForCapture()
+        if toast || cards { try? await Task.sleep(for: .milliseconds(80)) }
     }
 
     /// The start of every capture, whatever its kind or entry point: one at a time, with
     /// permission, and with the HUDs gone. The caller clears `busy` when it's done.
-    private func beginCapture() async -> Bool {
+    func beginCapture() async -> Bool {
         guard !busy else { return false }
         guard screenCaptureGranted() else { OnboardingWindow.show(); return false }
         busy = true
@@ -121,7 +124,7 @@ public final class CaptureCoordinator {
             case .scrolling, .scrollingUp, .manualScrolling:
                 await runScrolling(kind, triggeredAt: triggeredAt)
             case .delayed:
-                await CountdownHUD.run(seconds: 3)
+                guard await countdown(3) else { return }   // Esc cancels
                 let d = DisplayInfo.containingMouse()
                 let cap = try await capture.captureDisplay(d, showsCursor: cursor)
                 await deliver(cap.image, scale: d.scale, kind: kind)
@@ -193,7 +196,9 @@ public final class CaptureCoordinator {
     /// keeps the window image's pixel size, so the capture's own scale carries through unchanged.
     func windowImage(_ id: CGWindowID, kind: CaptureKind) async throws(CaptureError) -> CapturedWindow {
         let bg = settings.windowBackground
-        let shot = try await captureWindow(id, bg == .trimShadow, Self.showsCursor(settings.captureCursor, kind: kind))
+        // Padding (Settings ▸ Capture) frames it on a canvas of its own; without, the shadow is macOS's or none.
+        if let framed = try await framedWindowImage(id, kind: kind) { return framed }
+        let shot = try await captureWindow(id, !windowFraming.wantsNativeShadow, Self.showsCursor(settings.captureCursor, kind: kind))
         let img = shot.image
         let solid = RGBA8(hex: settings.windowSolidColor) ?? RGBA8(r: 0xE9, g: 0xE9, b: 0xEB, a: 255)
         switch bg {
@@ -253,7 +258,7 @@ public final class CaptureCoordinator {
         }
     }
 
-    private func handle(_ error: Error) {
+    func handle(_ error: Error) {
         if (error as? CaptureError) == .permissionDenied {
             OnboardingWindow.show()
         } else {
@@ -295,6 +300,8 @@ public final class CaptureCoordinator {
         let historyID = keptHistory?.add(image, scale: scale, png: png)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
+            // After this turn, so loading the sound never holds up the card's first frame.
+            if settings.captureSound { Task { @MainActor in CaptureSound.play() } }
             if plan.copy || plan.save {
                 let run = runOutputs
                 Task { await run(image, scale, plan, png) }
@@ -304,7 +311,8 @@ public final class CaptureCoordinator {
         case .editor:
             openEditor(image, scale: scale, historyID: historyID)
         case .thumbnail:
-            ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
+            ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
+                                stacks: true, fileName: { [weak self] in self?.fileName() ?? "Snapline" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save))
         case .none:
             break

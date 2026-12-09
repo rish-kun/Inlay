@@ -25,8 +25,8 @@ import SnaplineUI
 @Test func everyToastKindHasItsOwnMark() {
     let kinds: [ToastKind] = [.success, .info, .warning, .error, .progress]
     #expect(Set(kinds.map(\.icon)).count == kinds.count)
-    // A failure wears Shottr's red; work under way and plain notes stay neutral.
-    #expect(ToastKind.error.tint == SLTheme.accent && ToastKind.progress.tint == SLTheme.info && ToastKind.info.tint == SLTheme.info)
+    // A failure wears its own red (statusError); work under way and plain notes stay neutral.
+    #expect(ToastKind.error.tint == SLTheme.statusError && ToastKind.progress.tint == SLTheme.info && ToastKind.info.tint == SLTheme.info)
 }
 
 // MARK: Size

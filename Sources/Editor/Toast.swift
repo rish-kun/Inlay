@@ -173,9 +173,9 @@ public enum Toast {
     }
 }
 
-/// The toast's window content: the pill (its surface and hairline, clipping the mark and the
-/// text inside it) over two shadows, all plain layers on a stage that the appear and disappear
-/// animations move as one.
+/// The toast's window content: an `SLFloatingSurface` (the pill, its hairline and its two
+/// shadows, on a stage that the appear and disappear animations move as one) holding the mark and
+/// the text.
 final class ToastView: NSView {
     struct Content: Equatable {
         var text: String
@@ -183,10 +183,9 @@ final class ToastView: NSView {
         var swatch: NSColor?
     }
 
-    private let stage = CALayer()
-    /// The soft shadow around the pill and the tight one under it.
-    private let ambient = CALayer(), contact = CALayer()
-    private let pill = CALayer()
+    private let surface = SLFloatingSurface(cornerRadius: ToastLayout.cornerRadius)
+    private var stage: CALayer { surface.stage }
+    private var pill: CALayer { surface.content }
     private var icon = CAShapeLayer()
     private var label = ToastTextLayer()
     private(set) var content: Content?
@@ -197,21 +196,9 @@ final class ToastView: NSView {
     var onHover: ((Bool) -> Void)?
     var onClick: (() -> Void)?
 
-    private static let easeOut = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
-    /// Overshoots a little: the mark's pop.
-    private static let pop = CAMediaTimingFunction(controlPoints: 0.3, 1.5, 0.5, 1)
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        ambient.shadowRadius = 14
-        ambient.shadowOffset = CGSize(width: 0, height: -5)
-        contact.shadowRadius = 1.5
-        contact.shadowOffset = CGSize(width: 0, height: -1)
-        pill.cornerRadius = ToastLayout.cornerRadius
-        pill.cornerCurve = .continuous
-        pill.masksToBounds = true
-        for l in [ambient, contact, pill] { stage.addSublayer(l) }
         layer?.addSublayer(stage)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
@@ -240,35 +227,12 @@ final class ToastView: NSView {
             // Set before the animations are added: it waits for those added after it.
             CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.removeFaded() } }
         }
-        stage.removeAllAnimations()
-        stage.transform = CATransform3DIdentity
-        stage.opacity = 1
-        // The stage scales about the pill's centre.
-        stage.anchorPoint = bounds.isEmpty ? CGPoint(x: 0.5, y: 0.5) : CGPoint(x: new.midX / bounds.width, y: new.midY / bounds.height)
-        stage.frame = bounds
-        let path = CGPath(roundedRect: CGRect(origin: .zero, size: new.size), cornerWidth: ToastLayout.cornerRadius,
-                          cornerHeight: ToastLayout.cornerRadius, transform: nil)
-        for l in [ambient, contact, pill] {
-            if let old, motion, !same {
-                // In place: the pill takes its new size about the same foot.
-                Self.animate(l, "bounds", from: l.bounds, 0.24)
-                Self.animate(l, "position", from: CGPoint(x: old.midX, y: old.midY), 0.24)
-                if l !== pill { Self.animate(l, "shadowPath", from: l.shadowPath, 0.24) }
-            }
-            l.frame = new
-            if l !== pill { l.shadowPath = path }
-        }
-        pill.borderWidth = 1 / scale
+        // In place (from the old pill, with motion): the pill takes its new size about the same foot.
+        surface.setFrame(new, in: bounds, morphingFrom: motion && !same ? old : nil)
 
         if same {
             // The same message again: the pill stays as it is, with a nudge to acknowledge it.
-            if motion {
-                let nudge = CAKeyframeAnimation(keyPath: "transform.scale")
-                nudge.values = [1, 1.04, 1]
-                nudge.duration = 0.22
-                nudge.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                stage.add(nudge, forKey: "nudge")
-            }
+            if motion { surface.nudge() }
         } else {
             // The mark and the text sit in the pill, measured from its left end, so they keep to
             // that end while the pill changes width.
@@ -287,15 +251,11 @@ final class ToastView: NSView {
                     was.opacity = 0
                     Self.animate(now, "opacity", from: 0, 0.18, after: 0.05)   // the two texts barely overlap
                 }
-                if motion { Self.animate(icon, "transform.scale", from: 0.5, 0.3, Self.pop) }
+                if motion { Self.animate(icon, "transform.scale", from: 0.5, 0.3, SLFloatingSurface.pop) }
                 if fadeFrom < 1 { Self.animate(stage, "opacity", from: fadeFrom, 0.12) }   // it was on its way out
             } else {
                 for l in pill.sublayers ?? [] where l !== icon && l !== label { l.removeFromSuperlayer() }
-                Self.animate(stage, "opacity", from: 0, 0.16)
-                if motion {
-                    let low = CATransform3DScale(CATransform3DMakeTranslation(0, -8, 0), 0.94, 0.94, 1)
-                    Self.animate(stage, "transform", from: low, 0.26)
-                }
+                surface.appear(motion: motion)
             }
         }
         applyColors()
@@ -314,66 +274,29 @@ final class ToastView: NSView {
 
     /// Fades the pill out (sinking a little, with `motion`), then calls `done`.
     func disappear(motion: Bool, done: @escaping @MainActor () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
-        let timing = CAMediaTimingFunction(name: .easeIn)
-        Self.animate(stage, "opacity", from: stage.presentation()?.opacity ?? 1, 0.18, timing)
-        stage.opacity = 0
-        if motion {
-            Self.animate(stage, "transform", from: CATransform3DIdentity, 0.18, timing)
-            stage.transform = CATransform3DScale(CATransform3DMakeTranslation(0, -4, 0), 0.97, 0.97, 1)
-        }
-        CATransaction.commit()
+        surface.disappear(motion: motion, done: done)
     }
 
-    /// Animates `key` of `layer` from `from` to the value it is given next, holding `from` for `delay` first.
     private static func animate(_ layer: CALayer, _ key: String, from: Any?, _ duration: CFTimeInterval,
-                                _ timing: CAMediaTimingFunction = easeOut, after delay: CFTimeInterval = 0) {
-        let a = CABasicAnimation(keyPath: key)
-        a.fromValue = from
-        a.duration = duration
-        a.timingFunction = timing
-        if delay > 0 {
-            a.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-            a.fillMode = .backwards
-        }
-        layer.add(a, forKey: key)
+                                _ timing: CAMediaTimingFunction = SLFloatingSurface.easeOut, after delay: CFTimeInterval = 0) {
+        SLFloatingSurface.animate(layer, key, from: from, duration, timing, after: delay)
     }
 
     private func makeIcon(_ content: Content, frame: CGRect, motion: Bool) -> CAShapeLayer {
+        guard content.swatch != nil else { return SLFloatingSurface.mark(content.kind.mark, frame: frame, scale: scale, motion: motion) }
         let l = CAShapeLayer()
         l.frame = frame
         l.contentsScale = scale
-        if content.swatch != nil {
-            l.path = CGPath(ellipseIn: l.bounds.insetBy(dx: 2.5, dy: 2.5), transform: nil)
-            l.lineWidth = 1
-        } else {
-            l.path = content.kind.icon.path(in: l.bounds)
-        }
-        guard content.kind == .progress, content.swatch == nil else { return l }
-        // The spinner turns only while it shows; under Reduce Motion it pulses instead.
-        let still = !motion
-        let spin = CABasicAnimation(keyPath: still ? "opacity" : "transform.rotation.z")
-        spin.fromValue = still ? 1 : 0
-        spin.toValue = still ? 0.35 : -2 * CGFloat.pi
-        spin.duration = still ? 0.7 : 0.8
-        spin.autoreverses = still
-        spin.repeatCount = .infinity
-        spin.timingFunction = CAMediaTimingFunction(name: still ? .easeInEaseOut : .linear)
-        l.add(spin, forKey: "spin")
+        l.path = CGPath(ellipseIn: l.bounds.insetBy(dx: 2.5, dy: 2.5), transform: nil)
+        l.lineWidth = 1
         return l
     }
 
     /// Colours as they are in this view's appearance.
     private func applyColors() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        pill.backgroundColor = SLTheme.cgColor(SLTheme.toastBackground, in: self)
-        pill.borderColor = SLTheme.cgColor(SLTheme.toastBorder, in: self)
-        contact.shadowOpacity = dark ? 0.4 : 0.12
-        ambient.shadowOpacity = dark ? 0.5 : 0.2
+        surface.applyColors(for: self)
         guard let content else { return }
-        icon.fillColor = content.swatch?.cgColor ?? SLTheme.cgColor(content.kind.tint, in: self)
+        icon.fillColor = content.swatch?.cgColor ?? SLTheme.cgColor(content.kind.mark.tint, in: self)
         icon.strokeColor = content.swatch == nil ? nil : SLTheme.cgColor(SLTheme.toolbarDivider, in: self)
         let ink = NSColor(cgColor: SLTheme.cgColor(SLTheme.label, in: self)) ?? .labelColor
         label.text = NSAttributedString(string: content.text, attributes: ToastLayout.attributes(color: ink))
@@ -389,7 +312,7 @@ final class ToastView: NSView {
 
     override func viewDidChangeBackingProperties() {
         for l in [icon, label] as [CALayer] { l.contentsScale = scale }
-        pill.borderWidth = 1 / scale
+        pill.borderWidth = SLFloatingSurface.hairline(for: self)
         label.setNeedsDisplay()
     }
 

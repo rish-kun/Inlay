@@ -76,17 +76,122 @@ private final class PreviewJob: @unchecked Sendable {
     }
 }
 
+/// A card window's content: the card on an `SLFloatingSurface` whose two shadows fall in the
+/// window's margin around it. The card's motion (springing in, stepping back into the stack,
+/// leaving) transforms the whole content, shadows and all, so they never come apart. It sits in a
+/// plain container (the window's content view), pinned to the edge away from the front card, so a
+/// card tucked behind a shorter one is cut off by its window's edge: a layer mask with the stack's
+/// transform drew the card shifted.
+@MainActor
+final class ThumbnailHost: NSView {
+    /// Room for the shadows (the window is the card plus this on every side).
+    static let margin: CGFloat = 24
+    let surface = SLFloatingSurface(cornerRadius: ThumbnailView.radius, palette: .card)
+    /// The pointer entered or left the strip past the card's far edge, where older cards peek out.
+    var onPeekHover: ((Bool) -> Void)?
+    private var peekArea: NSTrackingArea?
+    private(set) weak var card: ThumbnailView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(surface.stage)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The card, in this view.
+    var cardRect: CGRect { bounds.insetBy(dx: Self.margin, dy: Self.margin) }
+
+    func attach(_ view: ThumbnailView) {
+        card?.removeFromSuperview()
+        card = view
+        view.setFrameOrigin(NSPoint(x: Self.margin, y: Self.margin))
+        addSubview(view)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.sublayerTransform = CATransform3DIdentity
+        surface.setFrame(cardRect, in: bounds, morphingFrom: nil)
+        surface.applyColors(for: view, shadowsFor: NSApp?.effectiveAppearance)
+        CATransaction.commit()
+    }
+
+    func detach() {
+        card?.removeFromSuperview()
+        card = nil
+        setPeekZone(nil)
+        layer?.removeAllAnimations()
+        layer?.sublayerTransform = CATransform3DIdentity
+    }
+
+    /// Watches the margin past the card's top (`.up`) or bottom edge for the pointer; nil: none.
+    func setPeekZone(_ direction: ThumbnailStackLayout.Direction?) {
+        if let peekArea { removeTrackingArea(peekArea) }
+        peekArea = nil
+        guard let direction else { return }
+        let c = cardRect
+        let zone = direction == .up ? CGRect(x: c.minX, y: c.maxY, width: c.width, height: bounds.maxY - c.maxY)
+                                    : CGRect(x: c.minX, y: 0, width: c.width, height: c.minY)
+        let area = NSTrackingArea(rect: zone, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        peekArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onPeekHover?(true) }
+    override func mouseExited(with event: NSEvent) { onPeekHover?(false) }
+
+    /// A transform that scales by `scale` about `pivot` (this view's coordinates) and then moves by `offset`.
+    func transform(scale: CGFloat, about pivot: CGPoint, offset: CGVector = .zero) -> CATransform3D {
+        // sublayerTransform works about the layer's anchor point.
+        let a = layer?.anchorPoint ?? .zero
+        let p = CGPoint(x: pivot.x - a.x * bounds.width, y: pivot.y - a.y * bounds.height)
+        let t = CATransform3DScale(CATransform3DMakeTranslation(p.x + offset.dx, p.y + offset.dy, 0), scale, scale, 1)
+        return CATransform3DTranslate(t, -p.x, -p.y, 0)
+    }
+
+    /// Only the card takes the pointer; the shadow's margin doesn't.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        cardRect.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let card else { return }
+        surface.applyColors(for: card, shadowsFor: NSApp?.effectiveAppearance)
+    }
+}
+
 /// The floating post-capture card: click, long-press or Return to edit, Esc to close, drag the
-/// image out, or use its buttons. `ThumbnailKeyClaim` decides when Return and Esc are the card's.
+/// image out, swipe it away, or use its buttons. `ThumbnailKeyClaim` decides when Return and Esc
+/// are the card's. Captures taken while cards are up stack in one place, newest in front (see
+/// `ThumbnailStackLayout`); each card works on its own.
 @MainActor
 public final class ThumbnailPanel {
     private typealias Watch = ThumbnailKeyClaim.Watch
-    private static var current: ThumbnailPanel?
-    /// One window, built ahead of time and reused: creating it on mouse-up cost up to 30 ms.
-    private static var window: ThumbnailWindow?
+    private typealias Layout = ThumbnailStackLayout
+    /// The cards on screen, oldest first; the last is in front.
+    private static var cards: [ThumbnailPanel] = []
+    /// Cards on their way out (fading or flying off), finished at once if a capture starts.
+    private static var leaving: [ThumbnailPanel] = []
+    /// A window built ahead of time for the next card: creating one on mouse-up cost up to 30 ms.
+    private static var spare: ThumbnailWindow?
+    private static var refill: ThumbnailTimer?
+    /// The stack is off screen while a capture runs.
+    private static var hidden = false
+    /// The stack is fanned out into a column.
+    private(set) static var expanded = false
+    private static var collapseTimer: ThumbnailTimer?
+    /// What the pointer is over: cards (by identity) and the front card's peek strip.
+    private static var hovering: Set<ObjectIdentifier> = []
+    private static let peekKey = ObjectIdentifier(ThumbnailHost.self)
+    /// Which way older cards go from the front one, and where the front card sits.
+    private static var direction: Layout.Direction = .up
+    /// The card holding Return and Esc; only one can.
+    private static weak var keyHolder: ThumbnailPanel?
+
     /// How Return and Esc are grabbed; set once at launch.
     public static var keyGrab: ThumbnailKeyGrab?
-    /// The short claim's timer, the long-press and the tooltips run on this; tests move it by hand.
+    /// The short claim's timer, the long-press, the tooltips and auto-close run on this; tests move it by hand.
     static var clock = ThumbnailClock.system
     /// Whether Snapline has Accessibility access (tests replace it).
     static var accessibilityTrusted: () -> Bool = { AXIsProcessTrusted() }
@@ -100,10 +205,15 @@ public final class ThumbnailPanel {
     }
     /// Return, keypad Enter and Esc.
     static let keyCodes: [UInt16] = [36, 76, 53]
+    /// How long the pointer may be off the stack before a fanned-out stack folds back.
+    static let collapseDelay: Duration = .milliseconds(450)
+    static let reflowDuration: CFTimeInterval = 0.3
 
-    private let panel: NSPanel
+    private let panel: ThumbnailWindow
+    private let host: ThumbnailHost
     private let view: ThumbnailView
     private let actions: ThumbnailActions
+    private let hide: ThumbnailHide
     private var claim: ThumbnailKeyClaim
     /// Hot key ids by key code.
     private var grabbed: [UInt16: UInt32] = [:]
@@ -113,32 +223,53 @@ public final class ThumbnailPanel {
     private var firstFrameOut = false
     private var tornDown = false
     private var timer: ThumbnailTimer?
+    /// Where the card itself sits on screen (its window adds `ThumbnailHost.margin` around it).
+    private(set) var home: CGRect
+    private var countdown: AutoCloseCountdown?
+    private var countdownTimer: ThumbnailTimer?
+    /// Where the window was when a swipe began.
+    private var swipeOrigin: CGPoint?
 
     /// `anchor`: where the selection ended (global AppKit points); the card appears beside it.
-    /// Without one it goes to the bottom right of the screen under the pointer.
+    /// Without one it goes to the bottom right of the screen under the pointer. With `stacks`, the
+    /// cards already up stay, behind the new one (the oldest closing past `ThumbnailStackLayout.cap`);
+    /// otherwise they close first. `autoClose`: when the card closes by itself.
     public static func show(image: CGImage, scale: CGFloat, anchor: CGPoint? = nil, hide: ThumbnailHide,
+                            autoClose: ThumbnailAutoClose = .never, stacks: Bool = false,
                             fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
-        dismiss()
-        current = ThumbnailPanel(image: image, scale: scale, anchor: anchor, hide: hide, fileName: fileName, actions: actions)
+        if !stacks { dismiss() }
+        finishLeaving()
+        let wasHidden = hidden
+        hidden = false
+        if wasHidden { cards.forEach { $0.restoreClaim() } }
+        cards.last?.send(.demote)
+        while cards.count >= Layout.cap { cards.first?.leave(.fade) }
+        expanded = false
+        let card = ThumbnailPanel(image: image, scale: scale, anchor: anchor, hide: hide, fileName: fileName, actions: actions)
+        direction = Layout.direction(front: card.home, visibleFrame: card.visibleFrame)
+        cards.append(card)
+        card.countdown = autoClose.delay.map { AutoCloseCountdown(total: $0) }
+        card.runCountdown()
+        guard cards.count > 1 else { return }
+        // The older cards step back once the new card's first frame is out; never before it.
+        afterCommit {
+            guard cards.last === card else { return }
+            relayout(animated: !wasHidden)
+            if wasHidden { cards.forEach { $0.runCountdown() } }
+        }
     }
 
-    public static var isShowing: Bool { current != nil }
+    public static var isShowing: Bool { !hidden && !cards.isEmpty }
+    /// Cards in the stack, hidden or not (for tests).
+    static var count: Int { cards.count }
 
-    /// Builds the card's (empty, hidden) window now, off the capture path.
+    /// Builds the next card's (empty, hidden) window now, off the capture path.
     public static func prepare() {
-        guard window == nil else { return }
-        let w = ThumbnailWindow(contentRect: NSRect(x: 0, y: 0, width: ThumbnailView.width, height: 160),
-                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = true
-        w.level = .floating
-        w.isReleasedWhenClosed = false
-        w.hidesOnDeactivate = false
-        w.animationBehavior = .none
-        w.appearance = NSAppearance(named: .darkAqua)   // the card is always dark; button states follow
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window = w
+        guard spare == nil else { return }
+        let first = !warmed
+        spare = makeWindow()
+        guard first else { return }
+        warmed = true
         // The first card built and drawn in a process pays for loading its parts and for the
         // hint's font lookup (measured over 15 ms on the mouse-up → card path). A throwaway card,
         // built and drawn here at launch, pays it instead.
@@ -147,25 +278,79 @@ public final class ThumbnailPanel {
         if let rep = warm.bitmapImageRepForCachingDisplay(in: warm.bounds) { warm.cacheDisplay(in: warm.bounds, to: rep) }
         warm.tearDown()
     }
+    private static var warmed = false
 
-    /// The current card (for tests).
-    static var currentPanel: ThumbnailPanel? { current }
-    /// The current thumbnail's content view (for tests).
-    static var currentView: ThumbnailView? { current?.view }
+    private static func makeWindow() -> ThumbnailWindow {
+        let side = ThumbnailView.width + ThumbnailHost.margin * 2
+        let w = ThumbnailWindow(contentRect: NSRect(x: 0, y: 0, width: side, height: 200),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.hasShadow = false   // the surface draws its own, which moves with the card
+        w.level = .floating
+        w.isReleasedWhenClosed = false
+        w.hidesOnDeactivate = false
+        w.animationBehavior = .none
+        w.appearance = NSAppearance(named: .darkAqua)   // the card is always dark; button states follow
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: side, height: 200))
+        container.wantsLayer = true
+        container.addSubview(ThumbnailHost(frame: container.bounds))
+        w.contentView = container
+        return w
+    }
+
+    /// Hands a window back for reuse once its card has gone.
+    private static func host(of w: NSWindow) -> ThumbnailHost? { w.contentView?.subviews.first as? ThumbnailHost }
+
+    private static func recycle(_ w: ThumbnailWindow) {
+        w.orderOut(nil)
+        host(of: w)?.detach()
+        w.alphaValue = 1
+        w.ignoresMouseEvents = false
+        if spare == nil { spare = w }
+    }
+
+    /// The front card (for tests).
+    static var currentPanel: ThumbnailPanel? { cards.last }
+    /// The front card's content view (for tests).
+    static var currentView: ThumbnailView? { cards.last?.view }
     /// The monitors and observers installed right now (for tests).
     var installedWatches: Set<ThumbnailKeyClaim.Watch> { Set(watching.keys) }
     /// Whether Return, Enter and Esc are held right now (for tests).
     var holdsKeys: Bool { !grabbed.isEmpty }
+    /// The card's view and window (for tests).
+    var cardView: ThumbnailView { view }
+    var window: NSWindow { panel }
+    /// The cards, oldest first (for tests).
+    static var stack: [ThumbnailPanel] { cards }
 
     #if SNAPLINE_SELFTEST
-    /// Self-test: the card's window.
-    public static var windowForSelfTest: NSWindow? { current?.panel }
+    /// Self-test: the front card's window.
+    public static var windowForSelfTest: NSWindow? { cards.last?.panel }
+    /// Self-test: the front card itself on screen (its window adds a margin for the shadow).
+    public static var cardFrameForSelfTest: CGRect? { cards.last?.home }
+    /// Self-test: every card's window and card rect, oldest first.
+    public static var stackForSelfTest: [(window: NSWindow, card: CGRect)] { cards.map { ($0.panel, $0.home) } }
+    /// Self-test: the pointer over the front card (its hover overlay and close badge show), or off every card.
+    public static func hoverForSelfTest(_ on: Bool = true) {
+        if on { currentView?.setHovered(true, animated: false) } else { cards.forEach { $0.view.setHovered(false, animated: false) } }
+    }
+    /// Self-test: each card's window frame, card rect and transform, oldest first.
+    public static var stackDebugForSelfTest: String {
+        cards.map { c in
+            let t = c.host.layer?.sublayerTransform ?? CATransform3DIdentity
+            return "[win=\(c.panel.frame) home=\(c.home) s=\(t.m11) tx=\(t.m41) ty=\(t.m42) host=\(c.host.frame)]"
+        }.joined(separator: " ")
+    }
+    /// Self-test: fans the stack out (or folds it back) as hovering its peeks does.
+    public static func expandForSelfTest(_ on: Bool) { expanded = on && cards.count > 1; relayout(animated: false) }
     /// Self-test: the image's pressed state.
     public static func pressForSelfTest(_ on: Bool) { currentView?.setPressed(on) }
     /// Self-test: how many of Return, Enter and Esc the card holds as hot keys right now.
-    public static var grabbedKeyCountForSelfTest: Int { current?.grabbed.count ?? 0 }
+    public static var grabbedKeyCountForSelfTest: Int { cards.last?.grabbed.count ?? 0 }
     /// Self-test: the hot key id the card registered for `keyCode`, to fire it through its handler.
-    public static func hotKeyIDForSelfTest(_ keyCode: UInt16) -> UInt32? { current?.grabbed[keyCode] }
+    public static func hotKeyIDForSelfTest(_ keyCode: UInt16) -> UInt32? { cards.last?.grabbed[keyCode] }
     /// Self-test: how many keys the card asks for.
     public static var keyCodeCount: Int { keyCodes.count }
     /// Self-test: whether the ↩ and esc keycaps are showing.
@@ -183,17 +368,73 @@ public final class ThumbnailPanel {
     /// Self-test: the preview bitmap's size in pixels.
     public static var previewPixelsForSelfTest: CGSize? { currentView?.previewPixels }
     /// Self-test: the monitors and observers the card has installed.
-    public static var installedWatchCountForSelfTest: Int { current?.watching.count ?? 0 }
+    public static var installedWatchCountForSelfTest: Int { cards.last?.watching.count ?? 0 }
     /// Self-test: presses button `index` (Edit, Copy, Save, Recognize Text, Pin) as a click would.
     public static func pressButtonForSelfTest(_ index: Int) { currentView?.pressButtonForSelfTest(index) }
     /// Self-test: card actions run so far, to show a stray key ran none.
     public private(set) static var actionsPerformedForSelfTest = 0
     #endif
 
-    /// Hides the card and releases its hot keys and monitors.
+    /// Takes every card away at once, releasing their hot keys and monitors.
     public static func dismiss() {
-        current?.tearDown()
-        current = nil
+        finishLeaving()
+        let all = cards
+        cards = []
+        for card in all {
+            card.tearDown()
+            recycle(card.panel)
+        }
+        hidden = false
+        expanded = false
+        hovering = []
+        collapseTimer?.cancel()
+        collapseTimer = nil
+    }
+
+    /// Before a capture: every card off the screen at once (so none is in the capture), its hot keys
+    /// and monitors released and its countdown paused. `restoreAfterCapture` or the next card brings
+    /// them back. Returns whether any was showing.
+    @discardableResult
+    public static func hideForCapture() -> Bool {
+        finishLeaving()
+        guard !hidden, !cards.isEmpty else { return false }
+        hidden = true
+        expanded = false
+        hovering = []
+        collapseTimer?.cancel()
+        for card in cards {
+            card.pauseCountdown()
+            card.send(.tearDown)
+            card.view.setHovered(false, animated: false)
+            card.view.endPress()
+            card.panel.orderOut(nil)
+        }
+        return true
+    }
+
+    /// After a capture that left no new card: the stack back where it was.
+    public static func restoreAfterCapture() {
+        guard hidden else { return }
+        hidden = false
+        for card in cards {
+            card.restoreClaim()
+            card.panel.orderFrontRegardless()
+        }
+        relayout(animated: false)
+        cards.forEach { $0.runCountdown() }
+    }
+
+    /// Every card leaves (an outside click on a card that hides automatically).
+    private static func dismissAll() {
+        for card in cards.reversed() { card.leave(.fade) }
+    }
+
+    private static func finishLeaving() {
+        for card in leaving { card.finishLeave() }
+    }
+
+    private var visibleFrame: CGRect {
+        (NSScreen.screens.first { $0.frame.intersects(home) } ?? NSScreen.main)?.visibleFrame ?? home.insetBy(dx: -2000, dy: -2000)
     }
 
     private init(image: CGImage, scale: CGFloat, anchor: CGPoint?, hide: ThumbnailHide, fileName: @escaping @MainActor () -> String, actions: ThumbnailActions) {
@@ -201,6 +442,7 @@ public final class ThumbnailPanel {
         FlowTrace.mark("thumbnail init")
         #endif
         self.actions = actions
+        self.hide = hide
         claim = ThumbnailKeyClaim(hide: hide)
         let imageSize = CGSize(width: image.width, height: image.height)
         let size = ThumbnailView.cardSize(forImage: imageSize)
@@ -210,7 +452,9 @@ public final class ThumbnailPanel {
         let part = ThumbnailView.visiblePart(ofImage: imageSize, inWell: ThumbnailView.wellRect(cardSize: size).size, scale: scale)
         let preview = PreviewJob(image, pixels: part.pixels, fit: CGSize(width: part.frame.width * 2, height: part.frame.height * 2))
         Self.prepare()
-        panel = Self.window!
+        panel = Self.spare!
+        Self.spare = nil
+        host = Self.host(of: panel)!
 
         let pointer = NSEvent.mouseLocation
         let point = anchor ?? pointer
@@ -219,29 +463,39 @@ public final class ThumbnailPanel {
         let origin = anchor.map { ThumbnailPlacement.origin(at: $0, size: size, visibleFrame: vf) }
             ?? ThumbnailPlacement.corner(size: size, visibleFrame: vf)
         let frame = NSRect(origin: origin, size: size)
+        home = frame
         // A pointer already resting where the card appears counts as hovering it.
         let pointerInside = NSMouseInRect(pointer, frame, false)
 
         view = ThumbnailView(imageFrame: part.frame, cropped: part.cropped, size: size, pointerInside: pointerInside, clock: Self.clock)
+        view.pixelSize = imageSize
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             actions.dragOut()
             DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
         }
         view.onAction = { [weak self] action in self?.perform(action) }
-        view.onHover = { [weak self] inside in self?.send(.hover(inside)) }
-        panel.contentView = view
-        panel.setFrame(frame, display: false)
-        // No fade: the card is there the moment the selection ends, as in Shottr. It never becomes
-        // key, so the app the user was in keeps the keyboard.
+        view.onHover = { [weak self] inside in self?.hoverChanged(inside) }
+        view.onSwipe = { [weak self] phase in self?.swipe(phase) }
+        panel.setFrame(frame.insetBy(dx: -ThumbnailHost.margin, dy: -ThumbnailHost.margin), display: false)
+        host.frame = panel.contentView?.bounds ?? host.frame
+        host.attach(view)
+        host.onPeekHover = { [weak self] inside in self?.peekHoverChanged(inside) }
+        // No fade: the card is there the moment the selection ends, as in Shottr; it settles into
+        // place from a little nearer the screen's edge (`springIn`). It never becomes key, so the
+        // app the user was in keeps the keyboard.
+        panel.alphaValue = 1
+        panel.ignoresMouseEvents = Self.inert
         panel.orderFrontRegardless()
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail ordered front")
         #endif
         send(.show(pointerInside: pointerInside))   // Return and Esc work from the first frame
+        if pointerInside { Self.hovering.insert(ObjectIdentifier(self)) }
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail keys grabbed")
         #endif
+        springIn(visibleFrame: vf)
         // Ordering front doesn't draw: the first frame goes out when this run-loop turn's
         // transaction commits, so the preview set now is in it.
         view.preview = preview.wait()
@@ -269,6 +523,10 @@ public final class ThumbnailPanel {
         pendingWatches.forEach(install)
         pendingWatches = []
         if Self.accessibilityTrusted() { send(.accessibilityGranted) }
+        view.revealHoverIfStartedInside()
+        // The next card's window, built once this one has settled (never on a capture path).
+        Self.refill?.cancel()
+        Self.refill = Self.clock.after(.milliseconds(700)) { Self.prepare() }
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("thumbnail monitors on")
         #endif
@@ -281,16 +539,10 @@ public final class ThumbnailPanel {
     private func apply(_ action: ThumbnailKeyClaim.Action) {
         switch action {
         case .grabKeys:
-            if grabbed.isEmpty, let g = Self.keyGrab {
-                for code in Self.keyCodes {
-                    if let id = g.grab(UInt32(code), { [weak self] in self?.keyPressed(code) }) { grabbed[code] = id }
-                }
-            }
-            if firstFrameOut { view.showKeyHint(!grabbed.isEmpty, animated: true) }
+            grabKeys()
         case .releaseKeys:
-            grabbed.values.forEach { Self.keyGrab?.release($0) }
-            grabbed = [:]
-            view.showKeyHint(false, animated: true)
+            dropKeys()
+            Self.handKeysOn()
         case .startTimer(let d):
             timer = Self.clock.after(d) { [weak self] in self?.send(.timeout) }
         case .cancelTimer:
@@ -304,8 +556,33 @@ public final class ThumbnailPanel {
                 if w == .appSwitch { NSWorkspace.shared.notificationCenter.removeObserver(m) } else { NSEvent.removeMonitor(m) }
             }
         case .dismiss:
-            Self.dismiss()
+            Self.dismissAll()
         }
+    }
+
+    /// Takes Return, Enter and Esc, from another card that holds them if need be.
+    private func grabKeys() {
+        if let holder = Self.keyHolder, holder !== self { holder.dropKeys() }
+        if grabbed.isEmpty, let g = Self.keyGrab {
+            for code in Self.keyCodes {
+                if let id = g.grab(UInt32(code), { [weak self] in self?.keyPressed(code) }) { grabbed[code] = id }
+            }
+        }
+        if !grabbed.isEmpty { Self.keyHolder = self }
+        if firstFrameOut { view.showKeyHint(!grabbed.isEmpty, animated: true) }
+    }
+
+    private func dropKeys() {
+        grabbed.values.forEach { Self.keyGrab?.release($0) }
+        grabbed = [:]
+        if Self.keyHolder === self { Self.keyHolder = nil }
+        view.showKeyHint(false, animated: true)
+    }
+
+    /// Keys let go: the front-most card that still wants them takes them back.
+    private static func handKeysOn() {
+        guard keyHolder == nil, !hidden else { return }
+        cards.reversed().first { $0.claim.wantsKeys && $0.grabbed.isEmpty && !$0.tornDown }?.grabKeys()
     }
 
     private func install(_ w: Watch) {
@@ -318,10 +595,11 @@ public final class ThumbnailPanel {
                 MainActor.assumeIsolated { self?.send(.outsideClick) }
             }
         case .ownClicks:
-            // Clicks in Snapline's own windows (editor, Settings) never reach a global monitor.
+            // Clicks in Snapline's own windows (editor, Settings) never reach a global monitor. A
+            // click on any card of the stack is no click outside.
             m = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
                 MainActor.assumeIsolated {
-                    if let self, event.window !== self.panel { self.send(.outsideClick) }
+                    if let self, !Self.cards.contains(where: { $0.panel === event.window }) { self.send(.outsideClick) }
                 }
                 return event
             }
@@ -350,35 +628,298 @@ public final class ThumbnailPanel {
     }
 
     private func keyPressed(_ code: UInt16) {
-        if let action = ThumbnailView.action(forKey: code) { perform(action) }
+        if let action = ThumbnailView.action(forKey: code) { perform(action, byKey: true) }
     }
 
-    private func perform(_ action: ThumbnailView.Action) {
+    private func perform(_ action: ThumbnailView.Action, byKey: Bool = false) {
         #if SNAPLINE_SELFTEST
         Self.actionsPerformedForSelfTest += 1
         #endif
         switch action {
-        case .edit: Self.dismiss(); actions.edit()
+        case .edit: leave(.instant); actions.edit()
         case .copy: actions.copy()
         case .save: actions.save()
         case .ocr: actions.ocr()
-        case .pin: Self.dismiss(); actions.pin()
-        case .close: Self.dismiss(); actions.close()
+        case .pin: leave(.instant); actions.pin()
+        case .close:
+            // Closed by Esc: the next card takes the keys, so Esc goes on through the stack.
+            leave(.fade, handOnKeys: byKey)
+            actions.close()
         }
+    }
+
+    // MARK: - Hover, the stack's fan, and auto-close
+
+    private func hoverChanged(_ inside: Bool) {
+        send(.hover(inside))
+        Self.setHovering(ObjectIdentifier(self), inside)
+    }
+
+    private func peekHoverChanged(_ inside: Bool) {
+        Self.setHovering(Self.peekKey, inside)
+        if inside, !Self.expanded, Self.cards.count > 1, Self.cards.last === self {
+            Self.expanded = true
+            Self.relayout(animated: true)
+        }
+    }
+
+    /// The pointer on or off part of the stack: countdowns pause while it's anywhere on it, and a
+    /// fanned-out stack folds back a moment after it has left.
+    private static func setHovering(_ id: ObjectIdentifier, _ inside: Bool) {
+        let was = !hovering.isEmpty
+        if inside { hovering.insert(id) } else { hovering.remove(id) }
+        let now = !hovering.isEmpty
+        if now {
+            collapseTimer?.cancel()
+            collapseTimer = nil
+        } else if expanded, collapseTimer == nil {
+            collapseTimer = clock.after(collapseDelay) {
+                collapseTimer = nil
+                guard hovering.isEmpty, expanded else { return }
+                expanded = false
+                relayout(animated: true)
+            }
+        }
+        guard was != now else { return }
+        for card in cards { if now { card.pauseCountdown() } else { card.runCountdown() } }
+    }
+
+    /// Whether the pointer is on the stack (for tests).
+    static var isHovered: Bool { !hovering.isEmpty }
+
+    private func runCountdown() {
+        guard var c = countdown, !Self.hidden, Self.hovering.isEmpty, countdownTimer == nil, !tornDown else { return }
+        let delay = c.resume(at: Self.clock.now)
+        countdown = c
+        countdownTimer = Self.clock.after(delay) { [weak self] in
+            self?.countdownTimer = nil
+            self?.leave(.fade)
+        }
+    }
+
+    private func pauseCountdown() {
+        countdownTimer?.cancel()
+        countdownTimer = nil
+        countdown?.pause(at: Self.clock.now)
+    }
+
+    /// The countdown's state (for tests).
+    var autoClose: AutoCloseCountdown? { countdown }
+
+    // MARK: - Layout and motion
+
+    private var reduceMotion: Bool { SLFloatingSurface.reduceMotion() }
+
+    /// The card settles into place from a little nearer the closest screen edge, a touch smaller.
+    /// Its first frame is already on screen, whole and opaque: the motion never delays it.
+    private func springIn(visibleFrame vf: CGRect) {
+        guard !reduceMotion, let layer = host.layer else { return }
+        let c = CGPoint(x: home.midX, y: home.midY)
+        let distances: [(CGFloat, CGVector)] = [(c.x - vf.minX, CGVector(dx: -1, dy: 0)), (vf.maxX - c.x, CGVector(dx: 1, dy: 0)),
+                                                (c.y - vf.minY, CGVector(dx: 0, dy: -1)), (vf.maxY - c.y, CGVector(dx: 0, dy: 1))]
+        let edge = distances.min { $0.0 < $1.0 }?.1 ?? CGVector(dx: 0, dy: -1)
+        let reach: CGFloat = 14
+        let rect = host.cardRect
+        let start = host.transform(scale: 0.96, about: CGPoint(x: rect.midX, y: rect.midY), offset: CGVector(dx: edge.dx * reach, dy: edge.dy * reach))
+        let spring = CASpringAnimation(perceptualDuration: 0.42, bounce: 0.18)
+        spring.keyPath = "sublayerTransform"
+        spring.fromValue = NSValue(caTransform3D: start)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: "springIn")
+    }
+
+    /// Puts every card where the stack's state says: the front one at its place, the older ones
+    /// behind it (or fanned out), animating there unless `animated` is false or Reduce Motion is on.
+    static func relayout(animated: Bool) {
+        guard let front = cards.last, !hidden else { return }
+        let newestFirst = Array(cards.reversed())
+        let sizes = newestFirst.map(\.home.size)
+        let vf = front.visibleFrame
+        let slots = expanded ? Layout.expanded(sizes: sizes, front: front.home, direction: direction, visibleFrame: vf)
+                             : Layout.collapsed(sizes: sizes, front: front.home, direction: direction)
+        let animate = animated && !SLFloatingSurface.reduceMotion()
+        for (k, card) in newestFirst.enumerated() {
+            card.place(slots[k], frontRect: k == 0 || expanded ? nil : front.home, animated: animate)
+            card.host.setPeekZone(k == 0 && cards.count > 1 ? direction : nil)
+            if k > 0 { card.panel.order(.below, relativeTo: newestFirst[k - 1].panel.windowNumber) }
+        }
+    }
+
+    /// Moves the card to `slot`. `frontRect`: the front card's rect when this one is tucked behind
+    /// it: its window then ends just past the front card's near edge, so the rest of a taller card
+    /// is cut away (the card stays pinned to its window's far edge, see `ThumbnailHost`).
+    private func place(_ slot: Layout.Slot, frontRect: CGRect?, animated: Bool) {
+        guard swipeOrigin == nil, let layer = host.layer, let container = panel.contentView else { return }
+        home = slot.frame
+        let m = ThumbnailHost.margin
+        let up = Self.direction == .up
+        var windowFrame = slot.frame.insetBy(dx: -m, dy: -m)
+        if let front = frontRect {
+            if up {
+                let cut = (front.minY + 6).rounded()
+                if cut > windowFrame.minY { windowFrame.size.height = windowFrame.maxY - cut; windowFrame.origin.y = cut }
+            } else {
+                let cut = (front.maxY - 6).rounded()
+                if cut < windowFrame.maxY { windowFrame.size.height = cut - windowFrame.minY }
+            }
+        }
+        // Pinned to the far edge: older cards grow up from a card low on the screen, so the cut is at the bottom.
+        host.autoresizingMask = up ? [.minYMargin] : [.maxYMargin]
+        host.setFrameOrigin(NSPoint(x: 0, y: up ? container.bounds.height - host.frame.height : 0))
+        let rect = host.cardRect
+        let pivot = CGPoint(x: rect.midX, y: up ? rect.maxY : rect.minY)
+        let transform = slot.scale == 1 ? CATransform3DIdentity : host.transform(scale: slot.scale, about: pivot)
+        panel.ignoresMouseEvents = slot.alpha == 0 || Self.inert
+        let from = layer.presentation()?.sublayerTransform ?? layer.sublayerTransform
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "springIn")
+        layer.sublayerTransform = transform
+        if animated { SLFloatingSurface.animate(layer, "sublayerTransform", from: NSValue(caTransform3D: from), Self.reflowDuration) }
+        CATransaction.commit()
+        // Through the animator even when not animated: that replaces a reflow still under way,
+        // which a plain setFrame would leave running (and finishing where it was going).
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = animated ? Self.reflowDuration : 0
+            ctx.timingFunction = SLFloatingSurface.easeOut
+            panel.animator().setFrame(windowFrame, display: false)
+            panel.animator().alphaValue = slot.alpha
+        }
+    }
+
+    #if SNAPLINE_SELFTEST
+    /// Self-test: cards ignore the pointer, so the screenshots don't depend on where it is or what it does.
+    public static var inertForSelfTest = false
+    private static var inert: Bool { inertForSelfTest }
+    #else
+    private static let inert = false
+    #endif
+
+    enum Exit: Equatable {
+        /// Gone at once (it opened the editor or a pin, which take its place).
+        case instant
+        /// Fades out, shrinking a little.
+        case fade
+        /// Flies off sideways (`direction` -1 or +1) at about `velocity` points a second.
+        case fly(direction: CGFloat, velocity: CGFloat)
+    }
+
+    /// Takes the card out of the stack now, then off the screen as `exit` says. The cards behind
+    /// close up; `handOnKeys`: the new front card gets the short claim (Return and Esc).
+    private func leave(_ exit: Exit, handOnKeys: Bool = false) {
+        guard let i = Self.cards.firstIndex(where: { $0 === self }) else { return }
+        let wasFront = i == Self.cards.count - 1
+        let base = home
+        Self.cards.remove(at: i)
+        Self.hovering.remove(ObjectIdentifier(self))
+        if wasFront { Self.hovering.remove(Self.peekKey) }
+        tearDown()
+        if Self.cards.count < 2 { Self.expanded = false }
+        if wasFront, let next = Self.cards.last {
+            next.home = Layout.front(size: next.home.size, base: base, direction: Self.direction, visibleFrame: next.visibleFrame)
+            if handOnKeys { next.send(.reclaim(pointerInside: NSMouseInRect(NSEvent.mouseLocation, next.home, false))) }
+        }
+        if Self.hovering.isEmpty { Self.cards.forEach { $0.runCountdown() } }
+        Self.relayout(animated: true)
+        let motion = !reduceMotion
+        switch exit {
+        case .instant:
+            Self.recycle(panel)
+        case .fade:
+            Self.leaving.append(self)
+            if motion, let layer = host.layer {
+                let rect = host.cardRect
+                let end = host.transform(scale: 0.94, about: CGPoint(x: rect.midX, y: rect.midY), offset: CGVector(dx: 0, dy: -4))
+                let from = layer.presentation()?.sublayerTransform ?? layer.sublayerTransform
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "springIn")
+                layer.sublayerTransform = end
+                SLFloatingSurface.animate(layer, "sublayerTransform", from: NSValue(caTransform3D: from), SLFloatingSurface.disappearDuration,
+                                          SLFloatingSurface.easeIn)
+                CATransaction.commit()
+            }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = SLFloatingSurface.disappearDuration
+                ctx.timingFunction = SLFloatingSurface.easeIn
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.finishLeave() } })
+        case .fly(let direction, let velocity):
+            Self.leaving.append(self)
+            let distance = panel.frame.width
+            var target = panel.frame
+            if motion { target.origin.x += direction * distance }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = motion ? ThumbnailSwipe.flyDuration(distance: distance, velocity: velocity) : SLFloatingSurface.disappearDuration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: false)
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.finishLeave() } })
+        }
+    }
+
+    /// The exit animation is done (or a capture can't wait for it): the window goes back for reuse.
+    private func finishLeave() {
+        guard let i = Self.leaving.firstIndex(where: { $0 === self }) else { return }
+        Self.leaving.remove(at: i)
+        Self.recycle(panel)
+    }
+
+    // MARK: - Swipe
+
+    private func swipe(_ phase: ThumbnailView.SwipePhase) {
+        switch phase {
+        case .changed(let dx):
+            if swipeOrigin == nil { swipeOrigin = panel.frame.origin }
+            guard let o = swipeOrigin else { return }
+            panel.setFrameOrigin(CGPoint(x: o.x + dx, y: o.y))
+            panel.alphaValue = ThumbnailSwipe.alpha(offset: dx, width: home.width)
+        case .ended(let dx, let velocity):
+            guard let o = swipeOrigin else { return }
+            swipeOrigin = nil
+            switch ThumbnailSwipe.outcome(offset: dx, velocity: velocity, width: home.width) {
+            case .dismiss(let direction):
+                leave(.fly(direction: direction, velocity: velocity))
+            case .restore:
+                let back = NSRect(origin: o, size: panel.frame.size)
+                guard !reduceMotion else { panel.setFrame(back, display: false); panel.alphaValue = 1; return }
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.24
+                    ctx.timingFunction = SLFloatingSurface.easeOut
+                    panel.animator().setFrame(back, display: false)
+                    panel.animator().alphaValue = 1
+                }
+            }
+        }
+    }
+
+    // MARK: - Teardown
+
+    /// After a capture: a settled claim (no short claim), as if the card had just been left alone.
+    private func restoreClaim() {
+        claim = ThumbnailKeyClaim(hide: hide)
+        firstFrameOut = true
+        send(.resume(pointerInside: false))
     }
 
     private func tearDown() {
         tornDown = true
         send(.tearDown)   // releases the hot keys, the timer and every monitor
+        Self.handKeysOn()
+        countdownTimer?.cancel()
+        countdownTimer = nil
         view.tearDown()
-        panel.orderOut(nil)
-        panel.contentView = nil
+        host.onPeekHover = nil
+        host.setPeekZone(nil)
     }
 }
 
 /// The thumbnail card, as in Shottr: the capture fitted into a rounded well, a row of buttons
-/// underneath (Edit, Copy, Save, Recognize Text, Pin), a close badge on hover and, while Return
-/// and Esc are the card's, "↩ Edit" and "Close esc" legends in a strip between the image and the row.
+/// underneath (Edit, Copy, Save, Recognize Text, Pin) and, while Return and Esc are the card's,
+/// "↩ Edit" and "Close esc" legends in a strip between the image and the row. On hover a close
+/// badge shows in the top-left corner and `ThumbnailHoverOverlay` over the image (Copy and Save,
+/// the pixel size). Dragging its frame sideways, or a two-finger swipe, swipes it away.
 @MainActor
 final class ThumbnailView: NSView {
     enum Action { case edit, copy, save, ocr, pin, close }
@@ -386,6 +927,21 @@ final class ThumbnailView: NSView {
     var onDragOut: ((NSEvent) -> Void)?
     /// The pointer entered (true) or left (false) the card.
     var onHover: ((Bool) -> Void)?
+    /// A swipe in progress: how far sideways (points), then where it ended and how fast.
+    enum SwipePhase: Equatable { case changed(CGFloat), ended(offset: CGFloat, velocity: CGFloat) }
+    var onSwipe: ((SwipePhase) -> Void)?
+    /// The capture's size in pixels: the hover overlay's corner, and what VoiceOver says the card is.
+    var pixelSize: CGSize = .zero {
+        didSet { setAccessibilityLabel("Screenshot preview, \(ThumbnailHoverOverlay.sizeText(pixelSize)) pixels") }
+    }
+    private var overlay: ThumbnailHoverOverlay?
+    private(set) var isHovered = false
+    private let startedHovered: Bool
+    /// A drag on the card's frame (outside the image): where it began, on screen, and whether it has become a swipe.
+    private var frameDrag: (start: CGPoint, swiping: Bool)?
+    /// A two-finger swipe's travel so far, and whether it's sideways (a swipe) or not (ignored).
+    private var scrollSwipe: (dx: CGFloat, dy: CGFloat, sideways: Bool?)?
+    private var velocity = SwipeVelocity()
     private let clock: ThumbnailClock
     private let well = CALayer()
     private let imageLayer = CALayer()
@@ -548,15 +1104,22 @@ final class ThumbnailView: NSView {
     /// any. `pointerInside`: the pointer already rests over the card, so it starts out hovered.
     init(imageFrame: CGRect, cropped: CropEdge? = nil, size: NSSize, pointerInside: Bool = false, clock: ThumbnailClock = .system) {
         self.clock = clock
+        startedHovered = pointerInside
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
         let card = layer!
         card.cornerRadius = Self.radius
         card.cornerCurve = .continuous
         card.masksToBounds = true
-        card.backgroundColor = SLTheme.thumbnailBackground.cgColor
-        card.borderWidth = 0.5
-        card.borderColor = SLTheme.thumbnailBorder.cgColor
+        // The fill and the 1-px hairline over it are the card palette's (`SLFloatingSurface.Palette.card`),
+        // the hairline drawn here so it stays on top of the card's edge.
+        let palette = SLFloatingSurface.Palette.card
+        card.backgroundColor = palette.fill.cgColor
+        card.borderWidth = 1 / (NSScreen.main?.backingScaleFactor ?? 2)
+        card.borderColor = (SLFloatingSurface.increaseContrast() ? SLTheme.cream(0.55) : palette.border).cgColor
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Screenshot preview")
 
         let wellFrame = Self.wellRect(cardSize: size)
         well.frame = wellFrame
@@ -571,7 +1134,7 @@ final class ThumbnailView: NSView {
         well.addSublayer(imageLayer)
         if let cropped { well.addSublayer(Self.cropFadeLayer(over: imageFrame, at: cropped)) }
         pressShade.frame = CGRect(origin: .zero, size: wellFrame.size)
-        pressShade.backgroundColor = NSColor(white: 0, alpha: 0.3).cgColor
+        pressShade.backgroundColor = NSColor.black.withAlphaComponent(0.3).cgColor   // over the image: neutral
         pressShade.isHidden = true
         well.addSublayer(pressShade)
 
@@ -598,9 +1161,11 @@ final class ThumbnailView: NSView {
         closeBadge.onPress = { [weak self] in self?.onAction?(.close) }
         // A dark disc behind the ×, so it reads over any capture.
         badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor(white: 0, alpha: 0.6).cgColor
+        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor   // over the image: neutral
         badge.layer?.cornerRadius = 9
-        badge.isHidden = !pointerInside
+        badge.layer?.borderWidth = 0.5
+        badge.layer?.borderColor = SLTheme.cream(0.25).cgColor
+        badge.setShown(pointerInside, animated: false)
         badge.addSubview(closeBadge)
         closeBadge.frame = NSRect(x: 0, y: 0, width: 18, height: 18)
         badge.frame = NSRect(x: Self.inset + 5, y: size.height - Self.inset - 5 - 18, width: 18, height: 18)
@@ -621,19 +1186,47 @@ final class ThumbnailView: NSView {
 
     /// Close, shown while the pointer is over the card (macOS-thumbnail style).
     let closeBadge = SLIconButton(icon: .close, side: 18, iconSide: 10)
-    private let badge = NSView()
+    private let badge = ThumbnailBadge()
 
     override func mouseEntered(with event: NSEvent) {
         if let i = event.trackingArea?.userInfo?["tip"] as? Int { return pointerEntered(button: i) }
-        badge.isHidden = false
+        setHovered(true, animated: true)
         onHover?(true)
     }
 
     override func mouseExited(with event: NSEvent) {
         if event.trackingArea?.userInfo?["tip"] != nil { return pointerExitedButton() }
         hideTip()
-        badge.isHidden = true
+        setHovered(false, animated: true)
         onHover?(false)
+    }
+
+    /// The pointer over the card: the close badge and the overlay show. The overlay is built the
+    /// first time, never on the capture path.
+    func setHovered(_ on: Bool, animated: Bool) {
+        isHovered = on
+        badge.setShown(on, animated: animated)
+        if on, overlay == nil, !pixelSize.equalTo(.zero) {
+            let o = ThumbnailHoverOverlay(frame: wellRect, pixelSize: pixelSize, cornerRadius: Self.wellRadius,
+                                          contrast: SLFloatingSurface.increaseContrast())
+            o.copyButton.onPress = { [weak self] in self?.onAction?(.copy) }
+            o.saveButton.onPress = { [weak self] in self?.onAction?(.save) }
+            for b in [o.copyButton, o.saveButton] { b.onPressBegan = { [weak self] in self?.buttonPressed() } }
+            addSubview(o, positioned: .below, relativeTo: badge)
+            overlay = o
+        }
+        overlay?.setShown(on, animated: animated)
+    }
+
+    /// The hover overlay, once built (for tests).
+    var hoverOverlay: ThumbnailHoverOverlay? { overlay }
+    /// Whether the close badge shows (for tests).
+    var isBadgeShown: Bool { badge.isShown }
+
+    /// A pointer that was already resting on the card when it appeared gets the hover look once the
+    /// first frame is out.
+    func revealHoverIfStartedInside() {
+        if startedHovered, !isHovered { setHovered(true, animated: true) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -683,7 +1276,7 @@ final class ThumbnailView: NSView {
                                                  context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) else { return }
         let b = buttons[index].button
         b.mouseEntered(with: enter)
-        badge.isHidden = false
+        setHovered(true, animated: false)
         if pressed, let down = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: n,
                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { b.mouseDown(with: down) }
     }
@@ -700,7 +1293,8 @@ final class ThumbnailView: NSView {
         tip.text = text
         let size = tip.intrinsicContentSize
         let onScreen = card.convertToScreen(convert(button.frame, to: nil))
-        let origin = Self.tipOrigin(size: size, button: onScreen, card: card.frame,
+        let cardOnScreen = card.convertToScreen(convert(bounds, to: nil))
+        let origin = Self.tipOrigin(size: size, button: onScreen, card: cardOnScreen,
                                     visibleFrame: card.screen?.visibleFrame ?? card.frame.insetBy(dx: -1000, dy: -1000))
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         if panel.parent !== card {
@@ -746,6 +1340,9 @@ final class ThumbnailView: NSView {
         onAction = nil
         onDragOut = nil
         onHover = nil
+        onSwipe = nil
+        frameDrag = nil
+        scrollSwipe = nil
     }
 
     // MARK: - Pointer: a click, or a press held still for `longPressDelay`, edits; a drag drags the file out
@@ -753,7 +1350,12 @@ final class ThumbnailView: NSView {
     override func mouseDown(with event: NSEvent) {
         endPress()
         hideTip()
-        guard wellRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard wellRect.contains(convert(event.locationInWindow, from: nil)) else {
+            // On the frame: a sideways drag swipes the card away.
+            frameDrag = (NSEvent.mouseLocation, false)
+            velocity.reset()
+            return
+        }
         mouseDownEvent = event
         setPressed(true)
         longPress = clock.after(Self.longPressDelay) { [weak self] in
@@ -765,6 +1367,14 @@ final class ThumbnailView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let drag = frameDrag {
+            let p = NSEvent.mouseLocation
+            let dx = p.x - drag.start.x, dy = p.y - drag.start.y
+            if !drag.swiping, abs(dx) >= ThumbnailSwipe.startDistance, abs(dx) > abs(dy) { frameDrag?.swiping = true }
+            velocity.add(x: p.x, at: event.timestamp)
+            if frameDrag?.swiping == true { onSwipe?(.changed(dx)) }
+            return
+        }
         guard let start = mouseDownEvent else { return }
         let d = hypot(event.locationInWindow.x - start.locationInWindow.x, event.locationInWindow.y - start.locationInWindow.y)
         if d > Self.dragThreshold {
@@ -774,6 +1384,11 @@ final class ThumbnailView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let drag = frameDrag {
+            frameDrag = nil
+            if drag.swiping { onSwipe?(.ended(offset: NSEvent.mouseLocation.x - drag.start.x, velocity: velocity.perSecond)) }
+            return
+        }
         let pressed = mouseDownEvent != nil
         endPress()
         if pressed { onAction?(.edit) }
@@ -787,6 +1402,30 @@ final class ThumbnailView: NSView {
         setPressed(false)
     }
 
+    /// A two-finger swipe sideways moves the card with the fingers; letting go decides (see
+    /// `ThumbnailSwipe`). Up-and-down scrolling, and the momentum after the fingers lift, do nothing.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        // Where the fingers went: with natural scrolling the deltas already follow them.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        if event.phase.contains(.began) {
+            scrollSwipe = (0, 0, nil)
+            velocity.reset()
+        }
+        guard var s = scrollSwipe else { return }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            scrollSwipe = nil
+            if s.sideways == true { onSwipe?(.ended(offset: s.dx, velocity: event.phase.contains(.cancelled) ? 0 : velocity.perSecond)) }
+            return
+        }
+        s.dx += event.scrollingDeltaX * sign
+        s.dy += event.scrollingDeltaY * sign
+        if s.sideways == nil, max(abs(s.dx), abs(s.dy)) >= ThumbnailSwipe.startDistance { s.sideways = abs(s.dx) > abs(s.dy) }
+        scrollSwipe = s
+        velocity.add(x: s.dx, at: event.timestamp)
+        if s.sideways == true { onSwipe?(.changed(s.dx)) }
+    }
+
     func setPressed(_ on: Bool) {
         guard on != isPressed else { return }
         isPressed = on
@@ -795,4 +1434,23 @@ final class ThumbnailView: NSView {
         pressShade.isHidden = !on
         CATransaction.commit()
     }
+}
+
+/// The close badge's disc: it fades in and out with hover, and while hidden takes no clicks but
+/// stays where VoiceOver can find its button.
+@MainActor
+final class ThumbnailBadge: NSView {
+    private(set) var isShown = true
+
+    func setShown(_ on: Bool, animated: Bool) {
+        guard on != isShown else { return }
+        isShown = on
+        guard animated else { alphaValue = on ? 1 : 0; return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = on ? 0.12 : 0.2
+            animator().alphaValue = on ? 1 : 0
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { isShown ? super.hitTest(point) : nil }
 }

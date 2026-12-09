@@ -10,6 +10,10 @@
 /// - While the pointer is over the card the keys are the card's too.
 /// - Once the short claim is over, a card that hides only by hand watches nothing at all, so a card
 ///   left sitting on screen never wakes the app.
+/// - In a stack, only the newest card makes the short claim: a new card ends the one before's
+///   (`demote`). The card that takes the front when one closed by its key gets a fresh short claim
+///   (`reclaim`), so Esc closes the stack card by card. Cards hidden for a capture come back settled
+///   (`resume`).
 struct ThumbnailKeyClaim: Equatable {
     enum Watch: CaseIterable, Hashable {
         /// Clicks in other apps (global monitor).
@@ -36,6 +40,12 @@ struct ThumbnailKeyClaim: Equatable {
         case otherAppKeyDown
         case appSwitch
         case tearDown
+        /// A newer card arrived in front of this one.
+        case demote
+        /// This card is in front again after the one before it closed by its key.
+        case reclaim(pointerInside: Bool)
+        /// The card is back on screen after a capture, with no claim.
+        case resume(pointerInside: Bool)
     }
 
     enum Action: Equatable {
@@ -92,8 +102,17 @@ struct ThumbnailKeyClaim: Equatable {
         case .outsideClick:
             guard phase == .claimed || phase == .settled else { return [] }
             if hide == .auto { phase = .gone; dismiss = true } else { endClaim() }
-        case .timeout, .ownKeyDown, .otherAppKeyDown, .appSwitch:
+        case .timeout, .ownKeyDown, .otherAppKeyDown, .appSwitch, .demote:
             endClaim()
+        case .reclaim(let inside):
+            guard phase == .settled else { return [] }
+            phase = .claimed
+            hovered = inside
+            timerFired = false
+        case .resume(let inside):
+            guard phase == .hidden else { return [] }
+            phase = .settled
+            hovered = inside
         case .tearDown:
             phase = .gone
         }

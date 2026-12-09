@@ -18,24 +18,19 @@ public enum ToastKind: Sendable, Equatable {
         return .info
     }
 
-    var icon: SLIcon {
+    /// The drawn mark (and its colour) on the pill.
+    var mark: SLStatusMark {
         switch self {
-        case .success: .statusSuccess
-        case .info: .statusInfo
-        case .warning: .statusWarning
-        case .error: .statusError
-        case .progress: .spinner
+        case .success: .success
+        case .info: .info
+        case .warning: .warning
+        case .error: .error
+        case .progress: .progress
         }
     }
 
-    var tint: NSColor {
-        switch self {
-        case .success: SLTheme.statusSuccess
-        case .warning: SLTheme.statusWarning
-        case .error: SLTheme.accent
-        case .info, .progress: SLTheme.info
-        }
-    }
+    var icon: SLIcon { mark.icon }
+    var tint: NSColor { mark.tint }
 }
 
 /// The toast's sizing, timing and placement: pure, so it can be tested without a window.

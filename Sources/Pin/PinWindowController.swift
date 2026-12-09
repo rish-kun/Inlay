@@ -83,9 +83,25 @@ public final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Fades in, as the floating surfaces do.
     public override func showWindow(_ sender: Any?) {
-        window?.orderFrontRegardless()
+        guard let window else { return }
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = SLFloatingSurface.fadeInDuration
+            ctx.timingFunction = SLFloatingSurface.easeOut
+            window.animator().alphaValue = semiTransparent ? 0.5 : 1
+        }
     }
+
+    #if SNAPLINE_SELFTEST
+    /// Self-test: the pointer over the pin (its toolbar shows) and the zoom label up.
+    public func hoverForSelfTest() {
+        view.toolbar.setShown(true, animated: false)
+        view.showZoom(PinGeometry.zoomLabel(zoom))
+    }
+    #endif
 
     public func windowWillClose(_ notification: Notification) {
         view.teardown()
@@ -156,17 +172,19 @@ public final class PinWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// The pin's content: the image as layer contents (drawn once), a thin border, the hover
-/// toolbar and a transient zoom label.
+/// The pin's content: the image as layer contents (drawn once) with the floating surfaces' corners
+/// and hairline (`SLFloatingSurface`), the hover toolbar and a transient zoom label, both on
+/// toast-style surfaces.
 @MainActor
 final class PinView: NSView {
+    static let cornerRadius: CGFloat = 6
     var onScroll: ((CGFloat, CGPoint) -> Void)?
     var onMenu: (() -> Void)?
     var onKey: ((NSEvent) -> Bool)?
     let toolbar = PinToolbar()
     let menuAnchor = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
-    private let zoomLabel = SLLabel("", style: .hud)
-    private let zoomPill = NSView()
+    private let zoomLabel = SLLabel("", style: .body)
+    private let zoomPill = PinSurfaceView(cornerRadius: 11)
     private var hideZoom: DispatchWorkItem?
 
     init(image: CGImage, size: CGSize) {
@@ -177,12 +195,11 @@ final class PinView: NSView {
         l.contentsGravity = .resize
         l.magnificationFilter = .linear
         l.minificationFilter = .trilinear
-        l.borderWidth = 1
-        l.borderColor = SLTheme.cardBorder.cgColor
-        toolbar.isHidden = true
-        zoomPill.wantsLayer = true
-        zoomPill.layer?.backgroundColor = SLTheme.hudBackground.cgColor
-        zoomPill.layer?.cornerRadius = 11
+        l.cornerRadius = Self.cornerRadius
+        l.cornerCurve = .continuous
+        l.masksToBounds = true
+        applyBorder()
+        toolbar.setShown(false, animated: false)
         zoomPill.isHidden = true
         zoomPill.addSubview(zoomLabel)
         for v in [toolbar, zoomPill, zoomLabel, menuAnchor] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false }
@@ -208,8 +225,25 @@ final class PinView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { toolbar.isHidden = false }
-    override func mouseExited(with event: NSEvent) { toolbar.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { toolbar.setShown(true, animated: true) }
+    override func mouseExited(with event: NSEvent) { toolbar.setShown(false, animated: true) }
+
+    /// The floating surfaces' hairline: one device pixel, stronger under Increase Contrast.
+    private func applyBorder() {
+        layer?.borderWidth = SLFloatingSurface.hairline(for: self)
+        let color = SLFloatingSurface.increaseContrast() ? SLFloatingSurface.contrastBorder : SLTheme.surfaceHairline
+        layer?.borderColor = SLTheme.cgColor(color, in: self)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyBorder()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyBorder()
+    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
@@ -260,28 +294,56 @@ final class PinView: NSView {
     }
 }
 
-/// The hover toolbar: drag out, edit, copy, close.
+/// A view drawn as a toast-style floating surface (`SLFloatingSurface`) filling its bounds; its
+/// shadows spill past them.
 @MainActor
-final class PinToolbar: NSView {
-    enum Action { case drag, edit, copy, close }
-    var onAction: ((Action, NSEvent?) -> Void)?
+class PinSurfaceView: NSView {
+    let surface: SLFloatingSurface
 
-    init() {
+    init(cornerRadius: CGFloat) {
+        surface = SLFloatingSurface(cornerRadius: cornerRadius)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = SLTheme.hudBackground.cgColor
-        layer?.cornerRadius = 8
+        layer?.addSublayer(surface.stage)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surface.setFrame(bounds, in: bounds, morphingFrom: nil)
+        surface.applyColors(for: self)
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        surface.applyColors(for: self)
+    }
+}
+
+/// The hover toolbar: drag out, edit, copy, close.
+@MainActor
+final class PinToolbar: PinSurfaceView {
+    enum Action { case drag, edit, copy, close }
+    var onAction: ((Action, NSEvent?) -> Void)?
+    private(set) var isShown = true
+
+    init() {
+        super.init(cornerRadius: 9)
         let drag = DragButton()
         drag.onDrag = { [weak self] e in self?.onAction?(.drag, e) }
         let buttons: [NSView] = [drag] + [(SLIcon.edit, "Edit", Action.edit), (.copy, "Copy", .copy), (.close, "Close", .close)].map { icon, tip, action in
             let b = SLIconButton(icon: icon, toolTip: tip, side: 22, iconSide: 15)
-            b.tint = SLTheme.hudText
+            b.tint = SLTheme.label
             b.onPress = { [weak self] in self?.onAction?(action, nil) }
             return b
         }
         let row = NSStackView(views: buttons)
         row.spacing = 2
-        row.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        row.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -292,6 +354,22 @@ final class PinToolbar: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Fades in or out with the pointer (quicker in than out, as the card's overlay does); hidden,
+    /// it takes no clicks.
+    func setShown(_ on: Bool, animated: Bool) {
+        guard on != isShown else { return }
+        isShown = on
+        if on { isHidden = false }
+        guard animated else { alphaValue = on ? 1 : 0; isHidden = !on; return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = on ? 0.12 : 0.2
+            ctx.timingFunction = SLFloatingSurface.easeOut
+            animator().alphaValue = on ? 1 : 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if let self, !self.isShown { self.isHidden = true } }
+        })
+    }
 }
 
 /// The toolbar's drag-out grip: dragging it starts a file drag of the image.
@@ -312,6 +390,6 @@ final class DragButton: SLControl {
             NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
         }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        SLIcon.drag.draw(in: bounds.insetBy(dx: 3.5, dy: 3.5), color: SLTheme.hudText, context: ctx)
+        SLIcon.drag.draw(in: bounds.insetBy(dx: 3.5, dy: 3.5), color: SLTheme.label, context: ctx)
     }
 }

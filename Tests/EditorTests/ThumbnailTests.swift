@@ -384,7 +384,7 @@ private let card = CGSize(width: 202, height: 180)
     #expect(view.tipIndex == 0)
     // Outside the card, under it, and clear of the image.
     let tipFrame = view.tipWindow!.frame
-    let card = view.window!.frame
+    let card = view.window!.convertToScreen(view.convert(view.bounds, to: nil))   // the card, not its window's shadow margin
     #expect(tipFrame.maxY <= card.minY && (view.tipWindow!.contentView as? SLTip)?.text == "Edit")
     // Along the row: the exit comes first, then the next enter; the next tooltip shows at once.
     view.mouseExited(with: crossing(.mouseExited, areas[0]))

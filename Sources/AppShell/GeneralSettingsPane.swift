@@ -16,6 +16,9 @@ final class GeneralSettingsPane: NSView {
     static let areaOrder: [AreaPresentation] = [.thumbnail, .editor]
     let areaPresentation = SLRadioGroup(options: ["Thumbnail", "Editor"])
     let thumbnailHide = SLDropdown(options: ["Automatically (click outside)", "Manually (close button)"])
+    /// When the card closes by itself (hovering the stack pauses it).
+    let thumbnailAutoClose = SLDropdown(options: ThumbnailAutoClose.allCases.map(\.title))
+    let captureSound = SLCheckbox(title: "Play a sound")
     let scrollMaxHeight = SLTextField()
     let scrollSpeed = SLStepSlider(steps: 4)
 
@@ -73,6 +76,8 @@ final class GeneralSettingsPane: NSView {
         saveAfterCapture.isOn = settings.afterCaptureSave
         areaPresentation.select(Self.areaOrder.firstIndex(of: settings.areaPresentation) ?? 0, fromUser: false)
         thumbnailHide.select(ThumbnailHide.allCases.firstIndex(of: settings.thumbnailHide) ?? 0, fromUser: false)
+        thumbnailAutoClose.select(ThumbnailAutoClose.allCases.firstIndex(of: settings.thumbnailAutoClose) ?? 0, fromUser: false)
+        captureSound.isOn = settings.captureSound
         windowBackground.select(WindowBackground.allCases.firstIndex(of: settings.windowBackground) ?? 0, fromUser: false)
         captureCursor.select(CaptureCursor.allCases.firstIndex(of: settings.captureCursor) ?? 0, fromUser: false)
         saveFormat.select(SaveFormat.allCases.firstIndex(of: settings.saveFormat) ?? 0, fromUser: false)
@@ -94,6 +99,9 @@ final class GeneralSettingsPane: NSView {
         saveAfterCapture.onChange = { s.afterCaptureSave = $0 }
         areaPresentation.onChange = { s.areaPresentation = Self.areaOrder[$0] }
         thumbnailHide.onChange = { s.thumbnailHide = ThumbnailHide.allCases[$0] }
+        thumbnailAutoClose.onChange = { s.thumbnailAutoClose = ThumbnailAutoClose.allCases[$0] }
+        captureSound.onChange = { s.captureSound = $0 }
+        captureSound.toolTip = "The system's screen capture sound"
         windowBackground.onChange = { [weak self] i in
             s.windowBackground = WindowBackground.allCases[i]
             self?.solidColor.isHidden = s.windowBackground != .solid
@@ -181,8 +189,10 @@ final class GeneralSettingsPane: NSView {
             [label("After screenshot"), hstack([showAfterCapture, copyAfterCapture, saveAfterCapture])],
             [label("After area capture, show"), areaPresentation],
             [label("Hide preview thumbnail"), thumbnailHide],
+            [label("Close preview after"), thumbnailAutoClose],
             sep(),
             [label("Capture cursor"), captureCursor],
+            [label("Capture sound"), captureSound],
             [label("Esc in the editor"), escCopies],
             [label("Menu bar"), hideMenuBarIcon],
         ]

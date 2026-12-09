@@ -54,8 +54,9 @@ private func makeCoordinator(log: Log, settings s: Settings = Settings(defaults:
     #expect(inner == ["release", "overlay area"])
 }
 
-/// The real release: the card goes, and with it every hot key it held.
-@Test @MainActor func releasingTheHUDsDismissesTheCardAndItsHotKeys() async {
+/// The real release: the cards step off the screen, letting go of every hot key they held (they
+/// come back, settled, when the capture ends).
+@Test @MainActor func releasingTheHUDsHidesTheCardsAndTheirHotKeys() async {
     _ = NSApplication.shared
     var held: Set<UInt32> = [], next: UInt32 = 1
     let saved = ThumbnailPanel.keyGrab
@@ -65,8 +66,13 @@ private func makeCoordinator(log: Log, settings s: Settings = Settings(defaults:
     ThumbnailPanel.show(image: TestImages.solid(width: 40, height: 30, rgba: (9, 9, 9, 255)), scale: 1, hide: .manual,
                         fileName: { "t" }, actions: ThumbnailActions(edit: {}, copy: {}, save: {}, close: {}))
     #expect(ThumbnailPanel.isShowing && !held.isEmpty)
-    await CaptureCoordinator.dismissHUDs()
-    #expect(!ThumbnailPanel.isShowing)
+    defer { ThumbnailPanel.dismiss() }
+    let release = Task { await CaptureCoordinator.dismissHUDs() }
+    for _ in 0..<50 where ThumbnailPanel.isShowing { await Task.yield() }
+    // Hidden at once, before the pause for the screen to update (another test's capture ending
+    // during that pause may bring them back, as the end of a capture does).
+    #expect(!ThumbnailPanel.isShowing && held.isEmpty)
+    await release.value
     #expect(held.isEmpty)
 }
 
