@@ -33,6 +33,20 @@ final class StatusMenu {
         item.button?.toolTip = "Inlay"
         item.button?.target = self
         item.button?.action = #selector(toggle)
+        popover.onClose = { [weak self] in self?.closedAt = ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// When the dropdown last closed (system uptime, as event timestamps are).
+    private var closedAt: TimeInterval = -.infinity
+
+    /// The dropdown was open when this click on the button began, and closed because of it: the
+    /// click made the app or the status item take the key window, so the dropdown's key-loss
+    /// observer shut it before the button's action ran. That click means "close", not "reopen".
+    static func clickClosedIt(closedAt: TimeInterval, event: NSEvent?) -> Bool {
+        guard let event, [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type) else { return false }
+        // The press began before the close (a mouse-up's own timestamp is later, so allow the
+        // length of an ordinary click).
+        return closedAt >= event.timestamp - 0.6 && closedAt <= ProcessInfo.processInfo.systemUptime
     }
 
     func remove() {
@@ -42,6 +56,7 @@ final class StatusMenu {
 
     @objc private func toggle() {
         if popover.isShown { popover.close(); return }
+        if Self.clickClosedIt(closedAt: closedAt, event: NSApp.currentEvent) { closedAt = -.infinity; return }
         guard let button = item.button else { return }
         let hk = settings.hotkeys
         func capture(_ title: String, _ action: HotkeyAction, _ kind: CaptureKind) -> SLMenuPanel.Row {

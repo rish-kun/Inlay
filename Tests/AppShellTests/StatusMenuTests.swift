@@ -111,3 +111,21 @@ import Testing
     (content() as? SLMenuPanel)?.activate(row: 15)
     #expect(shown == 1 && restored == 1 && cleared == 1)
 }
+
+/// A click on the menu-bar button while the dropdown is open closes it, even when that same click
+/// already shut it (the dropdown loses the key window first) before the button's action runs.
+@Test @MainActor func statusMenuClickThatClosedTheDropdownDoesNotReopenIt() {
+    let now = ProcessInfo.processInfo.systemUptime
+    func click(_ type: NSEvent.EventType, at t: TimeInterval) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: t, windowNumber: 0, context: nil,
+                           eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+    // Closed during this press: the action that follows is the same click, so it stays closed.
+    #expect(StatusMenu.clickClosedIt(closedAt: now, event: click(.leftMouseDown, at: now - 0.01)))
+    #expect(StatusMenu.clickClosedIt(closedAt: now - 0.1, event: click(.leftMouseUp, at: now)))
+    // Closed long before (a menu row ran, or a click elsewhere): this click opens it again.
+    #expect(!StatusMenu.clickClosedIt(closedAt: now - 5, event: click(.leftMouseDown, at: now)))
+    #expect(!StatusMenu.clickClosedIt(closedAt: -.infinity, event: click(.leftMouseUp, at: now)))
+    // Not a click (a hot key or VoiceOver press): never swallowed.
+    #expect(!StatusMenu.clickClosedIt(closedAt: now, event: nil))
+}
