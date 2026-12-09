@@ -33,7 +33,9 @@ final class CanvasView: NSView {
     private let shadowMask = CAShapeLayer()
     private let clipLayer = CALayer()
     private(set) var backdrop: Backdrop?
-    /// The desktop picture, prepared (downscaled, blurred) for wallpaper backdrops.
+    /// The screenshot's plain margins, for the backdrop's Auto-balance (`EditorDocument.backdropBalance`).
+    private var balance = Backdrop.Balance.zero
+    /// The picture a wallpaper or image backdrop shows, prepared (downscaled; the desktop's blurred).
     var wallpaper: CGImage? { didSet { if backdrop != nil { layoutContent() } } }
     /// Points from the view's top-left to the canvas's top-left (non-zero with a backdrop).
     private var cropOffset = CGPoint.zero
@@ -57,6 +59,8 @@ final class CanvasView: NSView {
     /// The live ruler measurement (not part of the document).
     private var rulerLayer: AnnotationLayer?
     private let selectionLayer = CAShapeLayer()
+    /// A soft dark line under the selection outline, so the green shows over light and mid-tone images too.
+    private let selectionHalo = CAShapeLayer()
     /// Reshape handles of the selection: one shape layer for all of them.
     private let handlesLayer = CAShapeLayer()
     private var handlePoints: [CGPoint] = []
@@ -129,8 +133,12 @@ final class CanvasView: NSView {
         root.addSublayer(clipLayer)
 
         let noActions: [String: any CAAction] = ["path": NSNull(), "hidden": NSNull(), "lineWidth": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        // The selection is chrome over image content: the system accent (not the annotation red,
+        // which vanished round a red arrow), over an undashed dark halo.
         selectionLayer.fillColor = nil
-        selectionLayer.strokeColor = NSColor(srgbRed: 1, green: 0.047, blue: 0.004, alpha: 1).cgColor
+        selectionLayer.strokeColor = SLTheme.cgColor(SLTheme.accentOnImage, in: self)
+        selectionHalo.fillColor = nil
+        selectionHalo.strokeColor = CGColor(gray: 0, alpha: 0.3)
         cropDim.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
         cropDim.fillRule = .evenOdd
         cropBorder.fillColor = nil
@@ -141,7 +149,9 @@ final class CanvasView: NSView {
         spotlightLayer.isHidden = true
         handlesLayer.fillColor = NSColor.white.cgColor
         handlesLayer.strokeColor = selectionLayer.strokeColor
-        for l in [selectionLayer, cropDim, cropBorder, handlesLayer] {
+        handlesLayer.shadowColor = CGColor(gray: 0, alpha: 1)
+        handlesLayer.shadowOpacity = 0.3
+        for l in [selectionHalo, selectionLayer, cropDim, cropBorder, handlesLayer] {
             l.actions = noActions
             l.frame = contentLayer.bounds
             l.isHidden = true
@@ -161,6 +171,15 @@ final class CanvasView: NSView {
         super.viewDidChangeEffectiveAppearance()
         layer?.backgroundColor = SLTheme.cgColor(SLTheme.canvasBackground, in: self)
         checker?.setColors(light: SLTheme.cgColor(SLTheme.checkerLight, in: self), dark: SLTheme.cgColor(SLTheme.checkerDark, in: self))
+        updateSelectionColor()
+    }
+
+    /// The selection outline and handle rings in the accent as it looks in this appearance.
+    private func updateSelectionColor() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        selectionLayer.strokeColor = SLTheme.cgColor(SLTheme.accentOnImage, in: self)
+        handlesLayer.strokeColor = selectionLayer.strokeColor
+        CATransaction.commit()
     }
 
     /// Whether the checkerboard shows (for tests).
@@ -269,7 +288,7 @@ final class CanvasView: NSView {
 
     /// Selection and crop overlays always sit above the annotations.
     private func addOverlays() {
-        for l in [spotlightLayer, cropDim, cropBorder, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
+        for l in [spotlightLayer, cropDim, cropBorder, selectionHalo, selectionLayer, handlesLayer] { contentLayer.addSublayer(l) }
     }
 
     /// Dashed outline around the selected annotation (image pixels), or nil to hide it. Like
@@ -278,12 +297,21 @@ final class CanvasView: NSView {
         selectionRect = rect
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let rect else { selectionLayer.isHidden = true; return }
+        guard let rect else { selectionLayer.isHidden = true; selectionHalo.isHidden = true; return }
         let pt = pixelsPerScreenPoint
-        selectionLayer.path = CGPath(rect: rect.insetBy(dx: -3 * pt, dy: -3 * pt), transform: nil)
+        let appearing = selectionLayer.isHidden
+        let path = CGPath(rect: rect.insetBy(dx: -3 * pt, dy: -3 * pt), transform: nil)
+        selectionLayer.path = path
         selectionLayer.lineWidth = 1.5 * pt
         selectionLayer.lineDashPattern = [NSNumber(value: Double(4 * pt)), NSNumber(value: Double(3 * pt))]
         selectionLayer.isHidden = false
+        selectionHalo.path = path
+        selectionHalo.lineWidth = 2.5 * pt
+        selectionHalo.isHidden = false
+        // A new selection settles in: its outline and handles fade up quickly (not under Reduce Motion).
+        if appearing, !SLFloatingSurface.reduceMotion() {
+            for l in [selectionHalo, selectionLayer, handlesLayer] { SLFloatingSurface.animate(l, "opacity", from: 0, 0.14) }
+        }
     }
 
     /// The selection outline's width, in image pixels (for tests).
@@ -303,7 +331,7 @@ final class CanvasView: NSView {
         let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
         guard contentLayer.bounds != full else { updateFill(); updateChecker(); return }
         contentLayer.bounds = full
-        for l in [fillLayer, spotlightLayer, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
+        for l in [fillLayer, spotlightLayer, selectionHalo, selectionLayer, cropDim, cropBorder, handlesLayer] { l.frame = full }
         rulerLayer?.container.frame = full
         previewLayer?.container.frame = full
         layoutContent()
@@ -321,17 +349,21 @@ final class CanvasView: NSView {
     /// Image pixels per screen point at the current zoom.
     var pixelsPerScreenPoint: CGFloat { scale / max(magnification, 0.0001) }
 
-    /// 7 pt white squares with a red border at each point (image pixels); empty hides them.
+    /// 8 pt white dots with a red rim at each point (image pixels), lifted by a hairline shadow so
+    /// they read on any colour; a constant size on screen at any zoom. Empty hides them.
     func setHandles(_ points: [CGPoint]) {
         handlePoints = points
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         guard !points.isEmpty else { handlesLayer.isHidden = true; return }
-        let side = 7 * pixelsPerScreenPoint
+        let pt = pixelsPerScreenPoint, side = 8 * pt
         let path = CGMutablePath()
-        for p in points { path.addRect(CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side)) }
+        for p in points { path.addEllipse(in: CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side)) }
         handlesLayer.path = path
-        handlesLayer.lineWidth = pixelsPerScreenPoint
+        handlesLayer.lineWidth = 1.25 * pt
+        handlesLayer.shadowPath = path
+        handlesLayer.shadowRadius = 1.5 * pt
+        handlesLayer.shadowOffset = CGSize(width: 0, height: 0.5 * pt)   // down: the content is flipped
         handlesLayer.isHidden = false
     }
 
@@ -391,10 +423,11 @@ final class CanvasView: NSView {
             order = ids
         }
         let canvas = doc.canvasRect
-        if doc.cropRect != cropRect || canvas != canvasRect || doc.backdrop != backdrop {
+        if doc.cropRect != cropRect || canvas != canvasRect || doc.backdrop != backdrop || doc.backdropBalance != balance {
             cropRect = doc.cropRect
             canvasRect = canvas
             backdrop = doc.backdrop
+            balance = doc.backdropBalance
             layoutContent()
         }
         setSpotlights(doc.annotations, darkness: doc.spotlightDarkness)
@@ -513,7 +546,7 @@ final class CanvasView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let crop = cropRect.integral, content = canvasRect
-        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale) }
+        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale, balance: balance) }
         let canvas = layout?.canvas ?? content.size
         setFrameSize(CGSize(width: canvas.width / scale, height: canvas.height / scale))
         let h = canvas.height / scale
@@ -563,7 +596,7 @@ final class CanvasView: NSView {
             }
         case .mesh(let colors):
             backdropLayer.contents = BackdropRenderer.meshImage(colors)
-        case .wallpaper:
+        case .wallpaper, .image:
             if let wallpaper { backdropLayer.contents = wallpaper } else { backdropLayer.backgroundColor = CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1) }
         }
         clipLayer.cornerRadius = b.innerRadius

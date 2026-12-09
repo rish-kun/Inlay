@@ -101,14 +101,15 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
 @Test func toolbarDropsColourThenToolsThenTightensThenRulerThenSize() {
     // Readouts per level: all; size and zoom; zoom over a compact size; zoom.
     let widths: [CGFloat] = [290, 140, 56, 44]
+    // Nine entries at most here: past nine, see `wideBarShowsMoreToolsOneByOneAndDropsTheMoreButton`.
     func fit(_ w: CGFloat) -> EditorToolbar.Fit {
-        EditorToolbar.fit(width: w, readoutWidths: widths, maxInline: 9, minInline: 4)
+        EditorToolbar.fit(width: w, readoutWidths: widths, maxInline: 9, minInline: 4, total: 16)
     }
     let regular = EditorToolbar.Metrics.regular, compact = EditorToolbar.Metrics.compact
     func need(_ n: Int, _ m: EditorToolbar.Metrics, _ level: Int) -> CGFloat {
         EditorToolbar.requiredWidth(inline: n, metrics: m, readout: widths[level])
     }
-    #expect(fit(2000) == .init(inline: 9, readoutLevel: 0, metrics: regular))
+    #expect(fit(need(9, regular, 0) + 31) == .init(inline: 9, readoutLevel: 0, metrics: regular))
     #expect(fit(need(9, regular, 0)) == .init(inline: 9, readoutLevel: 0, metrics: regular))
     #expect(fit(need(9, regular, 0) - 1) == .init(inline: 9, readoutLevel: 1, metrics: regular))   // colour gone first
     #expect(fit(need(5, regular, 1)) == .init(inline: 5, readoutLevel: 1, metrics: regular))       // tools down to five
@@ -118,7 +119,7 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     #expect(fit(need(4, compact, 2) - 1) == .init(inline: 4, readoutLevel: 3, metrics: compact))   // and last goes
     #expect(fit(10) == .init(inline: 4, readoutLevel: 3, metrics: compact))   // narrower than the window allows
     // Every step needs less room than the one before, so nothing comes back as the bar narrows.
-    var last = fit(2000)
+    var last = fit(3000)
     for w in stride(from: 1999, through: 0, by: -1) {
         let f = fit(CGFloat(w))
         #expect(f.inline <= last.inline && f.readoutLevel >= last.readoutLevel && f.metrics.pitch <= last.metrics.pitch, "\(w)")
@@ -136,9 +137,9 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
 @Test @MainActor func narrowEditorMovesToolsIntoTheOverflowAndKeepsSizeAndZoom() {
     let e = makeEditor()
     e.topBar.setInfo(color: nil, hex: nil, size: CGSize(width: 1686, height: 970), zoom: 1)
-    e.topBar.fit(width: 1435)
-    #expect(e.topBar.inlineCount == EditorToolbar.maxInline && e.topBar.readoutLevel == 0)
-    #expect(e.topBar.overflowCount == EditorToolbar.entries.count - EditorToolbar.maxInline)
+    e.topBar.fit(width: 1435)                   // wide: more tools join the bar
+    #expect(e.topBar.inlineCount > EditorToolbar.maxInline && e.topBar.readoutLevel == 0)
+    #expect(e.topBar.overflowCount == EditorToolbar.entries.count - e.topBar.inlineCount)
     e.topBar.fit(width: 859)                    // hugging Shottr's reference capture: still everything
     #expect(e.topBar.inlineCount == EditorToolbar.maxInline && e.topBar.readoutLevel == 0)
     e.topBar.fit(width: 640)                   // colour gone, size and zoom kept, some tools
@@ -217,7 +218,7 @@ private func layout(_ px: (Int, Int), scale: CGFloat = 2, on visible: CGRect = m
     e.currentTool = .arrow                      // back to an inline tool: "…" again
     #expect(more().icon == .more && !more().showsChevron)
     e.currentTool = .magnifier
-    e.topBar.fit(width: 1435)                   // re-fitting keeps showing it
+    e.topBar.fit(width: 940)                    // re-fitting keeps showing it
     #expect(more().icon == .magnifier && more().showsChevron)
 }
 
@@ -297,8 +298,8 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
         if bar.collapsed, collapsesBelow == nil { collapsesBelow = width + 1 }
         if collapsesBelow != nil { #expect(bar.collapsed, "\(width)") }
     }
-    #expect(collapsesBelow.map { $0 > 650 && $0 < 859 } == true, "\(String(describing: collapsesBelow))")
-    bar.fit(width: 600)                        // between 560 and 650: three rows, the picker
+    #expect(collapsesBelow.map { $0 > 610 && $0 < 859 } == true, "\(String(describing: collapsesBelow))")
+    bar.fit(width: 600)                        // below that: three rows, the picker
     #expect(bar.rows == 3 && bar.collapsed && !bar.sliderPicker.isHidden && !bar.padding.isHidden && bar.inner.isHidden)
     #expect(!bar.valueLabels[0].isHidden && bar.valueLabels[4].isHidden)   // the picked slider's value only
     bar.fit(width: OptionsPanel.contentRoom(canvasWidth: e.window!.minSize.width))    // the narrowest window: three rows
@@ -533,11 +534,11 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
     #expect(e.currentTool == .arrow && e.topBar.tools.selectedIndex == 1)
     e.topBar.tools.press(at: e.topBar.inlineCount)   // "…" opens the menu; the selection stays on the tool
     #expect(e.currentTool == .arrow && e.topBar.tools.selectedIndex == 1)
-    e.topBar.fit(width: 1435)
+    e.topBar.fit(width: 880)
     e.currentTool = .blur                       // the last inline tool
     #expect(e.topBar.tools.selectedIndex == EditorToolbar.entries.firstIndex(of: .tool(.blur)))
     #expect(e.topBar.tools.selectedIndex == EditorToolbar.maxInline - 1)
-    e.currentTool = .counter                    // always in the overflow
+    e.currentTool = .counter                    // in the overflow at this width
     #expect(e.topBar.tools.selectedIndex == e.topBar.inlineCount)
 }
 

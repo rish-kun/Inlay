@@ -67,7 +67,11 @@ private func backdrop(_ fill: Backdrop.Fill = .solid(RGBAColor(r: 0, g: 0, b: 1,
 }
 
 @Test func presetsAndDefault() {
-    #expect(Backdrop.presets.count == 12)
+    // Twelve gradients, six colours and the desktop picture; the default is the first gradient.
+    #expect(Backdrop.gradientPresets.count == 12 && Backdrop.solidPresets.count == 6 && Backdrop.presets.count == 19)
+    #expect(Set(Backdrop.presets.map { "\($0)" }).count == Backdrop.presets.count)
+    #expect(Backdrop.default.fill == Backdrop.gradientPresets[0] && !Backdrop.default.autoBalance)
+    #expect(Backdrop.Aspect.allCases.prefix(6).map(\.title) == ["Auto", "1:1", "4:3", "16:9", "3:2", "9:16 (Story)"])
     #expect(Backdrop.default.padding == 48 && Backdrop.default.innerRadius == 10 && Backdrop.default.aspect == .free)
 }
 
@@ -97,4 +101,59 @@ private func backdrop(_ fill: Backdrop.Fill = .solid(RGBAColor(r: 0, g: 0, b: 1,
     #expect(PixelReader.color(out, at: CGPoint(x: 109, y: 69)) == RGBA8(r: 0, g: 0, b: 255, a: 255))
     #expect(PixelReader.color(out, at: CGPoint(x: 22, y: 22)) == RGBA8(r: 255, g: 0, b: 0, a: 255))
     #expect(PixelReader.color(out, at: CGPoint(x: 60, y: 10)) == RGBA8(r: 255, g: 0, b: 0, a: 255))     // straight edge untouched
+}
+
+// Round 15: CleanShot-style backgrounds.
+
+@Test func autoBalancePadsTheSideWithLessMarginSoTheContentIsCentred() {
+    // 200×100 content with 40 px of plain margin on the left and none on the right, 10 on top.
+    let balance = Backdrop.Balance(top: 10, left: 40, bottom: 0, right: 0)
+    var b = backdrop(padding: 20)
+    let plain = BackdropRenderer.layout(contentSize: CGSize(width: 200, height: 100), backdrop: b, scale: 1, balance: balance)
+    #expect(plain.canvas == CGSize(width: 240, height: 140))   // off: the measured margins change nothing
+    b.autoBalance = true
+    let l = BackdropRenderer.layout(contentSize: CGSize(width: 200, height: 100), backdrop: b, scale: 1, balance: balance)
+    // The right and bottom get the difference: the content (x 40…200, y 10…100) sits in the middle.
+    #expect(l.canvas == CGSize(width: 280, height: 150) && l.content.origin == CGPoint(x: 20, y: 20))
+    let contentMid = CGPoint(x: l.content.minX + (40 + 200) / 2, y: l.content.minY + (10 + 100) / 2)
+    #expect(contentMid == CGPoint(x: l.canvas.width / 2, y: l.canvas.height / 2))
+    // With an aspect the padded block is centred in the grown canvas.
+    b.aspect = .square
+    let sq = BackdropRenderer.layout(contentSize: CGSize(width: 200, height: 100), backdrop: b, scale: 1, balance: balance)
+    #expect(sq.canvas == CGSize(width: 280, height: 280) && sq.content.origin == CGPoint(x: 20, y: 85))
+}
+
+@Test func contentMarginsMeasureThePlainEdges() {
+    // A dark 40×20 block on white, 10 px from the left and top of a 100×50 image.
+    let w = 100, h = 50
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    ctx.setFillColor(CGColor(gray: 0.1, alpha: 1)); ctx.fill(CGRect(x: 10, y: h - 10 - 20, width: 40, height: 20))   // y-up
+    let m = ContentMargins.measure(ctx.makeImage()!, in: CGRect(x: 0, y: 0, width: w, height: h))
+    #expect(m == ContentMargins(top: 10, left: 10, bottom: 20, right: 50))
+    // One colour throughout: nothing to balance.
+    #expect(ContentMargins.measure(TestImages.solid(width: 80, height: 60, rgba: (9, 9, 9, 255)), in: CGRect(x: 0, y: 0, width: 80, height: 60)) == .zero)
+}
+
+@Test func backdropsKeptBeforeRound15DecodeAndNewFillsRoundTrip() throws {
+    // A backdrop as Settings and capture history kept it before Auto-balance and image fills.
+    let old = #"{"fill":{"gradient":{"_0":"diagonal","_1":{"r":1,"g":0,"b":0,"a":1},"_2":{"r":0,"g":0,"b":1,"a":1}}},"#
+        + #""padding":48,"shadow":0.5,"inset":0,"outerRadius":0,"innerRadius":10,"aspect":"free"}"#
+    let b = try JSONDecoder().decode(Backdrop.self, from: Data(old.utf8))
+    #expect(b.padding == 48 && b.aspect == .free && !b.autoBalance)
+    var image = b
+    image.fill = .image(path: "/tmp/backdrop.png")
+    image.autoBalance = true
+    image.aspect = .sixteenNine
+    #expect(try JSONDecoder().decode(Backdrop.self, from: JSONEncoder().encode(image)) == image)
+}
+
+@Test func anImageFillExportsThePictureScaledToFill() {
+    var d = EditorDocument(imageSize: CGSize(width: 40, height: 20))
+    d.apply(.backdrop(old: nil, new: backdrop(.image(path: "/nonexistent.png"), padding: 10)))
+    let picture = TestImages.solid(width: 8, height: 8, rgba: (0, 200, 0, 255))
+    let out = Exporter.render(base: TestImages.solid(width: 40, height: 20, rgba: (255, 255, 255, 255)), document: d, scale: 1,
+                              assets: ImageAssets(), wallpaper: picture)!
+    #expect(PixelReader.color(out, at: CGPoint(x: 2, y: 2)) == RGBA8(r: 0, g: 200, b: 0, a: 255))
 }

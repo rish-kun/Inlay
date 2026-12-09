@@ -18,11 +18,18 @@ public struct BackdropLayout: Equatable, Sendable {
 
 /// Backdrop geometry and drawing, shared by export and (geometry) the canvas.
 public enum BackdropRenderer {
-    /// Padding and inset are points × `scale`; the aspect then grows the shorter side.
-    public static func layout(contentSize: CGSize, backdrop b: Backdrop, scale: CGFloat) -> BackdropLayout {
+    /// Padding and inset are points × `scale`; with Auto-balance, the sides with less plain margin
+    /// in the screenshot (`balance`, image pixels) get the difference as extra padding, up to a
+    /// third of the content; the aspect then grows the shorter side, the padded content centred.
+    public static func layout(contentSize: CGSize, backdrop b: Backdrop, scale: CGFloat, balance: Backdrop.Balance = .zero) -> BackdropLayout {
         let inset = (b.inset * scale).rounded(), pad = (b.padding * scale).rounded()
         let content = CGSize(width: contentSize.width + 2 * inset, height: contentSize.height + 2 * inset)
-        var canvas = CGSize(width: content.width + 2 * pad, height: content.height + 2 * pad)
+        let e = b.autoBalance ? balance.extra : .zero
+        func capped(_ v: CGFloat, _ length: CGFloat) -> CGFloat { min(v, length / 3).rounded() }
+        let left = capped(e.left, contentSize.width), right = capped(e.right, contentSize.width)
+        let top = capped(e.top, contentSize.height), bottom = capped(e.bottom, contentSize.height)
+        let block = CGSize(width: content.width + 2 * pad + left + right, height: content.height + 2 * pad + top + bottom)
+        var canvas = block
         if let ratio = b.aspect.ratio {
             if canvas.width / canvas.height < ratio {
                 canvas.width = (canvas.height * ratio).rounded()
@@ -30,11 +37,13 @@ public enum BackdropRenderer {
                 canvas.height = (canvas.width / ratio).rounded()
             }
         }
-        let origin = CGPoint(x: ((canvas.width - content.width) / 2).rounded(.down), y: ((canvas.height - content.height) / 2).rounded(.down))
+        let origin = CGPoint(x: ((canvas.width - block.width) / 2).rounded(.down) + pad + left,
+                             y: ((canvas.height - block.height) / 2).rounded(.down) + pad + top)
         return BackdropLayout(canvas: canvas, content: CGRect(origin: origin, size: content))
     }
 
     /// Draws the background into a y-down context whose user space is the canvas in pixels.
+    /// `wallpaper` is the picture a wallpaper or image fill shows, prepared (nil: not loaded).
     public static func drawFill(_ b: Backdrop, layout: BackdropLayout, scale: CGFloat, wallpaper: CGImage?, in ctx: CGContext) {
         let canvas = CGRect(origin: .zero, size: layout.canvas)
         switch b.fill {
@@ -56,7 +65,7 @@ public enum BackdropRenderer {
         case .mesh(let colors):
             ctx.interpolationQuality = .high
             AnnotationRenderer.drawUpright(meshImage(colors), in: canvas, ctx: ctx)
-        case .wallpaper:
+        case .wallpaper, .image:
             if let wallpaper {
                 ctx.interpolationQuality = .high
                 AnnotationRenderer.drawUpright(wallpaper, in: aspectFill(CGSize(width: wallpaper.width, height: wallpaper.height), in: canvas), ctx: ctx)

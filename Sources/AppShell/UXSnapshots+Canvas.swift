@@ -84,4 +84,83 @@ extension AppDelegate {
         return bytes(a) == bytes(b)
     }
 }
+/// Round 15 (lane e) of `make uxshots`: the premium editor. The toolbar at 700 pt, at the user's
+/// 995 pt (more than nine tools, every readout) and very wide (every tool, no "…"); a capture
+/// drawn on past its left and bottom edges (the window re-fits around the grown canvas, the image
+/// where it was on screen), dark and light; a Backdrop with a mesh preset, 16:9 and Balance, with
+/// its presets grid open, dark and light; the text, arrow and filled-shape styles with a curved
+/// arrow selected (its control handle); and the zoom pill after ⌘+.
+extension AppDelegate {
+    static let round15 = [("r15-toolbar-700", 1686, 970), ("r15-toolbar-995", 1686, 970), ("r15-toolbar-wide", 1686, 970),
+                          ("r15-extended-fit", 1200, 700), ("light-r15-extended-fit", 1200, 700),
+                          ("dark-r15-backdrop", 1200, 700), ("light-r15-backdrop", 1200, 700),
+                          ("r15-styles", 1686, 970), ("light-r15-styles", 1686, 970), ("r15-zoom-hud", 1200, 700)]
+    static let round15Exports: Set<String> = ["r15-extended-fit", "dark-r15-backdrop", "r15-styles"]
+
+    /// Sets up case `name` in `editor`; returns what the report notes about it. `write` takes extra pictures.
+    static func snapRound15(_ name: String, _ editor: EditorWindowController, write: (CGImage, String) -> Void) async -> String {
+        try? await Task.sleep(for: .milliseconds(150))
+        guard let win = editor.window else { return "" }
+        let visible = win.screen?.visibleFrame ?? win.frame
+        func setWidth(_ w: CGFloat) {
+            let width = min(w, visible.width)
+            win.setFrame(CGRect(x: max(visible.minX, win.frame.midX - width / 2), y: win.frame.minY, width: width, height: win.frame.height), display: true)
+        }
+        switch name {
+        case "r15-toolbar-700": setWidth(700); editor.currentTool = .arrow
+        case "r15-toolbar-995": setWidth(995); editor.currentTool = .arrow
+        case "r15-toolbar-wide": setWidth(1880); editor.currentTool = .counter
+        case "r15-extended-fit", "light-r15-extended-fit":
+            let frame = win.frame, before = editor.imageOnScreenForSelfTest
+            editor.dragForSelfTest(tool: .rectangle, from: CGPoint(x: -260, y: 120), to: CGPoint(x: 380, y: 420))
+            editor.dragForSelfTest(tool: .arrow, from: CGPoint(x: 600, y: 500), to: CGPoint(x: 300, y: 940))
+            try? await Task.sleep(for: .milliseconds(400))
+            editor.currentTool = .crop
+            return " frame-before=\(frame) after=\(win.frame) image-on-screen-before=\(before.map { "\($0)" } ?? "-") "
+                + "after=\(editor.imageOnScreenForSelfTest.map { "\($0)" } ?? "-") canvas=\(editor.editorDocument.canvasRect)"
+        case "dark-r15-backdrop", "light-r15-backdrop":
+            editor.currentTool = .backdrop
+            var b = editor.editorDocument.backdrop ?? .default
+            b.fill = Backdrop.gradientPresets[2]
+            b.aspect = .sixteenNine
+            b.autoBalance = true
+            editor.apply(.backdrop(old: editor.editorDocument.backdrop, new: b))
+            try? await Task.sleep(for: .milliseconds(400))
+            if let grid = editor.openBackdropPresetsForSelfTest() {
+                try? await Task.sleep(for: .milliseconds(300))
+                if let view = grid.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    if let img = rep.cgImage { write(img, "editor-\(name)-presets.png") }
+                }
+                return " presets=\(grid.frame) window=\(win.frame)"
+            }
+            return " presets=none"
+        case "r15-styles", "light-r15-styles":
+            func style(_ color: Int, step: Int = 2, fill: FillMode = .none, arrow: ArrowKind = .straight, text: TextStyle = .plain) -> AnnotationStyle {
+                AnnotationStyle(color: RGBAColor.palette[color], sizeStep: step, line: .solid, fill: fill, arrow: arrow, text: text)
+            }
+            func add(_ shape: Shape, _ s: AnnotationStyle) -> Annotation {
+                let a = Annotation(id: UUID(), shape: shape, style: s)
+                editor.apply(.add(a))
+                return a
+            }
+            _ = add(.text(origin: CGPoint(x: 440, y: 150), string: "Plain text"), style(0, step: 3))
+            _ = add(.text(origin: CGPoint(x: 440, y: 260), string: "Outlined"), style(1, step: 3, text: .outline))
+            _ = add(.text(origin: CGPoint(x: 440, y: 370), string: "On a pill"), style(0, step: 3, text: .background))
+            _ = add(.arrow(from: CGPoint(x: 1000, y: 200), to: CGPoint(x: 1300, y: 160)), style(0, step: 3))
+            let curved = add(.arrow(from: CGPoint(x: 1000, y: 420), to: CGPoint(x: 1400, y: 330), control: CGPoint(x: 1180, y: 520)),
+                             style(2, step: 3, arrow: .curved))
+            _ = add(.arrow(from: CGPoint(x: 1000, y: 600), to: CGPoint(x: 1400, y: 600)), style(3, step: 3, arrow: .double))
+            _ = add(.rect(CGRect(x: 440, y: 520, width: 320, height: 160)), style(0, fill: .translucent))
+            _ = add(.oval(CGRect(x: 440, y: 730, width: 320, height: 160)), style(2, fill: .opaque))
+            editor.currentTool = .arrow
+            editor.selectForSelfTest(curved)
+        case "r15-zoom-hud":
+            editor.currentTool = .crop
+            editor.zoomInForSelfTest(hold: 3)
+        default: break
+        }
+        return ""
+    }
+}
 #endif

@@ -71,7 +71,7 @@ public struct EditorPreferences: Sendable {
 /// Shottr-style editor: toolbar on top, canvas, the tool's options floating over the canvas's top right.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
-    public private(set) var editorDocument: EditorDocument
+    public internal(set) var editorDocument: EditorDocument
     public var currentTool: Tool = .crop { didSet { toolChanged() } }
     /// The style for new annotations; changing it restyles the selected annotation.
     public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
@@ -103,10 +103,33 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     static var toolHintsShown: Set<Tool> = []
     /// The top reserve to set once the gesture in progress ends (it never changes during one).
     private var pendingTopReserve: CGFloat?
-    /// The user sized the window by hand: a backdrop going on or off doesn't change its height.
-    private var userResized = false
-    var wallpaperLoading = false
-    var wallpaperUnavailable = false
+    /// The user sized the window by hand: it no longer follows the document's size (a canvas
+    /// growing or shrinking, a crop, a backdrop) until View ▸ Fit or 100% (⌘1, ⌘0).
+    var userResized = false
+    /// The user zoomed (⌘+, ⌘−, a pinch): a re-fitted window keeps their zoom.
+    var userZoomed = false
+    /// The canvas size (points at 100%) the window was last fitted to; the document's size
+    /// changing from it re-fits the window (`fitWindowToDocument`).
+    var fittedCanvasSize = CGSize.zero
+    /// While a re-fit animates: where on screen the canvas's top-left corner stays.
+    var fitAnchor: CGPoint?
+    /// Where image pixel (0, 0) was on screen when the change under way began (a drag, text, an
+    /// edit): the re-fit puts it back there, though the canvas, outgrowing the window mid-drag,
+    /// had to shift.
+    var imageAnchor: CGPoint?
+    /// Counts re-fits, so an animation's end that a newer re-fit overtook does nothing.
+    var fitGeneration = 0
+    /// A re-fit's frame animation is under way.
+    var fitInFlight = false
+    /// The pill over the canvas, once built (`EditorWindowController+HUD`).
+    var builtHUD: CanvasHUD?
+    /// The picture fill (`EditorWindowController+Backdrop`) the canvas has loaded, and the one loading.
+    var pictureShown: String?
+    var pictureLoading: String?
+    /// Pictures that couldn't be read: not tried again.
+    var picturesUnavailable: Set<String> = []
+    /// What Auto-balance's margins were last measured from.
+    var balanceKey: BalanceKey?
     let topBar = EditorToolbar()
     var hoverColor: RGBA8?
     /// The last image point under the pointer (for Shift-Tab's darkest-colour pick).
@@ -120,6 +143,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var rulerInPoints = false
     let rulerID = UUID()
     private var gesture: ToolController?
+    /// A drag is under way.
+    var hasGesture: Bool { gesture != nil }
     var selectedID: UUID?
     var pendingCrop: CGRect?
     private var textEditor: TextEditingController?
@@ -268,6 +293,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         b.onChange = { [weak self] backdrop, final in self?.backdropEdited(backdrop, final: final) }
         b.onRemove = { [weak self] in self?.removeBackdrop() }
         b.onHeightChange = { [weak self] in self?.placeOptionsPanel() }
+        b.onChooseImage = { [weak self] in self?.chooseBackdropImage() }
         if let backdrop = editorDocument.backdrop { b.configure(backdrop) }
         builtBackdropBar = b
         return b
@@ -292,12 +318,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    private var clipView: CenteringClipView? { scrollView.contentView as? CenteringClipView }
+    var clipView: CenteringClipView? { scrollView.contentView as? CenteringClipView }
 
     /// Pins the showing options panel to the canvas's top right, laid out for its width. Only the
     /// Backdrop's (open) panel keeps the image below it, when there is room: the drawing tools'
     /// float over the image, which so never moves when a shape is selected or the tool changes.
-    private func placeOptionsPanel() {
+    func placeOptionsPanel() {
         guard let p = builtOptionsPanel, !p.isHidden else { return }
         let canvas = scrollView.frame
         let backdrop = p.content === builtBackdropBar
@@ -314,6 +340,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// A gesture ended: the reserve it held back applies now.
     private func gestureEnded() {
+        imageAnchor = nil
         if let r = pendingTopReserve { setTopReserve(r) }
     }
 
@@ -359,7 +386,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         magnifyObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.userZoomed = true   // a pinch: a re-fitted window keeps it
                 self?.magnificationChanged()
+                self?.showZoomHUD()
             }
         }
     }
@@ -396,6 +425,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         topBar.fit(width: layout.frame.width)
         scrollView.magnification = layout.magnification
         magnificationChanged()
+        fittedCanvasSize = canvas.bounds.size
 
         Self.openCount += 1
         #if SNAPLINE_SELFTEST
@@ -422,6 +452,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public func windowDidResize(_ notification: Notification) {
         guard let window else { return }
         topBar.fit(width: window.frame.width)
+        // A re-fit under way keeps the canvas where it was on screen, frame by frame.
+        if fitAnchor != nil { pinCanvasToFitAnchor(); return }
         // The image kept its place while the canvas grew; with nothing past the crop any more, a
         // resize centres it again.
         if canvas.canvasRect == editorDocument.cropRect.integral { clipView?.releaseHold() }
@@ -429,6 +461,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// The user sized the window: it's theirs now, so a backdrop going on or off keeps its height.
     public func windowWillStartLiveResize(_ notification: Notification) {
+        // An animated re-fit counts as a live resize too; only the user's own sizing is theirs.
+        guard !fitInFlight else { return }
         userResized = true
     }
 
@@ -481,7 +515,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public var backdropRowsForSelfTest: Int { builtBackdropBar?.rows ?? 0 }
 
     /// Zooms as ⌘+ does, to `m`, for the UX snapshots.
-    public func zoomForSelfTest(_ m: CGFloat) { setZoom(m) }
+    public func zoomForSelfTest(_ m: CGFloat) { userZoomed = true; setZoom(m) }
 
     /// Presses the toolbar's "…" button, for the UX snapshots.
     public func pressToolOverflow() { topBar.tools.press(at: topBar.inlineCount) }
@@ -603,21 +637,27 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public func apply(_ op: EditOp) {
         if case .rotate(let clockwise) = op, !turnPixels(clockwise: clockwise) { return }
         editorDocument.apply(op)
-        documentChanged()
+        documentChanged(refit: !op.isRotate)
         if case .rotate = op { fitWindowToTurnedImage() }
     }
 
-    private func documentChanged() {
+    /// The document changed: the canvas, options and readouts follow, and the window re-fits to a
+    /// new size (`refit`; a turn re-fits about the window's centre instead).
+    private func documentChanged(refit: Bool = true) {
+        if imageAnchor == nil { imageAnchor = imageOriginOnScreen() }
+        defer { imageAnchor = nil }
+        refreshBackdropBalance()
         keepingImagePlace { canvas.sync(with: editorDocument) }
         if let b = editorDocument.backdrop {
             builtBackdropBar?.configure(b)
-            loadWallpaperIfNeeded(for: b)
+            loadPictureIfNeeded(for: b)
         }
         updateOptionsBarVisibility()
         refreshPatches()
         if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
         refreshSelection()
         updateInfo()
+        if refit { fitWindowToDocument() }
     }
 
     /// Brings back a document kept with a capture (Restore Previous Capture), with the images
@@ -724,6 +764,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 let g = ToolController(tool: currentTool, style: style(for: currentTool))
                 _ = g.mouseDown(p, shift: shift, hit: sel, handle: (sel, h))
                 gesture = g
+                imageAnchor = imageOriginOnScreen()
                 return
             }
             select(hit)
@@ -733,18 +774,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             // ⌥-dragging an annotation drags out a copy of it.
             _ = g.mouseDown(p, shift: shift, hit: hit, duplicate: option)
             gesture = g
+            imageAnchor = imageOriginOnScreen()
         case .dragged(let p, let shift, let time):
             guard let g = gesture else { return }
             switch g.mouseDragged(p, shift: shift, time: time) {
             case .preview(let a):
                 canvas.setPreview(a)
                 keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
+                showCanvasSizeHUD(canvas.canvasRect)
                 if a.shape.isSpotlight { canvas.setSpotlights(editorDocument.annotations + [a], darkness: editorDocument.spotlightDarkness) }
             case .moving(let a):
                 // Moved, it counts whole again (a crop no longer cuts it once dropped).
                 canvas.layer(for: a.id)?.update(a)
                 canvas.layer(for: a.id)?.setClip(nil)
                 keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: a)) }
+                showCanvasSizeHUD(canvas.canvasRect)
                 if a.shape.isSpotlight {
                     canvas.setSpotlights(editorDocument.annotations.map { $0.id == a.id ? a : $0 }, darkness: editorDocument.spotlightDarkness)
                 }
@@ -916,11 +960,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                            mode: preferences.contrastMode)
     }
 
+    /// Crops to the pending selection: the window re-fits to what's left (a window the user sized
+    /// zooms to show it instead).
     func commitCrop() {
         guard let r = pendingCrop else { return }
         setPendingCrop(nil)
         if r != editorDocument.cropRect { apply(.crop(old: editorDocument.cropRect, new: r)) }
-        zoomToFit(nil)
+        if !autoFits { zoomToFit(nil) }
     }
 
     private func beginText(at origin: CGPoint, existing: Annotation?) {
@@ -931,6 +977,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             guard let self else { return }
             textEditor = nil
             if let op { apply(op) } else { keepingImagePlace { canvas.sync(with: editorDocument) } }
+            imageAnchor = nil
             window?.makeFirstResponder(canvas)
         }
         // Typed past the image, the canvas grows to the text as it's typed, so it shows.
@@ -939,6 +986,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             keepingImagePlace { canvas.setCanvasRect(editorDocument.canvasRect(including: live, reaching: box)) }
         }
         textEditor = editor
+        imageAnchor = imageOriginOnScreen()
         editor.refit()
     }
 
@@ -970,7 +1018,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                        size: editorDocument.outputSize, zoom: scrollView.magnification)
     }
 
-    private func magnificationChanged() {
+    func magnificationChanged() {
         canvas.setMagnification(scrollView.magnification, backingScale: window?.backingScaleFactor ?? 2)
         updateInfo()
         placeOptionsPanel()   // the image's height on screen decides whether the panel folds itself
@@ -1035,7 +1083,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         cancelGesture()
         if case .rotate(let clockwise)? = editorDocument.nextUndo, !turnPixels(clockwise: !clockwise) { return }
         let op = editorDocument.undo()
-        documentChanged()
+        documentChanged(refit: op?.isRotate != true)
         if case .rotate? = op { fitWindowToTurnedImage() }
     }
 
@@ -1044,7 +1092,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         cancelGesture()
         if case .rotate(let clockwise)? = editorDocument.nextRedo, !turnPixels(clockwise: clockwise) { return }
         let op = editorDocument.redo()
-        documentChanged()
+        documentChanged(refit: op?.isRotate != true)
         if case .rotate? = op { fitWindowToTurnedImage() }
     }
 
@@ -1053,6 +1101,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func cancelGesture() {
         guard gesture != nil else { return }
         gesture = nil
+        imageAnchor = nil
         defer { gestureEnded() }
         canvas.setPreview(nil)
         canvas.setCropOverlay(pendingCrop)
@@ -1095,14 +1144,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func fitWindowToTurnedImage() {
         updateRuler()
         guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
-        let visible = window.screen?.visibleFrame ?? window.frame
-        let minSize = CGSize(width: max(window.minSize.width, topBar.compactWidth), height: window.minSize.height)
-        let layout = EditorWindowSizing.layout(imageSize: canvas.bounds.size, chromeHeight: SLTheme.titleBarHeight,
-                                               visibleFrame: visible, minSize: minSize,
-                                               center: CGPoint(x: window.frame.midX, y: window.frame.midY))
         userResized = false
-        window.setFrame(layout.frame, display: true)
-        setZoom(layout.magnification)
+        userZoomed = false
+        fitWindowToDocument(anchored: false)
     }
 
     /// Image ▸ Resize ▸ n%: the export's scale (undoable). The menu item's tag is the percent.
@@ -1154,9 +1198,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         clipView.hold(at: CGPoint(x: origin.x + after.x - before.x, y: origin.y + after.y - before.y))
     }
 
-    @objc func zoomIn(_ sender: Any?) { setZoom(scrollView.magnification * 1.25) }
-    @objc func zoomOut(_ sender: Any?) { setZoom(scrollView.magnification / 1.25) }
-    @objc func zoomToActualSize(_ sender: Any?) { setZoom(1) }
+    @objc func zoomIn(_ sender: Any?) { userZoomed = true; setZoom(scrollView.magnification * 1.25); showZoomHUD() }
+    @objc func zoomOut(_ sender: Any?) { userZoomed = true; setZoom(scrollView.magnification / 1.25); showZoomHUD() }
+    /// View ▸ 100% (⌘0): also hands the window back to the document, to re-fit as it changes.
+    @objc func zoomToActualSize(_ sender: Any?) {
+        resumeAutoFit()
+        setZoom(1)
+        showZoomHUD()
+    }
 
     /// Zooms to show the whole image at up to 100% in the window's width and as tall as the
     /// screen allows (the window's height, if the user sized it), then fits the window's height
@@ -1164,6 +1213,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// going on or off. The image is fitted below the options showing then (the Backdrop tool's).
     func showWholeImage() {
         guard let window else { return }
+        // A window following the document was re-fitted as the backdrop went on or off.
+        if autoFits { return }
         window.contentView?.layoutSubtreeIfNeeded()
         let visible = window.screen?.visibleFrame ?? window.frame
         let maxHeight = visible.height - 2 * EditorWindowSizing.screenInset
@@ -1178,11 +1229,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                         display: true)
     }
 
+    /// View ▸ Fit (⌘1): also hands the window back to the document, to re-fit as it changes.
     @objc func zoomToFit(_ sender: Any?) {
+        if sender != nil { resumeAutoFit() }
         // Measured after layout. The image keeps the canvas margin on every side, as when the editor opened.
         window?.contentView?.layoutSubtreeIfNeeded()
         let m = 2 * EditorWindowSizing.margin, visible = scrollView.contentSize, img = canvas.bounds.size
         setZoom(min((visible.width - m) / img.width, (visible.height - m) / img.height))
+        if sender != nil { showZoomHUD() }
     }
 
     /// Fits the given image-pixel rect (selection or pending crop); no-op without one.
@@ -1201,7 +1255,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         selected.map { AnnotationGeometry.bounds($0, scale: scale) } ?? pendingCrop
     }
 
-    private func setZoom(_ m: CGFloat) {
+    func setZoom(_ m: CGFloat) {
         clipView?.holdsPlacement = false
         let clamped = min(max(m, scrollView.minMagnification), scrollView.maxMagnification)
         scrollView.setMagnification(clamped, centeredAt: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))

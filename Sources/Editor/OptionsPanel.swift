@@ -31,7 +31,7 @@ final class OptionsPanel: NSView {
     nonisolated static let buttonSide: CGFloat = 22
     /// Between the "‹" and the options.
     nonisolated static let buttonGap: CGFloat = 4
-    nonisolated static let cornerRadius: CGFloat = 8
+    nonisolated static let cornerRadius: CGFloat = 10
     /// The folded tab's padding around its button (a 28 pt square, as tall as the options' panel).
     nonisolated static let tabPadding: CGFloat = 3
     /// The least image a canvas keeps visible under the open panel; with less, it folds.
@@ -67,11 +67,8 @@ final class OptionsPanel: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        layer?.cornerRadius = Self.cornerRadius
-        layer?.cornerCurve = .continuous
         layer?.masksToBounds = false
-        layer?.shadowRadius = 6
-        layer?.shadowOffset = CGSize(width: 0, height: -2)
+        addSubview(surfaceView)
         collapseButton.onPress = { [weak self] in self?.toggleFromUser() }
         expandButton.onPress = { [weak self] in self?.toggleFromUser() }
         for b in [collapseButton, expandButton] { addSubview(b) }
@@ -150,8 +147,27 @@ final class OptionsPanel: NSView {
         content.isHidden = collapsed
         contentFrame = CGRect(x: Self.leadingPadding + Self.buttonSide + Self.buttonGap, y: padding, width: used.width, height: used.height)
         let f = Self.frame(size: collapsed ? Self.size(content: used, collapsed: true) : open, in: canvas).integral
-        if f != frame { frame = f }
+        if f != frame {
+            // A shown panel changing size (another tool's options, folding) morphs into its new shape.
+            if !isHidden, window != nil, frame.width > 0, morphFrom == nil { morphFrom = frame }
+            frame = f
+        }
         needsLayout = true
+    }
+
+    /// The panel's frame before a change of size, for the surface's morph.
+    private var morphFrom: CGRect?
+    /// The surface behind the controls: the toast's.
+    let surfaceView = PanelSurfaceView()
+
+    /// Shown again (a tool with options picked): the panel fades in, rising a little.
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        guard window != nil, let layer else { return }
+        SLFloatingSurface.animate(layer, "opacity", from: 0, SLFloatingSurface.fadeInDuration)
+        if !SLFloatingSurface.reduceMotion() {
+            SLFloatingSurface.animate(layer, "transform", from: CATransform3DMakeTranslation(0, 6, 0), SLFloatingSurface.appearDuration)
+        }
     }
 
     override func layout() {
@@ -164,7 +180,10 @@ final class OptionsPanel: NSView {
         collapseButton.frame = CGRect(x: Self.leadingPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
         expandButton.frame = CGRect(x: Self.tabPadding, y: y, width: Self.buttonSide, height: Self.buttonSide)
         if !collapsed { content?.frame = contentFrame }
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
+        surfaceView.frame = bounds
+        let from = morphFrom.map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+        morphFrom = nil
+        surfaceView.place(bounds, morphingFrom: SLFloatingSurface.reduceMotion() ? nil : from)
         ring.frame = bounds
         showKeyStop()
     }
@@ -319,11 +338,7 @@ final class OptionsPanel: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        layer?.backgroundColor = SLTheme.cgColor(SLTheme.toastBackground, in: self)
-        layer?.borderColor = SLTheme.cgColor(SLTheme.toastBorder, in: self)
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
-        layer?.shadowOpacity = dark ? 0.35 : 0.12
+        surfaceView.surface.applyColors(for: self)
     }
 
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
@@ -341,6 +356,37 @@ final class OptionsPanel: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 }
 
+/// The options panel's surface, the toast's (`SLFloatingSurface`): its fill, hairline and two
+/// shadows, behind the controls; it morphs with the panel's size. Clicks go to the panel.
+@MainActor
+final class PanelSurfaceView: NSView {
+    let surface = SLFloatingSurface(cornerRadius: OptionsPanel.cornerRadius)
+    private var placed = CGRect.null
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.addSublayer(surface.stage)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The surface filling `rect` (this view's bounds), changing shape from `old` when given.
+    func place(_ rect: CGRect, morphingFrom old: CGRect?) {
+        guard rect != placed else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surface.setFrame(rect, in: bounds, morphingFrom: placed.isNull ? nil : old)
+        CATransaction.commit()
+        placed = rect
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() { surface.applyColors(for: self) }
+    override func viewDidChangeEffectiveAppearance() { surface.applyColors(for: self) }
+}
+
 /// The focus ring over the stop with the keyboard; clicks pass through it. Around a control it
 /// sits just outside; on a segment it sits just inside, clear of the segments beside it.
 final class KeyRingView: NSView {
@@ -355,7 +401,7 @@ final class KeyRingView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let path = path
         path.lineWidth = 2.5
-        NSColor.keyboardFocusIndicatorColor.setStroke()
+        SLTheme.focusRing.setStroke()
         path.stroke()
     }
 }

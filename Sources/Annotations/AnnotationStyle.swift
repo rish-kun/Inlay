@@ -71,6 +71,22 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
         self.text = text
     }
 
+    private enum CodingKeys: String, CodingKey { case color, sizeStep, line, fill, arrow, text, spotlightOval, conceal }
+
+    /// Styles kept before arrow kinds, text styles, spotlight shapes or blur modes existed (capture
+    /// history, copied annotations) decode with those at their defaults.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        color = try c.decode(RGBAColor.self, forKey: .color)
+        sizeStep = try c.decode(Int.self, forKey: .sizeStep)
+        line = try c.decodeIfPresent(LineStyle.self, forKey: .line) ?? .solid
+        fill = try c.decodeIfPresent(FillMode.self, forKey: .fill) ?? .none
+        arrow = try c.decodeIfPresent(ArrowKind.self, forKey: .arrow) ?? .straight
+        text = try c.decodeIfPresent(TextStyle.self, forKey: .text) ?? .plain
+        spotlightOval = try c.decodeIfPresent(Bool.self, forKey: .spotlightOval) ?? false
+        conceal = try c.decodeIfPresent(ConcealMode.self, forKey: .conceal) ?? .blur
+    }
+
     /// Whether rect/oval interiors are painted.
     public var fillsInterior: Bool { fill == .translucent || fill == .opaque }
 

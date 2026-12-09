@@ -2,14 +2,16 @@ import AppKit
 import Annotations
 import SnaplineUI
 
-/// The Backdrop tool's options in the floating options panel (Shottr's backdrop view): fill
-/// presets, gradient type, randomize, reverse and remove, then padding, shadow, inset and the two
-/// corner radii, and the aspect. Slider drags preview live; a release commits.
+/// The Backdrop tool's options in the floating options panel (Shottr's backdrop view, with
+/// CleanShot's backgrounds): the fill well (its presets, solid colours, the desktop picture or an
+/// image file, in a small grid that pops up from it), gradient type, randomize and reverse; the
+/// aspect (Auto, 1:1, 4:3, 16:9 …) and Balance; Remove; then padding, shadow, inset and the two
+/// corner radii. Slider drags preview live; a release commits.
 ///
 /// The groups flow left to right and wrap onto further rows in a narrow window (the panel grows
-/// a row at a time): the fill controls first, then, from a row of their own, the five labelled
-/// sliders, each with its value, in columns (every row's sliders and values line up), and the
-/// aspect. Only where that would take more than `maxRows` rows do the sliders collapse into a
+/// a row at a time): the fill, aspect and remove groups first, then, from a row of their own, the
+/// five labelled sliders, each with its value, in columns (every row's sliders and values line
+/// up). Only where that would take more than `maxRows` rows do the sliders collapse into a
 /// dropdown that picks which one the single visible slider sets. Nothing is ever clipped.
 @MainActor
 final class BackdropBar: NSView, OptionsPanelContent {
@@ -41,9 +43,16 @@ final class BackdropBar: NSView, OptionsPanelContent {
     /// The options took a different number of rows or width: a different slider picked.
     var onHeightChange: (() -> Void)?
     var onRemove: (() -> Void)?
+    /// Image File…: the editor asks for a picture and sets it as the fill.
+    var onChooseImage: (() -> Void)?
 
     private(set) var backdrop = Backdrop.default
-    let swatches: [BackdropSwatch] = Backdrop.presets.map { BackdropSwatch(fill: $0) }
+    /// The fill showing, which opens the presets grid.
+    let fillWell = BackdropFillWell()
+    let presets = SLPopover()
+    /// The open presets grid, if any.
+    private(set) weak var presetGrid: BackdropPresetGrid?
+    let balance = SLCheckbox(title: "Balance")
     static let kinds = ["Vertical", "Diagonal", "Radial", "Mesh"]
     let kind = SLDropdown(options: BackdropBar.kinds)
     let randomize = SLIconButton(icon: .randomize, toolTip: "Random colours")
@@ -89,13 +98,13 @@ final class BackdropBar: NSView, OptionsPanelContent {
             v.color = SLTheme.label
             v.alignment = .left
         }
-        for (i, s) in swatches.enumerated() {
-            s.onPress = { [weak self] in
-                guard let self else { return }
-                var b = backdrop
-                b.fill = Backdrop.presets[i]
-                commit(b)
-            }
+        fillWell.onPress = { [weak self] in self?.togglePresets() }
+        balance.toolTip = "Auto-balance: pad so the screenshot sits in the middle"
+        balance.onChange = { [weak self] on in
+            guard let self else { return }
+            var b = backdrop
+            b.autoBalance = on
+            commit(b)
         }
         kind.onChange = { [weak self] i in self?.setKind(i) }
         randomize.onPress = { [weak self] in self?.randomizeColors() }
@@ -121,8 +130,8 @@ final class BackdropBar: NSView, OptionsPanelContent {
         sliderPicker.onChange = { [weak self] _ in self?.refit() }
         for (s, title) in zip(sliders, Self.sliderTitles) { s.toolTip = title }
 
-        let controls: [NSView] = swatches + [kind, randomize, reverse, remove]
-            + sliders.indices.flatMap { [sliderLabels[$0], sliders[$0], valueLabels[$0]] as [NSView] } + [sliderPicker, aspectLabel, aspect]
+        let controls: [NSView] = [fillWell, kind, randomize, reverse, remove]
+            + sliders.indices.flatMap { [sliderLabels[$0], sliders[$0], valueLabels[$0]] as [NSView] } + [sliderPicker, aspectLabel, aspect, balance]
         controls.forEach(addSubview)
         configure(backdrop)
     }
@@ -153,18 +162,20 @@ final class BackdropBar: NSView, OptionsPanelContent {
         i == 1 ? "\(Int((v * 100).rounded()))%" : "\(Int(v.rounded()))"
     }
 
-    /// The fill controls, which flow from the first row.
-    private var fillGroups: [Group] {
-        [Group(swatches, gap: 6), Group([kind, randomize, reverse], gaps: [12, 6]), Group([remove], gap: 0)]
+    /// The fill, aspect and remove controls, which flow from the first row.
+    private func fillGroups(labelled: Bool) -> [Group] {
+        [Group([fillWell, kind, randomize, reverse], gaps: [10, 12, 6]), aspectGroup(labelled: labelled), Group([remove], gap: 0)]
     }
 
-    /// A collapsed bar's slider row: the picker, the picked slider and its value, then the aspect.
+    /// A collapsed bar's slider row: the picker, the picked slider and its value.
     private var collapsedGroups: [Group] {
         let picked = sliderPicker.selectedIndex
-        return [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap]), Group([aspect], gap: 0)]
+        return [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap])]
     }
 
-    private func aspectGroup(labelled: Bool) -> Group { labelled ? Group([aspectLabel, aspect], gap: Self.labelGap) : Group([aspect], gap: 0) }
+    private func aspectGroup(labelled: Bool) -> Group {
+        labelled ? Group([aspectLabel, aspect, balance], gaps: [Self.labelGap, 10]) : Group([aspect, balance], gap: 10)
+    }
 
     /// A view placed on a section's `row`, `x` from the inset.
     private typealias Item = (view: NSView, row: Int, x: CGFloat)
@@ -184,9 +195,8 @@ final class BackdropBar: NSView, OptionsPanelContent {
     }
 
     /// The five sliders in columns (`grid`), each label right-aligned to its slider so every
-    /// row's sliders and values line up, then the aspect: after the last row's sliders if it fits
-    /// there, else on a row of its own.
-    private func sliderGrid(labelsAspect: Bool, available: CGFloat) -> (items: [Item], rows: Int) {
+    /// row's sliders and values line up.
+    private func sliderGrid(available: CGFloat) -> (items: [Item], rows: Int) {
         let labelWidths = sliderLabels.map { width(of: $0) }
         let cell = Self.labelGap + sliderSlot + Self.valueGap + valueWidth
         let columns = Self.grid(labelWidths: labelWidths, cell: cell, spacing: Self.groupSpacing, available: available)
@@ -200,16 +210,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
             items.append((sliders[i], row, sliderX))
             items.append((valueLabels[i], row, sliderX + sliderSlot + Self.valueGap))
         }
-        var rows = (sliders.count - 1) / n + 1
-        let last = (sliders.count - 1) % n
-        let aspect = aspectGroup(labelled: labelsAspect)
-        var aspectX = columnX[last] + columns[last] + cell + Self.groupSpacing
-        if aspectX + groupWidth(aspect) > available { rows += 1; aspectX = 0 }
-        for (i, v) in aspect.views.enumerated() {
-            items.append((v, rows - 1, aspectX))
-            aspectX += width(of: v) + (i < aspect.gaps.count ? aspect.gaps[i] : 0)
-        }
-        return (items, rows)
+        return (items, (sliders.count - 1) / n + 1)
     }
 
     /// The sliders' columns: the fewest rows whose columns fit `available`, filled evenly (five in
@@ -244,10 +245,10 @@ final class BackdropBar: NSView, OptionsPanelContent {
         // Every slider shows, the aspect labelled unless the label alone would cost a row; in a
         // bar that would need too many rows, the sliders collapse.
         sliderSlot = Self.sliderWidth
-        let fill = flowed(fillGroups, available: available)
-        let labelled = sliderGrid(labelsAspect: true, available: available)
-        let unlabelled = sliderGrid(labelsAspect: false, available: available)
-        var lower = unlabelled.rows < labelled.rows ? unlabelled : labelled
+        let labelled = flowed(fillGroups(labelled: true), available: available)
+        let unlabelled = flowed(fillGroups(labelled: false), available: available)
+        let fill = unlabelled.rows < labelled.rows ? unlabelled : labelled
+        var lower = sliderGrid(available: available)
         collapsed = fill.rows + lower.rows > Self.maxRows
         if collapsed {
             // The one slider shares a row with the aspect; where a few points of its width are all
@@ -304,7 +305,9 @@ final class BackdropBar: NSView, OptionsPanelContent {
         inner.value = b.innerRadius
         showValues()
         aspect.select(Backdrop.Aspect.allCases.firstIndex(of: b.aspect) ?? 0, fromUser: false)
-        for (i, s) in swatches.enumerated() { s.isSelected = Backdrop.presets[i] == b.fill }
+        balance.isOn = b.autoBalance
+        fillWell.fill = b.fill
+        presetGrid?.select(b.fill)
         switch b.fill {
         case .gradient(let k, _, _):
             kind.select(Backdrop.GradientKind.allCases.firstIndex(of: k) ?? 1, fromUser: false)
@@ -349,7 +352,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
         case .gradient(_, let a, let b): [a, b]
         case .mesh(let c): c
         case .solid(let c): [c, c]
-        case .wallpaper: [RGBAColor(r: 1, g: 0.6, b: 0.55, a: 1), RGBAColor(r: 1, g: 0.42, b: 0.53, a: 1)]
+        case .wallpaper, .image: [RGBAColor(r: 1, g: 0.6, b: 0.55, a: 1), RGBAColor(r: 1, g: 0.42, b: 0.53, a: 1)]
         }
     }
 
@@ -381,6 +384,24 @@ final class BackdropBar: NSView, OptionsPanelContent {
         commit(b)
     }
 
+    /// The presets grid under the fill well, or closes it.
+    private func togglePresets() {
+        if presets.isShown { presets.close(); return }
+        let grid = BackdropPresetGrid(selected: backdrop.fill)
+        grid.onPick = { [weak self] fill in
+            guard let self else { return }
+            var b = backdrop
+            b.fill = fill
+            commit(b)
+        }
+        grid.onChooseImage = { [weak self] in
+            self?.presets.close()
+            self?.onChooseImage?()
+        }
+        presets.show(content: grid, relativeTo: fillWell, edge: .below)
+        presetGrid = grid
+    }
+
     private func reverseColors() {
         var b = backdrop
         switch b.fill {
@@ -392,30 +413,12 @@ final class BackdropBar: NSView, OptionsPanelContent {
     }
 }
 
-/// A 24 pt preset chip showing its fill.
+/// Draws a backdrop fill into `r` of a view, as its chips show it: a gradient corner to corner,
+/// a mesh, a colour, the desktop picture's or an image file's icon.
 @MainActor
-final class BackdropSwatch: SLControl {
-    let fill: Backdrop.Fill
-    var isSelected = false { didSet { needsDisplay = true } }
-
-    init(fill: Backdrop.Fill) {
-        self.fill = fill
-        super.init(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
-        switch fill {
-        case .wallpaper: toolTip = "Desktop picture"
-        case .solid: toolTip = "Solid colour"
-        default: toolTip = "Gradient"
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: 24, height: 24) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 2, dy: 2)
-        let path = CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)
+enum BackdropFillDrawing {
+    static func draw(_ fill: Backdrop.Fill, in r: CGRect, radius: CGFloat, ctx: CGContext, view: NSView) {
+        let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
         ctx.saveGState()
         ctx.addPath(path)
         ctx.clip()
@@ -423,27 +426,206 @@ final class BackdropSwatch: SLControl {
         case .solid(let c):
             ctx.setFillColor(c.cgColor)
             ctx.fill(r)
-        case .gradient(_, let a, let b):
+        case .gradient(let kind, let a, let b):
             if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [a.cgColor, b.cgColor] as CFArray, locations: [0, 1]) {
-                ctx.drawLinearGradient(g, start: CGPoint(x: r.minX, y: r.maxY), end: CGPoint(x: r.maxX, y: r.minY), options: [])
+                switch kind {
+                case .vertical: ctx.drawLinearGradient(g, start: CGPoint(x: r.midX, y: r.maxY), end: CGPoint(x: r.midX, y: r.minY), options: [])
+                case .diagonal: ctx.drawLinearGradient(g, start: CGPoint(x: r.minX, y: r.maxY), end: CGPoint(x: r.maxX, y: r.minY), options: [])
+                case .radial:
+                    let c = CGPoint(x: r.midX, y: r.midY)
+                    ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: hypot(r.width, r.height) / 2, options: [.drawsAfterEndLocation])
+                }
             }
         case .mesh(let c):
+            ctx.interpolationQuality = .high
             ctx.draw(BackdropRenderer.meshImage(c), in: r)
-        case .wallpaper:
-            ctx.setFillColor(SLTheme.cgColor(SLTheme.controlFill, in: self))
+        case .wallpaper, .image:
+            ctx.setFillColor(SLTheme.cgColor(SLTheme.controlFill, in: view))
             ctx.fill(r)
-            SLIcon.pasteImage.draw(in: r.insetBy(dx: 2, dy: 2), color: SLTheme.label, context: ctx)
+            let side = min(r.width, r.height) - 6
+            let icon: SLIcon = if case .wallpaper = fill { .pasteImage } else { .document }
+            icon.draw(in: CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side), color: SLTheme.label, context: ctx)
         }
         ctx.restoreGState()
-        ctx.addPath(path)
+        // A hairline keeps light fills off a light panel.
+        ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius - 0.5, cornerHeight: radius - 0.5, transform: nil))
         ctx.setLineWidth(1)
-        ctx.setStrokeColor(SLTheme.cgColor(SLTheme.separator, in: self))
+        ctx.setStrokeColor(SLTheme.cgColor(SLTheme.separator, in: view))
         ctx.strokePath()
-        if isSelected {
-            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+    }
+
+    /// What VoiceOver and the tooltip call a fill.
+    static func name(_ fill: Backdrop.Fill) -> String {
+        if let i = Backdrop.gradientPresets.firstIndex(of: fill) { return gradientNames[i] }
+        if let i = Backdrop.solidPresets.firstIndex(of: fill) { return solidNames[i] }
+        switch fill {
+        case .wallpaper: return "Desktop picture"
+        case .image(let path): return "Image: " + (path as NSString).lastPathComponent
+        case .solid: return "Colour"
+        case .mesh: return "Mesh gradient"
+        case .gradient: return "Gradient"
+        }
+    }
+
+    static let gradientNames = ["Coral", "Sonoma", "Monterey", "Big Sur", "Ventura", "Sky", "Mint", "Peach", "Lavender", "Lagoon", "Dusk", "Graphite"]
+    static let solidNames = ["White", "Light Grey", "Paper", "Grey", "Dark Grey", "Black"]
+}
+
+/// A preset chip showing its fill; the one in use has an accent ring.
+@MainActor
+final class BackdropSwatch: SLControl {
+    let fill: Backdrop.Fill
+    let side: CGFloat
+    var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+
+    init(fill: Backdrop.Fill, side: CGFloat = 28) {
+        self.fill = fill
+        self.side = side
+        super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        toolTip = BackdropFillDrawing.name(fill)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
+    override var accessibilityKind: NSAccessibility.Role? { .radioButton }
+    override func accessibilityValue() -> Any? { NSNumber(value: isSelected) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Hovered, the chip lifts a little inside its ring's room.
+        let grow: CGFloat = isHovered && !isSelected ? 0 : 1
+        BackdropFillDrawing.draw(fill, in: bounds.insetBy(dx: 2 + grow, dy: 2 + grow), radius: 6, ctx: ctx, view: self)
+        if isSelected || showsKeyFocus {
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
             ctx.setLineWidth(1.5)
-            ctx.setStrokeColor(SLTheme.controlAccent.cgColor)
+            // Resolved in this view's appearance (a dynamic colour's `.cgColor` ignores it).
+            ctx.setStrokeColor(SLTheme.cgColor(isSelected ? SLTheme.accent : SLTheme.focusRing, in: self))
             ctx.strokePath()
         }
+    }
+}
+
+/// The options' fill control: the fill in use in a small rounded well, and a chevron; it opens the
+/// presets grid (`BackdropPresetGrid`).
+@MainActor
+final class BackdropFillWell: SLControl {
+    var fill: Backdrop.Fill = Backdrop.default.fill {
+        didSet {
+            guard fill != oldValue else { return }
+            toolTip = "Background: " + BackdropFillDrawing.name(fill)
+            needsDisplay = true
+        }
+    }
+    static let size = NSSize(width: 46, height: 24)
+
+    override init(frame: NSRect) {
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        toolTip = "Background: " + BackdropFillDrawing.name(fill)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: NSSize { Self.size }
+    override var accessibilityKind: NSAccessibility.Role? { .popUpButton }
+    override func accessibilityLabel() -> String? { "Background" }
+    override func accessibilityValue() -> Any? { BackdropFillDrawing.name(fill) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        (stateFill(idle: SLTheme.controlFill) ?? SLTheme.controlFill).setFill()
+        path.fill()
+        BackdropFillDrawing.draw(fill, in: CGRect(x: 3, y: 3, width: 26, height: bounds.height - 6), radius: 4, ctx: ctx, view: self)
+        // The chevron: this opens a menu of fills.
+        let c = CGPoint(x: bounds.maxX - 9, y: bounds.midY)
+        ctx.setStrokeColor(SLTheme.cgColor(SLTheme.label, in: self))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.addLines(between: [CGPoint(x: c.x - 3, y: c.y + 1.5), CGPoint(x: c.x, y: c.y - 1.5), CGPoint(x: c.x + 3, y: c.y + 1.5)])
+        ctx.strokePath()
+        if showsKeyFocus { drawKeyFocusRing(path) }
+    }
+}
+
+/// The backdrop presets, in a small grid under the fill well: twelve gradients (two rows of six),
+/// six solid colours, then the desktop picture and Image File…. Picking one applies it at once and
+/// keeps the grid open, so fills can be tried in turn.
+@MainActor
+final class BackdropPresetGrid: NSView {
+    var onPick: ((Backdrop.Fill) -> Void)?
+    var onChooseImage: (() -> Void)?
+    static let columns = 6
+    static let chip: CGFloat = 28
+    static let gap: CGFloat = 4
+    static let padding: CGFloat = 10
+
+    let gradients = Backdrop.gradientPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
+    let solids = Backdrop.solidPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
+    let desktop = BackdropSwatch(fill: .wallpaper(blur: 0.5), side: BackdropPresetGrid.chip)
+    let chooseImage = SLButton(title: "Image File…")
+    private let titles = ["Gradients", "Colours", "Picture"].map { SLLabel($0, style: .small) }
+    var swatches: [BackdropSwatch] { gradients + solids + [desktop] }
+
+    init(selected: Backdrop.Fill) {
+        super.init(frame: .zero)
+        for s in swatches {
+            s.onPress = { [weak self] in
+                self?.select(s.fill)
+                self?.onPick?(s.fill)
+            }
+            addSubview(s)
+        }
+        chooseImage.toolTip = "Use a picture of your own, scaled to fill"
+        chooseImage.onPress = { [weak self] in self?.onChooseImage?() }
+        addSubview(chooseImage)
+        titles.forEach(addSubview)
+        select(selected)
+        setFrameSize(Self.size(buttonHeight: chooseImage.intrinsicContentSize.height))
+        layoutGrid()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    private static var gridWidth: CGFloat { CGFloat(columns) * chip + CGFloat(columns - 1) * gap }
+    private static let titleHeight: CGFloat = 16
+
+    static func size(buttonHeight: CGFloat) -> NSSize {
+        let rows = (Backdrop.gradientPresets.count + columns - 1) / columns + (Backdrop.solidPresets.count + columns - 1) / columns
+        let height = 2 * padding + 3 * (titleHeight + 2) + CGFloat(rows) * chip + CGFloat(rows - 2) * gap + 2 * 8 + max(chip, buttonHeight)
+        return NSSize(width: gridWidth + 2 * padding, height: height)
+    }
+
+    override var intrinsicContentSize: NSSize { frame.size }
+
+    private func layoutGrid() {
+        var y = Self.padding
+        func section(_ title: SLLabel, _ chips: [BackdropSwatch]) {
+            title.frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth, height: Self.titleHeight)
+            y += Self.titleHeight + 2
+            for (i, c) in chips.enumerated() {
+                let row = i / Self.columns, col = i % Self.columns
+                c.frame = CGRect(x: Self.padding + CGFloat(col) * (Self.chip + Self.gap), y: y + CGFloat(row) * (Self.chip + Self.gap),
+                                 width: Self.chip, height: Self.chip)
+            }
+            let rows = (chips.count + Self.columns - 1) / Self.columns
+            y += CGFloat(rows) * Self.chip + CGFloat(rows - 1) * Self.gap + 8
+        }
+        section(titles[0], gradients)
+        section(titles[1], solids)
+        titles[2].frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth, height: Self.titleHeight)
+        y += Self.titleHeight + 2
+        let h = chooseImage.intrinsicContentSize.height
+        desktop.frame = CGRect(x: Self.padding, y: y, width: Self.chip, height: Self.chip)
+        chooseImage.frame = CGRect(x: Self.padding + Self.chip + 8, y: (y + (Self.chip - h) / 2).rounded(),
+                                   width: chooseImage.intrinsicContentSize.width, height: h)
+    }
+
+    /// Rings `fill`'s chip, if it's a preset.
+    func select(_ fill: Backdrop.Fill) {
+        for s in swatches { s.isSelected = s.fill == fill || (s === desktop && { if case .wallpaper = fill { true } else { false } }()) }
     }
 }

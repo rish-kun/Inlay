@@ -5,7 +5,9 @@ import SnaplineUI
 
 /// The editor's compact top bar, laid out like Shottr's: Copy | Save | Pin · drag-out handle ·
 /// the main tools and a "…" button holding the rest … colour under the cursor, image size and
-/// zoom as two-line readouts. As the window narrows the colour readout gives way first, then
+/// zoom as two-line readouts. A wide window shows more tools, one by one in `entries` order, up
+/// to all of them (the "…" then goes); tools past the ninth come only once every readout fits.
+/// As the window narrows the colour readout gives way first, then
 /// tools move into the overflow down to five, the bar tightens, Ruler goes, and only then does
 /// the size readout fold into the zoom's (the size, "320×180", in place of its caption); zoom
 /// always stays (see `fit`). Built from SnaplineUI controls in an `SLTitleBar`, 52 pt tall with
@@ -26,9 +28,9 @@ final class EditorToolbar {
         .tool(.freehand), .tool(.blur), .tool(.line), .tool(.backdrop), .tool(.counter),
         .tool(.oval), .tool(.magnifier), .addCapture, .pasteImage,
     ]
-    /// How many entries the bar shows when there is room: one more than Shottr's eight, so a
-    /// window hugging Shottr's reference capture (843 pt) still fits every readout.
-    /// The rest always live in the overflow.
+    /// How many entries the bar shows before any readout gives way: one more than Shottr's
+    /// eight, so a window hugging Shottr's reference capture (843 pt) still fits every readout.
+    /// Past this, tools join only in a window wide enough for them and every readout too.
     nonisolated static let maxInline = 9
     /// The tools that never leave the bar: Select, Arrow, Text and Rectangle. Ruler, fifth in
     /// Shottr's order, is the last to leave. The window's minimum width keeps room for these
@@ -125,6 +127,9 @@ final class EditorToolbar {
         // Held to its slot (below), so "100%" and "1600%" take the same room.
         zoomInfo.setContentHuggingPriority(.defaultLow, for: .horizontal)
         actions.showsDividers = true
+        // Hover backings fade rather than switch, as the pointer moves along the bar.
+        actions.fadesHover = true
+        tools.fadesHover = true
         actions.onChange = { [weak self] i in if let a = Action(rawValue: i) { self?.onAction?(a) } }
         tools.onChange = { [weak self] i in
             guard let self else { return }
@@ -165,6 +170,7 @@ final class EditorToolbar {
         // A tool living in the overflow lights up the "…" button, which then shows that tool.
         let i = inlineEntries.firstIndex(of: .tool(tool)) ?? inlineCount
         tools.selectedIndex = i
+        guard showsMore else { return }
         let more: SLSegmentedBar.Item = i == inlineCount
             ? .init(icon: tool.icon, toolTip: "More Tools (\(tool.title))", showsChevron: true)
             : .init(icon: .more, toolTip: "More Tools")
@@ -199,7 +205,7 @@ final class EditorToolbar {
 
     private func refit() {
         guard barWidth > 0 else { return }
-        let f = Self.fit(width: barWidth, readoutWidths: readoutWidths(), maxInline: Self.maxInline, minInline: Self.minInline)
+        let f = Self.fit(width: barWidth, readoutWidths: readoutWidths(), maxInline: Self.maxInline, minInline: Self.minInline, total: Self.entries.count)
         if f.inline != inlineCount { setInline(f.inline) }
         if f.metrics != metrics {
             metrics = f.metrics
@@ -212,9 +218,13 @@ final class EditorToolbar {
     private func setInline(_ n: Int) {
         overflow.close()
         inlineEntries = Self.inlineEntries(n)
-        tools.items = inlineEntries.map(\.item) + [.init(icon: .more, toolTip: "More Tools")]
+        // Every entry in the bar: nothing left for a "…".
+        tools.items = inlineEntries.map(\.item) + (showsMore ? [.init(icon: .more, toolTip: "More Tools")] : [])
         select(tool)
     }
+
+    /// Whether the bar ends with the "…" button: some entry is out of the bar.
+    var showsMore: Bool { inlineCount < Self.entries.count }
 
     private func applyMetrics() {
         actions.itemWidth = metrics.pitch
@@ -248,25 +258,29 @@ final class EditorToolbar {
         }
     }
 
-    /// The bar width a layout needs: the fixed parts, `inline` tools and "…", and `readout`.
-    nonisolated static func requiredWidth(inline: Int, metrics: Metrics, readout: CGFloat) -> CGFloat {
-        metrics.fixedWidth + CGFloat(inline + 1) * metrics.pitch + readout
+    /// The bar width a layout needs: the fixed parts, `inline` tools, the "…" unless all `total`
+    /// entries are inline, and `readout`.
+    nonisolated static func requiredWidth(inline: Int, metrics: Metrics, readout: CGFloat, total: Int = entries.count) -> CGFloat {
+        metrics.fixedWidth + CGFloat(inline + (inline < total ? 1 : 0)) * metrics.pitch + readout
     }
 
-    /// How a bar `width` wide degrades: everything shows when it fits; otherwise the colour
-    /// readout goes, then tools move into the overflow one by one down to `minInline + 1`, then
-    /// the bar tightens its pitch and spacing, then Ruler goes (down to `minInline`), and only
-    /// then does the size readout fold under the zoom, and last go. The zoom readout, the "…"
-    /// item and the `minInline` core tools always show (the window's minimum width keeps room
-    /// for them). `readoutWidths` are per level, as from `readoutWidths()`.
-    nonisolated static func fit(width: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int) -> Fit {
-        let regular = [Fit(inline: maxInline, readoutLevel: 0, metrics: .regular)]
+    /// How a bar `width` wide degrades: every one of the `total` entries shows (and no "…") when
+    /// it fits; otherwise entries leave the bar one by one from the end, into the overflow, down
+    /// to `maxInline`, every readout kept; then the colour readout goes, then tools move into the
+    /// overflow one by one down to `minInline + 1`, then the bar tightens its pitch and spacing,
+    /// then Ruler goes (down to `minInline`), and only then does the size readout fold under the
+    /// zoom, and last go. The zoom readout and the `minInline` core tools always show, with the
+    /// "…" whenever an entry is out of the bar (the window's minimum width keeps room for them).
+    /// `readoutWidths` are per level, as from `readoutWidths()`.
+    nonisolated static func fit(width: CGFloat, readoutWidths: [CGFloat], maxInline: Int, minInline: Int,
+                                total: Int = entries.count) -> Fit {
+        let regular = stride(from: max(total, maxInline), through: maxInline, by: -1).map { Fit(inline: $0, readoutLevel: 0, metrics: .regular) }
             + stride(from: maxInline, through: minInline + 1, by: -1).map { Fit(inline: $0, readoutLevel: 1, metrics: .regular) }
         let compact = [Fit(inline: minInline + 1, readoutLevel: 1, metrics: .compact), Fit(inline: minInline, readoutLevel: 1, metrics: .compact),
                        Fit(inline: minInline, readoutLevel: 2, metrics: .compact)]
         let narrowest = Fit(inline: minInline, readoutLevel: 3, metrics: .compact)
         return (regular + compact).first {
-            requiredWidth(inline: $0.inline, metrics: $0.metrics, readout: readoutWidths[$0.readoutLevel]) <= width
+            requiredWidth(inline: $0.inline, metrics: $0.metrics, readout: readoutWidths[$0.readoutLevel], total: total) <= width
         } ?? narrowest
     }
 

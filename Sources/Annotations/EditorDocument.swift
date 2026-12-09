@@ -15,6 +15,9 @@ public struct EditorDocument: Sendable {
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
     public private(set) var backdrop: Backdrop?
+    /// The screenshot's plain margins, for a backdrop's Auto-balance: measured from the pixels by
+    /// the editor (the document has none), not part of the undo history.
+    public private(set) var backdropBalance = Backdrop.Balance.zero
     /// Annotations a crop cut through, each with the crop that cut it (image pixels): they're
     /// drawn only inside it and no longer push the canvas past the crop, until they're edited
     /// again (see `canvasRect`).
@@ -102,12 +105,16 @@ public struct EditorDocument: Sendable {
 
     /// The picture before output scaling: the canvas, or the canvas on its backdrop.
     public var canvasSize: CGSize {
-        let content = canvasRect
-        return backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale).canvas } ?? content.size
+        backdropLayout?.canvas ?? canvasRect.size
     }
 
     public var backdropLayout: BackdropLayout? {
-        backdrop.map { BackdropRenderer.layout(contentSize: canvasRect.size, backdrop: $0, scale: scale) }
+        backdrop.map { BackdropRenderer.layout(contentSize: canvasRect.size, backdrop: $0, scale: scale, balance: backdropBalance) }
+    }
+
+    /// Sets the plain margins Auto-balance evens out (`backdropBalance`).
+    public mutating func setBackdropBalance(_ balance: Backdrop.Balance) {
+        backdropBalance = balance
     }
 
     /// Where the canvas may reach: the image and `maxExtension` around it, in image pixels.
@@ -140,7 +147,7 @@ public struct EditorDocument: Sendable {
 
     /// The output's pixel count for a canvas of `content` (image pixels), backdrop and output scale included.
     func outputPixels(content: CGSize) -> CGFloat {
-        let c = backdrop.map { BackdropRenderer.layout(contentSize: content, backdrop: $0, scale: scale).canvas } ?? content
+        let c = backdrop.map { BackdropRenderer.layout(contentSize: content, backdrop: $0, scale: scale, balance: backdropBalance).canvas } ?? content
         return (c.width * outputScale).rounded() * (c.height * outputScale).rounded()
     }
 

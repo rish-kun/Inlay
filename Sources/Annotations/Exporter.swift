@@ -16,7 +16,7 @@ public enum Exporter {
                               extended: ExtendedCanvas = .transparent, edges: EdgeFill? = nil) -> CGImage? {
         let content = document.canvasRect
         let backdrop = document.backdrop
-        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale) }
+        let layout = document.backdropLayout
         let canvas = layout?.canvas ?? content.size
         let k = document.outputScale
         let w = Int((canvas.width * k).rounded()), h = Int((canvas.height * k).rounded())

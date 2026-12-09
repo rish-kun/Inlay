@@ -74,6 +74,57 @@ enum EditorWindowSizing {
         return saved
     }
 
+    /// The window re-fitted to a document whose size changed (the canvas grew past the image or
+    /// shrank back, a crop, a backdrop), by the rules it opened with: the canvas at 100% when that
+    /// fits the visible frame (less its inset), else scaled to fit; or at `zoom`, the user's own,
+    /// when given. The window hugs the canvas, never below `minSize`, never past the visible frame.
+    ///
+    /// - Parameters:
+    ///   - canvasSize: the canvas (backdrop included) in points at 100%.
+    ///   - canvasTopLeft: where the canvas's top-left corner is on screen now, at `currentZoom` (the
+    ///     editor keeps the image's pixels in place while the canvas grows or shrinks around them).
+    ///     The new window puts it there again, so the image doesn't move: a canvas grown 30 pt to the
+    ///     left grows the window 30 pt to the left. Nil, or a change of zoom, centres the new window
+    ///     on `frame`'s centre instead. Either way the window is then moved as little as it takes
+    ///     to lie on the screen (inside its inset when it fits there).
+    ///   - frame: the window's frame now.
+    ///   - chromeHeight: the title bar, and any room kept over the canvas for the options.
+    static func refit(canvasSize: CGSize, canvasTopLeft: CGPoint?, currentZoom: CGFloat, zoom: CGFloat? = nil, frame: CGRect,
+                      chromeHeight: CGFloat, visibleFrame: CGRect, minSize: CGSize = minSize, margin: CGFloat = margin) -> Layout {
+        let maxW = max(1, visibleFrame.width - 2 * screenInset), maxH = max(1, visibleFrame.height - 2 * screenInset)
+        let w = max(1, canvasSize.width), h = max(1, canvasSize.height)
+        let m = zoom ?? min(1, max(1, maxW - 2 * margin) / w, max(1, maxH - chromeHeight - 2 * margin) / h)
+        func whole(_ v: CGFloat) -> CGFloat { (v - 0.001).rounded(.up) }
+        // As big as the canvas at that zoom with its margins, up to the inset screen (a zoom of the
+        // user's may not fit; the canvas scrolls then), never below the minimum.
+        let width = min(visibleFrame.width, max(minSize.width, min(maxW, whole(w * m + 2 * margin))))
+        let height = min(visibleFrame.height, max(minSize.height, min(maxH, whole(h * m + 2 * margin + chromeHeight))))
+        var f: CGRect
+        if let anchor = canvasTopLeft, abs(m - currentZoom) < 0.0005 {
+            // The canvas sits centred in the canvas area of a window bigger than it, else a margin in.
+            let cw = w * m, ch = h * m
+            let left = max(margin, (width - cw) / 2), top = max(margin, (height - chromeHeight - ch) / 2)
+            f = CGRect(x: (anchor.x - left).rounded(), y: (anchor.y + top + chromeHeight - height).rounded(), width: width, height: height)
+        } else {
+            f = CGRect(x: (frame.midX - width / 2).rounded(), y: (frame.midY - height / 2).rounded(), width: width, height: height)
+        }
+        return Layout(frame: onScreen(f, in: visibleFrame), magnification: m)
+    }
+
+    /// `frame` moved as little as it takes to lie inside `visibleFrame`. A window that had to be
+    /// pulled back across an edge stops the screen's inset short of it, where it fits that.
+    static func onScreen(_ frame: CGRect, in visibleFrame: CGRect) -> CGRect {
+        var f = frame
+        for horizontal in [true, false] {
+            let length = horizontal ? f.width : f.height, start = horizontal ? f.minX : f.minY
+            let lo = horizontal ? visibleFrame.minX : visibleFrame.minY, hi = horizontal ? visibleFrame.maxX : visibleFrame.maxY
+            var origin = min(max(start, lo), hi - length)
+            if origin != start, length <= hi - lo - 2 * screenInset { origin = min(max(start, lo + screenInset), hi - screenInset - length) }
+            if horizontal { f.origin.x = origin } else { f.origin.y = origin }
+        }
+        return f
+    }
+
     /// `frame` made `height` tall with its top edge kept, moved up only as far as the bottom of
     /// `visibleFrame` requires.
     static func resized(_ frame: CGRect, toHeight height: CGFloat, in visibleFrame: CGRect) -> CGRect {
