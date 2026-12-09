@@ -82,6 +82,7 @@ public struct EditorDocument: Sendable {
         case .resize(let old, _): outputScale = old
         case .backdrop(let old, _): backdrop = old
         case .rotate(let clockwise): rotate(clockwise: !clockwise)
+        case .reorder(let id, let from, _): move(id, to: from)
         }
         if let c = entry.clips { clips = c }
         redoStack.append(entry)
@@ -229,7 +230,17 @@ public struct EditorDocument: Sendable {
         case .rotate(let clockwise):
             rotate(clockwise: clockwise)
             return Entry(op: op, index: nil)
+        case .reorder(let id, _, let to):
+            move(id, to: to)
+            return Entry(op: op, index: nil)
         }
+    }
+
+    /// Puts annotation `id` at `index` in the z-order (clamped); nothing if it isn't there.
+    private mutating func move(_ id: UUID, to index: Int) {
+        guard let i = annotations.firstIndex(where: { $0.id == id }) else { return }
+        let a = annotations.remove(at: i)
+        annotations.insert(a, at: min(max(index, 0), annotations.count))
     }
 
     /// Turns the crop and every annotation with the image. Undo history needs no change: the

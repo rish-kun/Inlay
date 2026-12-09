@@ -107,4 +107,7 @@ public enum EditOp: Equatable, Sendable {
     /// A quarter turn of the image, its crop and every annotation (Image ▸ Rotate). The base
     /// image and pasted images turn with it, outside the document.
     case rotate(clockwise: Bool)
+    /// Moves annotation `id` in the z-order (index 0 is the bottom) from `from` to `to`. Undo
+    /// stores ops, never images, and nothing kept on disk records ops, so old archives are unaffected.
+    case reorder(id: UUID, from: Int, to: Int)
 }

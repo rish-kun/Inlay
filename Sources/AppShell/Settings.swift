@@ -44,6 +44,13 @@ public final class Settings {
     public var hideMenuBarIcon: Bool { get { bool("hideMenuBarIcon", false) } set { set(newValue, "hideMenuBarIcon") } }
     /// Restore Previous Capture keeps recent captures on disk (as Shottr does).
     public var keepCaptureHistory: Bool { get { bool("keepCaptureHistory", true) } set { set(newValue, "keepCaptureHistory") } }
+    /// The `inlay` command line may control the app (Settings ▸ Advanced). Off: there's no socket at all.
+    public var allowCommandLine: Bool { get { bool("allowCommandLine", false) } set { set(newValue, "allowCommandLine") } }
+    /// A command-line capture says so with a toast; off, only the menu-bar icon's dot shows it.
+    public var notifyOnCommandLineCapture: Bool {
+        get { bool("notifyOnCommandLineCapture", false) }
+        set { set(newValue, "notifyOnCommandLineCapture") }
+    }
 
     public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }

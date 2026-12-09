@@ -54,6 +54,38 @@ final class StatusMenu {
         NSStatusBar.system.removeStatusItem(item)
     }
 
+    /// While the command line is working: a small, still dot on the icon (in the icon's own ink, set
+    /// apart by a thin gap), so the user can see an agent is busy without anything moving or popping up.
+    func setCommandLineActive(_ active: Bool) {
+        guard active != commandLineActive, let button = item.button else { return }
+        commandLineActive = active
+        let plain = SLIcon.menuBar.image(pointSize: 18, color: .black)
+        let image = active ? Self.withDot(plain) : plain
+        image.isTemplate = true
+        button.image = image
+        button.toolTip = active ? "Inlay — a command-line request is running" : "Inlay"
+        button.setAccessibilityLabel(active ? "Inlay, command line running" : "Inlay")
+    }
+
+    private var commandLineActive = false
+
+    /// `icon` with a dot in its bottom-right corner, cut out of the icon so the two stay distinct.
+    static func withDot(_ icon: NSImage) -> NSImage {
+        let size = icon.size
+        let d = (size.width * 0.3).rounded(), gap = max(1, (size.width * 0.06).rounded())
+        let dot = CGRect(x: size.width - d, y: 0, width: d, height: d)
+        return NSImage(size: size, flipped: false) { _ in
+            icon.draw(in: CGRect(origin: .zero, size: size))
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return true }
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: dot.insetBy(dx: -gap, dy: -gap))
+            ctx.setBlendMode(.normal)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillEllipse(in: dot)
+            return true
+        }
+    }
+
     @objc private func toggle() {
         if popover.isShown { popover.close(); return }
         if Self.clickClosedIt(closedAt: closedAt, event: NSApp.currentEvent) { closedAt = -.infinity; return }

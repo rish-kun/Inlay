@@ -101,7 +101,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
-    private(set) var preferences: EditorPreferences
+    /// Settable from the editor module (the CLI sets a document's extended-canvas fill).
+    var preferences: EditorPreferences
     var escCopies: Bool { preferences.escCopies }
     let actions: EditorActions
     let canvas: CanvasView
@@ -182,7 +183,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private static let concealQueue = DispatchQueue(label: "dev.snapline.conceal", qos: .userInitiated)
     private let openedAt = ContinuousClock.now
     private static let perfLog = Logger(subsystem: "dev.snapline.Snapline", category: "perf")
+    /// Editors on screen; the app is a regular (Dock) app while there are any.
     private static var openCount = 0
+    /// This editor counts in `openCount`: it was shown and hasn't closed or been hidden by the CLI
+    /// since. A hidden CLI document never counts, so closing one can't take the Dock icon from
+    /// an editor the human has open.
+    private var countedOpen = false
     /// The pinch-zoom observer's token, removed when the window closes.
     private var magnifyObserver: NSObjectProtocol?
     /// Where ⌘C puts a selected annotation and ⌘V looks for one (a private one in tests).
@@ -443,7 +449,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         magnificationChanged()
         fittedCanvasSize = canvas.bounds.size
 
-        Self.openCount += 1
+        countOpen()
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("editor sized")
         #endif
@@ -633,13 +639,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if rulerTemporary { rulerTemporary = false; updateRuler() }
     }
 
-    public func windowWillClose(_ notification: Notification) {
-        hasClosed = true
+    /// The editor is on screen: counts towards keeping the app a regular app.
+    func countOpen() {
+        guard !countedOpen else { return }
+        countedOpen = true
+        Self.openCount += 1
+    }
+
+    /// The editor left the screen (closed, or hidden by the CLI): the last one makes the app an
+    /// accessory app again.
+    func uncountOpen() {
+        guard countedOpen else { return }
+        countedOpen = false
         Self.openCount -= 1
         if Self.openCount <= 0 {
             Self.openCount = 0
             NSApp.setActivationPolicy(.accessory)
         }
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        hasClosed = true
+        uncountOpen()
         onClose?()
         removeObservers()
         // Closing an editor frees tens of MB; hand the now-empty malloc pages back to
@@ -1216,13 +1237,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     @objc func rasterize(_ sender: Any?) {
         finishTextEditing()
         guard !editorDocument.annotations.isEmpty else { return }
+        guard rasterizeDocument() else { Self.showError("Couldn't rasterize the image"); return }
+        Toast.show("Rasterized — undo history cleared")
+    }
+
+    /// Rasterize's work, without its messages (the CLI reports in its reply). False if there was
+    /// nothing to bake or it couldn't be done.
+    func rasterizeDocument() -> Bool {
+        finishTextEditing()
+        guard !editorDocument.annotations.isEmpty else { return false }
         // Everything on the canvas is kept, as it shows: past the image and the crop, the new image
         // has the image background (or is transparent). The backdrop and output scale stay settings, not pixels.
         guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets,
-                                            extended: preferences.extendedCanvas, edges: edgeFill) else {
-            Self.showError("Couldn't rasterize the image")
-            return
-        }
+                                            extended: preferences.extendedCanvas, edges: edgeFill) else { return false }
         select(nil)
         editorDocument = editorDocument.rasterized()
         concealKeys = [:]
@@ -1232,7 +1259,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.replaceImage(flat)
         assets.purge(keeping: [])
         documentChanged()
-        Toast.show("Rasterized — undo history cleared")
+        return true
     }
 
     @objc func resetCrop(_ sender: Any?) {

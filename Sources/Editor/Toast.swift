@@ -73,9 +73,16 @@ public enum Toast {
 
     /// Shows `text`. `kind` picks the mark (worked out from the wording when nil); `swatch` shows
     /// a colour in the mark's place, for a copied colour.
+    /// Told of every message shown, with the `scope` of the task that showed it (tests: which
+    /// toasts their own actions raised, among other tests' toasts).
+    public static var observer: ((String, Kind, String?) -> Void)?
+    /// Set around work whose toasts a test wants to tell apart from everyone else's.
+    @TaskLocal public static var scope: String?
+
     public static func show(_ text: String, kind: Kind? = nil, swatch: NSColor? = nil) {
         let text = ToastLayout.displayText(text)
         let kind = kind ?? .inferred(from: text)
+        observer?(text, kind, scope)
         hideWork?.cancel()
         epoch += 1
 

@@ -16,6 +16,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     let hotkeys = HotkeyCenter()
     private var statusMenu: StatusMenu?
     private var observers: [NSObjectProtocol] = []
+    /// The `inlay` command line's socket, while Allow command-line control is on.
+    private var cliServer: CLIServer?
+    private var cliSessions: CLISessions?
 
     override public init() {
         super.init()
@@ -63,6 +66,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
         appliedHotkeys = settings.hotkeys
         appliedHideIcon = settings.hideMenuBarIcon
+        updateCommandLine()
         observers.append(NotificationCenter.default.addObserver(forName: Settings.didChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         })
@@ -80,6 +84,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Open editors keep what they show for Restore Previous Capture, as they would on close; a
     /// copy still promised to the clipboard is handed over, so it pastes after Inlay quits.
     public func applicationWillTerminate(_ notification: Notification) {
+        cliServer?.stop()
         coordinator?.keepOpenEditorsForQuit()
         PasteboardWriter.shared.fulfillForQuit()
     }
@@ -102,6 +107,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             appliedHideIcon = settings.hideMenuBarIcon
             updateStatusItem()
         }
+        if commandLineWanted != appliedCommandLine { updateCommandLine() }
+    }
+
+    // MARK: - Command line
+
+    private var appliedCommandLine = false
+    private var commandLineWanted: Bool { CLIServer.enabledOverride ?? settings.allowCommandLine }
+
+    /// The socket exists only while the setting is on: off, the command line costs nothing.
+    private func updateCommandLine() {
+        appliedCommandLine = commandLineWanted
+        guard appliedCommandLine, let coordinator else {
+            cliServer?.stop()
+            cliServer = nil
+            return
+        }
+        guard cliServer == nil else { return }
+        let sessions = cliSessions ?? CLISessions(coordinator: coordinator)
+        cliSessions = sessions
+        cliServer = CLIServer.startForApp(coordinator: coordinator, settings: settings, sessions: sessions)
+        cliServer?.onActivity = { [weak self] active in self?.statusMenu?.setCommandLineActive(active) }
     }
 
     // MARK: - Hotkeys and menu
