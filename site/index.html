@@ -6,6 +6,7 @@
 <title>Inlay — a fast, quiet screenshot app for macOS</title>
 <meta name="description" content="A free, open-source screenshot app for macOS. Capture, mark up, frame and share in seconds — for you and your AI agents. About 5 MB, zero network calls.">
 <link rel="canonical" href="https://rish-kun.github.io/Inlay/">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#F7F7F4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#191917" media="(prefers-color-scheme: dark)">
@@ -213,6 +214,8 @@
     </picture>
     <span>Inlay</span>
   </a>
+  <!-- The menu button comes before the links it opens, so Tab moves from it into them. -->
+  <button class="bar-menu" id="bar-menu" type="button" aria-expanded="false" aria-controls="bar-links" aria-label="Sections" hidden><i></i><i></i></button>
   <nav class="bar-links" id="bar-links" aria-label="Sections">
     <span class="bar-ind" aria-hidden="true"></span>
     <a href="#features">Features</a>
@@ -220,7 +223,6 @@
     <a href="#install">Install</a>
     <a href="#questions">Questions</a>
   </nav>
-  <button class="bar-menu" id="bar-menu" type="button" aria-expanded="false" aria-controls="bar-links" aria-label="Sections" hidden><i></i><i></i></button>
   <a class="bar-cta" href="https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip">Download</a>
 </header>
 
@@ -271,6 +273,8 @@
 </section>
 
 <div class="marquee" id="marquee">
+  <button class="toast marquee-toggle" id="marquee-toggle" type="button" aria-label="Pause the moving strip" hidden><svg width="12" height="12" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+  <div class="marquee-view">
   <ul class="marquee-track" aria-label="Capture modes and default shortcuts">
     <li>All-in-One capture <kbd>⇧⌘6</kbd></li>
     <li>Fullscreen screenshot <kbd>⇧⌘1</kbd></li>
@@ -284,6 +288,7 @@
     <li>Pin on top</li>
     <li>Colour picker</li>
   </ul>
+  </div>
 </div>
 
 <section class="section" id="features" aria-labelledby="features-title">

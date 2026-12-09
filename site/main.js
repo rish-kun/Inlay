@@ -177,10 +177,12 @@
     var holdUntil = 0; // while a link's own scroll is running, the bar stays
 
     // The menu, on phones.
+    function show() { bar.classList.remove('is-hidden'); }
+    function focusInBar() { return bar.contains(document.activeElement); }
     function setMenu(open) {
       bar.classList.toggle('menu-open', open);
       if (menu) menu.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) bar.classList.remove('is-hidden');
+      if (open) show();
     }
     function menuOpen() { return bar.classList.contains('menu-open'); }
     if (menu) {
@@ -194,6 +196,10 @@
       });
       links.addEventListener('click', function (e) {
         if (e.target.closest('a')) setMenu(false);
+      });
+      // Tabbing on past the menu closes it behind you.
+      bar.addEventListener('focusout', function (e) {
+        if (menuOpen() && e.relatedTarget && !bar.contains(e.relatedTarget)) setMenu(false);
       });
       onChange(phone, function () { setMenu(false); measure(); });
     }
@@ -222,30 +228,45 @@
       place();
     }
     measure();
-    var resizeTimer = 0;
-    window.addEventListener('resize', function () {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(measure, 150);
-    });
 
-    // Which section sits under a line 40% down the window.
-    if ('IntersectionObserver' in window) {
+    // Which section sits under a line 40% down the window. The margins are worked out in
+    // pixels from the window's height (a percentage may be taken from its width instead),
+    // so the observer is rebuilt whenever that height changes.
+    var spy = null;
+    function watchSections() {
+      if (!('IntersectionObserver' in window)) return;
+      if (spy) spy.disconnect();
       var byId = {};
       anchors.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
       var sections = Array.prototype.slice.call(document.querySelectorAll('main > section'));
       var seen = sections.map(function () { return false; });
-      var spy = new IntersectionObserver(function (entries) {
+      var height = window.innerHeight;
+      var line = Math.round(height * 0.4);
+      spy = new IntersectionObserver(function (entries) {
         entries.forEach(function (entry) {
           seen[sections.indexOf(entry.target)] = entry.isIntersecting;
         });
         var at = seen.lastIndexOf(true);
         if (at >= 0) setCurrent(byId[sections[at].id] || null); // between sections, keep the last
-      }, { rootMargin: '-40% 0px -59% 0px' });
+      }, { rootMargin: '-' + line + 'px 0px -' + Math.max(height - line - 1, 0) + 'px 0px' });
       sections.forEach(function (section) { spy.observe(section); });
     }
+    watchSections();
+
+    var resizeTimer = 0, lastHeight = window.innerHeight;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        measure();
+        if (window.innerHeight !== lastHeight) {
+          lastHeight = window.innerHeight;
+          watchSections();
+        }
+      }, 150);
+    });
 
     // Scrolling: one frame-paced read of scrollY, class changes only.
-    var lastY = window.scrollY, lastT = 0, down = 0, up = 0, queued = false;
+    var lastY = window.scrollY, lastT = 0, down = 0, queued = false;
     function frame(now) {
       queued = false;
       var y = window.scrollY;
@@ -254,20 +275,18 @@
       lastY = y;
       lastT = now;
       bar.classList.toggle('is-scrolled', y > 24);
-      if (dt > 250) down = up = 0; // a new gesture, or a jump (a restored position, a hash)
-      if (y < 200 || menuOpen() || now < holdUntil || dt > 250) {
-        if (dt <= 250) { down = up = 0; bar.classList.remove('is-hidden'); }
-      } else if (dy > 0) {
-        up = 0;
-        down += dy;
-        if (down > 140 && dy / dt > 0.9) { // a quick flick, not a reading pace
-          bar.classList.add('is-hidden');
-        }
-      } else if (dy < 0) {
+      // Showing always wins: near the top, on any move up, with the menu open, with focus
+      // inside, and while a link's own scroll runs.
+      if (y < 200 || dy < 0 || menuOpen() || focusInBar() || now < holdUntil) {
         down = 0;
-        up -= dy;
-        if (up > 16) bar.classList.remove('is-hidden');
+        show();
+        return;
       }
+      // Only hiding needs a sustained, quick scroll down. After a pause, or a jump (a restored
+      // position, a hash), the distance starts again and this frame's speed is not trusted.
+      if (dt > 250) { down = 0; return; }
+      down += dy;
+      if (down > 140 && dy / dt > 0.9) bar.classList.add('is-hidden');
     }
     window.addEventListener('scroll', function () {
       if (queued) return;
@@ -276,11 +295,17 @@
     }, { passive: true });
     frame(0);
 
+    // A focused control is never left off-screen.
+    bar.addEventListener('focusin', show);
+
     document.addEventListener('click', function (e) {
       var link = e.target.closest && e.target.closest('a[href^="#"]');
       if (!link) return;
       holdUntil = performance.now() + 1500;
-      bar.classList.remove('is-hidden');
+      show();
+      // A link pressed with a pointer gives its focus up, so the bar is free to step aside
+      // again later; one pressed from the keyboard keeps it, and the bar stays with it.
+      if (e.detail > 0 && bar.contains(link)) link.blur();
     });
   })();
 
@@ -317,31 +342,76 @@
     waiting.forEach(function (el) { watcher.observe(el); });
   })();
 
-  // ---------- The strip of modes and shortcuts: still without this, slow with it ----------
+  // ---------- The strip of modes and shortcuts: a still, wrapped list by default. With motion
+  // allowed it scrolls slowly, pauses off-screen and on hover, and has its own Pause button ----------
 
   (function marquee() {
     var box = document.getElementById('marquee');
     var track = box && box.querySelector('.marquee-track');
-    if (!track || calmQuery.matches) return;
-    var items = Array.prototype.slice.call(track.children);
-    box.classList.add('is-live');
-    var width = track.scrollWidth;
-    if (!width) { box.classList.remove('is-live'); return; }
-    var copies = Math.max(2, Math.ceil(window.innerWidth / width) + 1);
-    for (var c = 1; c < copies; c++) {
-      items.forEach(function (item) {
-        var clone = item.cloneNode(true);
-        clone.setAttribute('aria-hidden', 'true');
-        track.appendChild(clone);
+    var toggle = document.getElementById('marquee-toggle');
+    if (!track) return;
+    var live = false, paused = false, watcher = null;
+
+    function label() {
+      if (!toggle) return;
+      toggle.querySelector('span').textContent = paused ? 'Play' : 'Pause';
+      toggle.querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
+      toggle.setAttribute('aria-label', paused ? 'Play the moving strip' : 'Pause the moving strip');
+    }
+
+    function stop() {
+      Array.prototype.slice.call(track.querySelectorAll('[aria-hidden="true"]')).forEach(function (copy) {
+        track.removeChild(copy);
+      });
+      box.classList.remove('is-live', 'is-off');
+      if (toggle) toggle.hidden = true;
+      if (watcher) { watcher.disconnect(); watcher = null; }
+      live = false;
+    }
+
+    function start() {
+      stop();
+      if (calmQuery.matches) return;
+      var items = Array.prototype.slice.call(track.children);
+      box.classList.add('is-live');
+      var width = track.scrollWidth;
+      if (!width) { box.classList.remove('is-live'); return; }
+      var copies = Math.max(2, Math.ceil(window.innerWidth / width) + 1);
+      for (var c = 1; c < copies; c++) {
+        items.forEach(function (item) {
+          var copy = item.cloneNode(true);
+          copy.setAttribute('aria-hidden', 'true');
+          track.appendChild(copy);
+        });
+      }
+      box.style.setProperty('--marquee-x', (-100 / copies) + '%');
+      box.style.setProperty('--marquee-s', Math.round(width / 38) + 's');
+      live = true;
+      if (toggle) { toggle.hidden = false; label(); }
+      if ('IntersectionObserver' in window) {
+        watcher = new IntersectionObserver(function (entries) {
+          box.classList.toggle('is-off', !entries[entries.length - 1].isIntersecting);
+        });
+        watcher.observe(box);
+      }
+    }
+
+    if (toggle) {
+      toggle.addEventListener('click', function () {
+        paused = !paused;
+        box.classList.toggle('is-paused', paused);
+        label();
       });
     }
-    box.style.setProperty('--marquee-x', (-100 / copies) + '%');
-    box.style.setProperty('--marquee-s', Math.round(width / 38) + 's');
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (entries) {
-        box.classList.toggle('is-off', !entries[entries.length - 1].isIntersecting);
-      }).observe(box);
-    }
+    onChange(calmQuery, start); // stops, and starts again only if motion is allowed
+    var lastWidth = window.innerWidth, timer = 0;
+    window.addEventListener('resize', function () {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
+      clearTimeout(timer);
+      timer = setTimeout(function () { if (live) start(); }, 200);
+    });
+    start();
   })();
 
   // ---------- Hero demo: the still stays until the video has a frame to show ----------
@@ -531,18 +601,28 @@
         if (calmQuery.matches) return; // the browser's own instant toggle
         e.preventDefault();
         var opening = !item.open || item.classList.contains('is-closing');
-        if (running) running.cancel();
+        // Start from wherever the answer is now: mid-way if it was still moving, otherwise
+        // fully closed or fully open. Read before the running animation is cancelled.
+        var fromHeight = opening ? 0 : body.offsetHeight;
+        var fromOpacity = opening ? 0 : 1;
+        if (running) {
+          fromHeight = body.getBoundingClientRect().height;
+          fromOpacity = parseFloat(getComputedStyle(body).opacity);
+          if (isNaN(fromOpacity)) fromOpacity = opening ? 0 : 1;
+          running.cancel();
+          running = null;
+        }
         if (opening) {
           item.classList.remove('is-closing');
           item.open = true;
           running = body.animate(
-            [{ height: '0px', opacity: 0 }, { height: body.scrollHeight + 'px', opacity: 1 }],
+            [{ height: fromHeight + 'px', opacity: fromOpacity }, { height: body.scrollHeight + 'px', opacity: 1 }],
             { duration: 340, easing: EASE });
           running.onfinish = function () { running = null; };
         } else {
           item.classList.add('is-closing');
           running = body.animate(
-            [{ height: body.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }],
+            [{ height: fromHeight + 'px', opacity: fromOpacity }, { height: '0px', opacity: 0 }],
             { duration: 260, easing: EASE });
           running.onfinish = function () {
             item.open = false;
