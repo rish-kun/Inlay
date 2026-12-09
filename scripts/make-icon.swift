@@ -1,79 +1,197 @@
 // Draws Snapline's app icon: `swift scripts/make-icon.swift` from the repo root.
-// Writes the Icon Composer layers into Support/AppIcon.icon/Assets (art only, on a 1024
-// canvas; icon.json adds the gradient fill, and macOS the squircle and glass) and a flat
-// preview to docs/icon.png. build-app.sh compiles the .icon with actool.
+// Writes the Icon Composer document Support/AppIcon.icon (icon.json plus a light and a dark
+// SVG per layer in Assets/) and renders the light icon to docs/icon.png with Xcode's ictool.
+// build-app.sh compiles the .icon with actool (Liquid Glass on macOS 26, plus an .icns).
 //
-// Design: four white crop corners around a screen region, with a yellow "snap line" (a ruler) across it.
-import CoreGraphics
+// Design: a cream face (charcoal in dark mode) with four rounded crop-corner brackets, a
+// large "L" block (a rounded square with its bottom-right quadrant cut out) and a small green
+// square sitting in the L's notch. The parts are stacked like pieces of matte clay: each is its
+// own Icon Composer group, so macOS draws it at its own depth with its own soft shadow (face at
+// the back, then the brackets, the L, and the green square on top). Specular and translucency
+// are off so the parts stay matte; each SVG bakes a soft bevel instead (a lit top edge and a
+// shaded bottom edge). Dark mode swaps the face and part colours through `*-specializations`,
+// and tinted/clear icons start from the dark art.
+//
+// The art lives on a 1024 canvas, y down, where the whole canvas is the icon face (macOS adds
+// the squircle mask and margins).
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
-let layers = URL(fileURLWithPath: "Support/AppIcon.icon/Assets")
-let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+let root = URL(fileURLWithPath: "Support/AppIcon.icon")
+let assets = root.appendingPathComponent("Assets")
 
-func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
-    CGColor(colorSpace: srgb, components: [CGFloat(hex >> 16 & 0xFF) / 255, CGFloat(hex >> 8 & 0xFF) / 255, CGFloat(hex & 0xFF) / 255, a])!
+// MARK: Colours (sRGB hex)
+
+let face = (light: 0xF4EEE3 as UInt32, dark: 0x232324 as UInt32)
+let ink = (light: 0x272727 as UInt32, dark: 0xF1EBDF as UInt32)
+let green = (light: 0x32623A as UInt32, dark: 0x3C7244 as UInt32)
+
+func hex(_ c: UInt32) -> String { String(format: "#%06X", c) }
+func srgb(_ c: UInt32) -> String {
+    let v = [c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF].map { String(format: "%.5f", Double($0) / 255) }
+    return "srgb:\(v.joined(separator: ",")),1.00000"
 }
 
-let top = rgb(0x2BD9C9), bottom = rgb(0x2E5BF0)
-let white = rgb(0xFFFFFF), yellow = rgb(0xFFD23F)
+// MARK: Geometry
 
-func canvas(_ size: Int) -> CGContext {
-    CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
-              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-}
-
-func save(_ ctx: CGContext, _ url: URL) {
-    let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
-    precondition(CGImageDestinationFinalize(dest))
-}
-
-// Art in a 1024 y-up space where the whole canvas is the icon face.
-func corners(_ c: CGContext) {
-    let r = CGRect(x: 236, y: 272, width: 552, height: 480), len: CGFloat = 138
-    c.setStrokeColor(white); c.setLineWidth(62); c.setLineCap(.round); c.setLineJoin(.round)
-    for (x, y, dx, dy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1, 1), (r.minX, r.maxY, 1, -1), (r.maxX, r.maxY, -1, -1)] {
-        c.move(to: CGPoint(x: x, y: y + dy * len))
-        c.addLine(to: CGPoint(x: x, y: y))
-        c.addLine(to: CGPoint(x: x + dx * len, y: y))
+/// A path built in a local frame mirrored by (sx, sy) about (ox, oy); arcs flip their sweep
+/// when the frame is mirrored on one axis only.
+struct Path {
+    var d = ""
+    var ox = 0.0, oy = 0.0, sx = 1.0, sy = 1.0
+    func p(_ x: Double, _ y: Double) -> String { "\(ox + sx * x) \(oy + sy * y)" }
+    mutating func move(_ x: Double, _ y: Double) { d += "M\(p(x, y)) " }
+    mutating func line(_ x: Double, _ y: Double) { d += "L\(p(x, y)) " }
+    mutating func arc(_ r: Double, _ x: Double, _ y: Double, clockwise: Bool = true) {
+        d += "A\(r) \(r) 0 0 \((clockwise == (sx * sy > 0)) ? 1 : 0) \(p(x, y)) "
     }
-    c.strokePath()
+    mutating func close() { d += "Z " }
 }
 
-func line(_ c: CGContext) {
-    let a = CGPoint(x: 352, y: 392), b = CGPoint(x: 672, y: 632)
-    c.setStrokeColor(yellow); c.setLineWidth(52); c.setLineCap(.round)
-    c.move(to: a); c.addLine(to: b)
-    c.strokePath()
-    c.setFillColor(yellow)
-    for p in [a, b] { c.fillEllipse(in: CGRect(x: p.x - 54, y: p.y - 54, width: 108, height: 108)) }
+/// Four crop corners as filled outlines: frame 150…874, 40 wide, arms reaching 168 from the
+/// frame edge, round ends. Drawn for the top-left corner and mirrored into the other three.
+func brackets() -> String {
+    let w = 40.0, h = w / 2, c = 150 + h, arm = 168 - w, r = 34.0
+    var path = Path()
+    for (sx, sy) in [(1.0, 1.0), (-1, 1), (1, -1), (-1, -1)] {
+        path.ox = sx > 0 ? 0 : 1024; path.oy = sy > 0 ? 0 : 1024; path.sx = sx; path.sy = sy
+        path.move(c - h, c + arm)
+        path.line(c - h, c + r)
+        path.arc(r + h, c + r, c - h)
+        path.line(c + arm, c - h)
+        path.arc(h, c + arm, c + h)
+        path.line(c + r, c + h)
+        path.arc(r - h, c + h, c + r, clockwise: false)
+        path.line(c + h, c + arm)
+        path.arc(h, c - h, c + arm)
+        path.close()
+    }
+    return path.d
 }
 
-do {   // Icon Composer layers
-    let a = canvas(1024); corners(a); save(a, layers.appendingPathComponent("corners.png"))
-    let b = canvas(1024); line(b); save(b, layers.appendingPathComponent("line.png"))
+/// The L: 250…730 × 240…692 with the quadrant right of x 486 and below y 452 cut away.
+func block() -> String {
+    let (x0, x1, xi, y0, y1, yi) = (250.0, 730.0, 486.0, 240.0, 692.0, 452.0), r = 54.0, ri = 38.0
+    var p = Path()
+    p.move(x0 + r, y0); p.line(x1 - r, y0); p.arc(r, x1, y0 + r)
+    p.line(x1, yi - r); p.arc(r, x1 - r, yi)
+    p.line(xi + ri, yi); p.arc(ri, xi, yi + ri, clockwise: false)
+    p.line(xi, y1 - r); p.arc(r, xi - r, y1)
+    p.line(x0 + r, y1); p.arc(r, x0, y1 - r)
+    p.line(x0, y0 + r); p.arc(r, x0 + r, y0)
+    p.close()
+    return p.d
 }
 
-do {   // Flat preview: Apple's macOS grid, an 824 pt squircle centred on a 1024 canvas.
-    let c = canvas(1024)
-    let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let shape = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
-    c.saveGState()
-    c.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.3))
-    c.addPath(shape); c.setFillColor(bottom); c.fillPath()
-    c.restoreGState()
-    c.saveGState()
-    c.addPath(shape); c.clip()
-    let g = CGGradient(colorsSpace: srgb, colors: [top, bottom] as CFArray, locations: [0, 1])!
-    c.drawLinearGradient(g, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
-    // Art scaled from the full-bleed 1024 face into the body.
-    c.translateBy(x: body.minX, y: body.minY); c.scaleBy(x: body.width / 1024, y: body.height / 1024)
-    c.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: rgb(0x0B2A6B, 0.35))
-    c.beginTransparencyLayer(auxiliaryInfo: nil); corners(c); line(c); c.endTransparencyLayer()
-    c.restoreGState()
-    c.addPath(CGPath(roundedRect: body.insetBy(dx: 1, dy: 1), cornerWidth: 184, cornerHeight: 184, transform: nil))
-    c.setStrokeColor(rgb(0xFFFFFF, 0.18)); c.setLineWidth(2); c.strokePath()
-    save(c, URL(fileURLWithPath: "docs/icon.png"))
+/// The green square, 280 wide, in the L's notch and reaching past the L's bounds.
+func square() -> String {
+    let (x0, y0, s, r) = (532.0, 508.0, 280.0, 54.0)
+    var p = Path()
+    p.move(x0 + r, y0); p.line(x0 + s - r, y0); p.arc(r, x0 + s, y0 + r)
+    p.line(x0 + s, y0 + s - r); p.arc(r, x0 + s - r, y0 + s)
+    p.line(x0 + r, y0 + s); p.arc(r, x0, y0 + s - r)
+    p.line(x0, y0 + r); p.arc(r, x0 + r, y0)
+    p.close()
+    return p.d
+}
+
+// MARK: Layer art
+
+/// How strongly a part's top edge is lit and its bottom edge shaded.
+struct Bevel { var light: Double, shade: Double }
+
+/// A part in one colour with a soft bevel: the area outside the shape, nudged down (white) or
+/// up (black), blurred and clipped to the shape, so its edges round off like soft clay.
+func art(_ d: String, _ colour: UInt32, _ b: Bevel) -> String {
+    let outside = "M-64 -64H1088V1088H-64Z \(d)"
+    return """
+    <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+    <defs><clipPath id="c"><path d="\(d)"/></clipPath>\
+    <filter id="s" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="5"/></filter></defs>
+    <path d="\(d)" fill="\(hex(colour))"/>
+    <g clip-path="url(#c)">\
+    <path d="\(outside)" fill-rule="evenodd" fill="#FFF" fill-opacity="\(b.light)" transform="translate(2 7)" filter="url(#s)"/>\
+    <path d="\(outside)" fill-rule="evenodd" fill="#000" fill-opacity="\(b.shade)" transform="translate(-3 -8)" filter="url(#s)"/>\
+    </g>
+    </svg>
+
+    """
+}
+
+struct Part {
+    let name, d: String
+    let colour: (light: UInt32, dark: UInt32)
+    let bevel: (light: Bevel, dark: Bevel)
+    let shadow: (light: Double, dark: Double)
+}
+
+/// Topmost first (Icon Composer's order).
+let parts = [
+    Part(name: "square", d: square(), colour: green,
+         bevel: (Bevel(light: 0.16, shade: 0.30), Bevel(light: 0.16, shade: 0.30)), shadow: (0.55, 0.9)),
+    Part(name: "block", d: block(), colour: ink,
+         bevel: (Bevel(light: 0.2, shade: 0.45), Bevel(light: 0.5, shade: 0.16)), shadow: (0.5, 0.9)),
+    Part(name: "brackets", d: brackets(), colour: ink,
+         bevel: (Bevel(light: 0.2, shade: 0.4), Bevel(light: 0.5, shade: 0.16)), shadow: (0.35, 0.8)),
+]
+
+// MARK: icon.json
+
+/// Tinted and clear icons reuse the dark art: macOS derives them from luminance, and light
+/// parts on a dark face keep the design readable there (dark parts on cream fade out).
+func specialized(_ light: Any, _ dark: Any) -> [[String: Any]] {
+    [["value": light], ["appearance": "dark", "value": dark], ["appearance": "tinted", "value": dark]]
+}
+
+func group(_ p: Part) -> [String: Any] {
+    [
+        "layers": [["name": p.name, "image-name-specializations": specialized("\(p.name)-light.svg", "\(p.name)-dark.svg")]],
+        "lighting": "individual",
+        "shadow-specializations": specialized(["kind": "neutral", "opacity": p.shadow.light],
+                                              ["kind": "neutral", "opacity": p.shadow.dark]),
+        "specular": false,
+        "translucency": ["enabled": false, "value": 0],
+    ]
+}
+
+let icon: [String: Any] = [
+    "fill-specializations": specialized(["solid": srgb(face.light)], ["solid": srgb(face.dark)]),
+    "groups": parts.map(group),
+    "supported-platforms": ["squares": ["macOS"]],
+]
+
+// MARK: Write
+
+let fm = FileManager.default
+try? fm.removeItem(at: assets)
+try fm.createDirectory(at: assets, withIntermediateDirectories: true)
+for p in parts {
+    try art(p.d, p.colour.light, p.bevel.light).write(to: assets.appendingPathComponent("\(p.name)-light.svg"), atomically: true, encoding: .utf8)
+    try art(p.d, p.colour.dark, p.bevel.dark).write(to: assets.appendingPathComponent("\(p.name)-dark.svg"), atomically: true, encoding: .utf8)
+}
+let json = try JSONSerialization.data(withJSONObject: icon, options: [.prettyPrinted, .sortedKeys])
+try (String(decoding: json, as: UTF8.self) + "\n").write(to: root.appendingPathComponent("icon.json"), atomically: true, encoding: .utf8)
+
+// MARK: README preview
+
+/// Renders the light icon with ictool from a copy off the repo volume (exFAT `._` files trip it).
+let ictool = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
+if fm.isExecutableFile(atPath: ictool) {
+    let tmp = fm.temporaryDirectory.appendingPathComponent("snapline-icon-\(getpid())")
+    try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tmp) }
+    let copy = tmp.appendingPathComponent("AppIcon.icon")
+    try fm.createDirectory(at: copy.appendingPathComponent("Assets"), withIntermediateDirectories: true)
+    let files = try fm.contentsOfDirectory(atPath: assets.path).filter { !$0.hasPrefix("._") }.map { "Assets/\($0)" }
+    for rel in ["icon.json"] + files {
+        try fm.copyItem(at: root.appendingPathComponent(rel), to: copy.appendingPathComponent(rel))
+    }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: ictool)
+    p.arguments = [copy.path, "--export-image", "--output-file", fm.currentDirectoryPath + "/docs/icon.png",
+                   "--platform", "macOS", "--rendition", "Default", "--width", "512", "--height", "512", "--scale", "2"]
+    p.standardOutput = FileHandle.nullDevice
+    try p.run(); p.waitUntilExit()
+    precondition(p.terminationStatus == 0, "ictool failed")
+} else {
+    print("ictool not found (needs Xcode 26); docs/icon.png not updated")
 }
