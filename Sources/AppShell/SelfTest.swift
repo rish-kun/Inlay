@@ -25,6 +25,7 @@ extension AppDelegate {
         if args.contains("--flow-selftest") { runFlowSelfTest(); return true }
         if args.contains("--stack-selftest") { runStackSelfTest(); return true }
         if args.contains("--ux-snapshots") { runUXSnapshots(); return true }
+        if args.contains("--demo-video") { runDemoVideo(); return true }
         return false
     }
 

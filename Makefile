@@ -7,7 +7,7 @@ export SNAPLINE_BUILD_DIR := $(B)
 APP := $(B)/Inlay.app
 SAPP := $(B)/Inlay-selftest.app
 
-.PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest stacktest uxshots install-cli clitest cli-docs
+.PHONY: app selftest-app test verify run install tidy clean perm bench overlaytest editortest snapshot settingsshot perf cert ocrtest scrolltest flowtest stacktest uxshots demovideo install-cli clitest cli-docs
 
 app:
 	bash scripts/build-app.sh
@@ -79,6 +79,13 @@ stacktest: selftest-app
 # `make uxshots ONLY=toast` takes just the toast's.
 uxshots: selftest-app
 	open -n -W "$(SAPP)" --args --ux-snapshots $(if $(ONLY),--only $(ONLY)); cat "$(B)/ux/ux.txt"; rm -rf "$(SAPP)"
+
+# The landing page's product video (light and dark), its posters and the annotated stills: the real
+# editor marked up by a scripted pointer on a drawn mock page, recorded from Inlay's own windows only
+# (needs the screen unlocked). Writes into site/assets (see scripts/demo-assets.sh); ONLY=light|dark.
+demovideo: selftest-app
+	rm -rf "$(B)/demo"; open -n -W --stdout "$(B)/demo-run.txt" "$(SAPP)" --args --demo-video --out "$(B)/demo" $(if $(ONLY),--only $(ONLY)); cat "$(B)/demo-run.txt"; rm -rf "$(SAPP)"
+	bash scripts/demo-assets.sh "$(B)/demo" site/assets
 
 ocrtest: selftest-app
 	rm -f "$(B)/ocr.txt"; open -n -W --stdout "$(B)/ocr.txt" "$(SAPP)" --args --ocr-selftest; cat "$(B)/ocr.txt"; rm -rf "$(SAPP)"
