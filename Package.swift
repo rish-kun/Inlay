@@ -45,7 +45,7 @@ let package = Package(
         .testTarget(name: "EditorTests", dependencies: ["Editor", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
         .testTarget(name: "PinTests", dependencies: ["Pin"], swiftSettings: settings),
-        .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "TestSupport", "Imaging"], swiftSettings: settings),
+        .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "Capture", "TestSupport", "Imaging"], swiftSettings: settings),
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "InlayProtocolTests", dependencies: ["InlayProtocol"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport", "Recognition"], swiftSettings: settings),

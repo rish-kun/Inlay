@@ -140,3 +140,31 @@ import Annotations
     canvas.sync(with: doc)
     #expect(canvas.bounds.width == 100)
 }
+
+/// A crop drag's autoscroll timer ends with the canvas's window, even when no mouse-up ever comes
+/// (the editor closed mid-drag), and with the canvas itself.
+@Test @MainActor func dragAutoscrollTimerEndsWhenTheCanvasLeavesItsWindow() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let canvas = CanvasView(image: TestImages.solid(width: 400, height: 400, rgba: (255, 255, 255, 255)), scale: 1)
+    window.contentView?.addSubview(canvas)
+    canvas.autoscrollsDrag = { true }
+    let drag = try #require(NSEvent.mouseEvent(with: .leftMouseDragged, location: CGPoint(x: 50, y: 250), modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    canvas.mouseDragged(with: drag)
+    #expect(canvas.isAutoscrolling)
+    canvas.removeFromSuperview()
+    #expect(!canvas.isAutoscrolling)
+
+    // A canvas dropped mid-drag (nothing holds it, the timer included): its deinit ends the timer.
+    weak var gone: CanvasView?
+    autoreleasepool {
+        let c = CanvasView(image: TestImages.solid(width: 400, height: 400, rgba: (255, 255, 255, 255)), scale: 1)
+        c.autoscrollsDrag = { true }
+        c.mouseDragged(with: drag)
+        #expect(c.isAutoscrolling)
+        gone = c
+    }
+    #expect(gone == nil)
+}

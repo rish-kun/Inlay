@@ -203,7 +203,7 @@ public final class CaptureCoordinator {
             switch session.stopReason {
             case .maxHeight: Toast.show("Stopped at the \(settings.scrollMaxHeight.formatted()) px limit")
             case .lostTrack: Toast.show("Stopped where the page stopped lining up")
-            case .reachedEnd, .pointerAway, nil: break
+            case .reachedEnd, .pointerAway, .targetGone, nil: break
             }
         case .cancelled: break
         case .failed(let message): Toast.show(message, kind: .error)

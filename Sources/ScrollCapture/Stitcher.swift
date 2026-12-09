@@ -91,9 +91,10 @@ public final class Stitcher {
 /// automatic ones with `AutoScrollPacer` (which shares its reasons).
 public struct ScrollProgress {
     public enum Mode: Sendable { case auto, manual }
-    /// `pointerAway`: automatic scrolling without its HUD (the command line) waited too long for
-    /// the pointer to come back over the region.
-    public enum StopReason: Equatable, Sendable { case reachedEnd, lostTrack, maxHeight, pointerAway }
+    /// `pointerAway`, `targetGone`: automatic scrolling without its HUD (the command line) waited
+    /// too long for the pointer to come back over the region, or for the captured window to be
+    /// under it again.
+    public enum StopReason: Equatable, Sendable { case reachedEnd, lostTrack, maxHeight, pointerAway, targetGone }
     public enum Decision: Equatable, Sendable {
         case `continue`
         case stop(StopReason)

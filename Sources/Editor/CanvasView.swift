@@ -284,6 +284,7 @@ final class CanvasView: NSView {
 
     isolated deinit {
         if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        autoscrollTimer?.invalidate()
     }
 
     /// Selection and crop overlays always sit above the annotations.
@@ -663,7 +664,9 @@ final class CanvasView: NSView {
         if autoscroll(with: event) { redispatchDrag() }
         if autoscrollTimer == nil {
             // Keeps scrolling while the pointer rests past the edge (no drag events come then).
-            autoscrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            // Stops itself once the canvas is gone (it holds the canvas weakly), or out of its window.
+            autoscrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+                if self == nil { timer.invalidate(); return }
                 MainActor.assumeIsolated { self?.autoscrollTick() }
             }
         }
@@ -680,8 +683,17 @@ final class CanvasView: NSView {
     private var autoscrollTimer: Timer?
     private var lastDrag: NSEvent?
 
+    /// A drag's autoscroll timer is running.
+    var isAutoscrolling: Bool { autoscrollTimer != nil }
+
+    /// Leaving the window (the editor closing mid-drag) ends the drag's autoscroll: no mouse-up comes then.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { stopAutoscroll() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     private func autoscrollTick() {
-        guard let e = lastDrag, NSEvent.pressedMouseButtons & 1 != 0, autoscrollsDrag?() == true else { stopAutoscroll(); return }
+        guard let e = lastDrag, window != nil, NSEvent.pressedMouseButtons & 1 != 0, autoscrollsDrag?() == true else { stopAutoscroll(); return }
         guard !visibleRect.contains(convert(e.locationInWindow, from: nil)) else { return }
         if autoscroll(with: e) { redispatchDrag() }
     }

@@ -30,15 +30,30 @@ import TestSupport
     #expect(p.record(.still, height: 1400) == .stop(.reachedEnd))
 }
 
-@Test func waitsLongerAfterStepsThatShowedNothingNew() {
+@Test func givesThePageLongerToLoadAfterStepsThatShowedNothingNew() {
     var p = AutoScrollPacer(regionHeight: 400, speed: 2, maxHeight: 20_000)
-    #expect(p.settleTimeout == .milliseconds(700))
+    #expect(p.graceBeforeStep == .zero)
     _ = p.record(.still, height: 1000)
-    #expect(p.settleTimeout == .milliseconds(1200))
+    #expect(p.graceBeforeStep == .milliseconds(500))
     _ = p.record(.still, height: 1000)
-    #expect(p.settleTimeout == .milliseconds(1800))
+    #expect(p.graceBeforeStep == .milliseconds(1200))
+    // Content that arrived in the grace counts as movement: no grace before the next step.
     _ = p.record(.moved(error: 0), height: 1300)
+    #expect(p.graceBeforeStep == .zero)
     #expect(p.settleTimeout == .milliseconds(700))
+}
+
+/// The end is never declared during a wait: after the longest grace the pacer asks for one more
+/// step (a probe for content loaded below the view), and only that step coming back still ends it.
+@Test func theEndIsDeclaredByAProbeAfterTheLongestGrace() {
+    var p = AutoScrollPacer(regionHeight: 400, speed: 2, maxHeight: 20_000)
+    #expect(p.record(.still, height: 1000) == .scroll)
+    #expect(p.record(.still, height: 1000) == .scroll)
+    #expect(p.graceBeforeStep == .milliseconds(1200))   // the longest grace, then the probe:
+    #expect(p.record(.moved(error: 0.5), height: 1500) == .scroll)   // it found more
+    #expect(p.record(.still, height: 1500) == .scroll)
+    #expect(p.record(.still, height: 1500) == .scroll)
+    #expect(p.record(.still, height: 1500) == .stop(.reachedEnd))   // this probe found nothing
 }
 
 @Test func uncertainMatchesSlowDownAndConfidentOnesRecover() {

@@ -6,8 +6,9 @@ import CoreGraphics
 /// - Steps start at the Settings speed's share of the region's height. A match that only just
 ///   passed shrinks the next step (more overlap to match against); confident matches grow it back.
 ///   A step that lost track is undone and retried at half the size.
-/// - A step after which nothing moved waits longer next time, for pages that load more content as
-///   they reach the end; three in a row mean the end of the content.
+/// - After a step that showed nothing new, the page gets a grace period to load more (longer each
+///   time; the session watches it meanwhile) before the next step probes it again. Three still
+///   steps in a row mean the end, so the end is always declared by a probe made after the longest grace.
 /// - Five lost steps in a row give up, keeping what was stitched; so does reaching the max height.
 public struct AutoScrollPacer: Sendable {
     public enum Outcome: Equatable, Sendable {
@@ -50,10 +51,14 @@ public struct AutoScrollPacer: Sendable {
         self.maxHeight = maxHeight
     }
 
-    /// How long to wait for the page's next frame after a step: longer after steps that showed
-    /// nothing new, so content that loads as the page nears its end has time to arrive.
-    public var settleTimeout: Duration {
-        .milliseconds([700, 1200, 1800][min(stillCount, 2)])
+    /// How long to wait for the page's next frame after a step.
+    public let settleTimeout: Duration = .milliseconds(700)
+
+    /// How long to watch the page before the next step: nothing after a step that moved; after
+    /// still ones, time for content that loads as the page nears its end (below the view, it only
+    /// shows once the next step probes for it).
+    public var graceBeforeStep: Duration {
+        .milliseconds([0, 500, 1200][min(stillCount, 2)])
     }
 
     /// Records one step's outcome and the stitched height so far; says what to do next.

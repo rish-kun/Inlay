@@ -104,29 +104,34 @@ public final class ScrollSession {
 
         if case .auto = mode { takePointer() }
         defer { if case .auto = mode { returnPointer() } }
-        var pausedAt: ContinuousClock.Instant?
+        var heldSince: ContinuousClock.Instant?
         var catchUp: CGFloat = 0
+        /// A rollback waiting to be sent (through the same checks as every step).
+        var pendingUndo: CGFloat?
+        /// The newest frame looked at, so a wait only looks at frames newer than it.
+        var seen = first.number
+        /// The grace before the next step has been given.
+        var graced = false
 
         loop: while stopRequested == nil {
             switch mode {
             case .auto(let d):
-                // Wheel events go to the window under the pointer: with the pointer away (on its way
-                // to Stop, say), scrolling would reach some other window, so it waits for it instead.
+                // Nothing is sent while the pointer is away from the area (on its way to Stop, say) or
+                // the window under it isn't the captured one: wheel events would reach another window.
                 // Without a HUD (the command line) nobody sees it waiting: it keeps what it has after a while.
-                guard pointerOverRegion else {
-                    let since = pausedAt ?? .now
-                    if pausedAt == nil { pausedAt = since; hud?.setStatus(Self.pausedStatus) }
+                if let hold = scrollHold() {
+                    guard hold != .stopped else { break loop }
+                    let since = heldSince ?? .now
+                    if heldSince == nil { heldSince = since }
+                    hud?.setStatus(hold == .pointerAway ? Self.pointerAwayStatus : Self.targetChangedStatus)
                     if hud == nil, ContinuousClock.now - since > .seconds(10) {
-                        stopReason = .pointerAway
+                        stopReason = hold == .pointerAway ? .pointerAway : .targetGone
                         break loop
                     }
                     try? await Task.sleep(for: .milliseconds(150))
                     continue
                 }
-                if pausedAt != nil { pausedAt = nil; hud?.setStatus(Self.autoStatus) }
-                // A step makes up any distance an undo left the page behind the last stitched frame.
-                let points = pacer.step + catchUp
-                catchUp = 0
+                if heldSince != nil { heldSince = nil; hud?.setStatus(Self.autoStatus) }
                 let expected = Int(pacer.step * display.scale)
                 // Near the expected shift first (cheaper, and never fooled by a repeating page); then
                 // any shift, for a page that moved less (its end) or more than it was asked to.
@@ -134,51 +139,71 @@ public final class ScrollSession {
                     ScrollMatcher.match(previous: previous.profile, current: f.profile, direction: d, expected: expected)
                         ?? ScrollMatcher.match(previous: previous.profile, current: f.profile, direction: d)
                 }
-                let sent = stream.frameCount, sentAt = ContinuousClock.now, wait = pacer.settleTimeout
-                scroll(by: d == .down ? -points : points)
-                let outcome: AutoScrollPacer.Outcome
-                if var frame = await stream.settledFrame(after: sent, timeout: wait) {
-                    var match = matchAhead(frame)
-                    if match == nil, let later = await stream.settledFrame(after: frame.number, timeout: .milliseconds(400)) {
-                        // Still changing (a redraw, content arriving): judged again once it has settled.
-                        frame = later
-                        match = matchAhead(frame)
-                    }
-                    if let match, match.shift > 0 {
-                        if let image = frame.copyImage(), stitcher.append(image, match: match) {
-                            previous = frame
-                            report(stitcher, newest: image)
-                            outcome = .moved(error: match.error)
-                        } else {
-                            outcome = .lost
-                        }
-                    } else {
-                        outcome = match == nil ? .lost : .still
-                    }
-                } else {
-                    outcome = .still   // no new frame at all: the page didn't move
+                /// Stitches `f` if it shows the page moved on from the last stitched frame.
+                func examine(_ f: Frame) -> AutoScrollPacer.Outcome {
+                    seen = max(seen, f.number)
+                    guard let match = matchAhead(f) else { return .lost }
+                    guard match.shift > 0 else { return .still }
+                    guard let image = f.copyImage(), stitcher.append(image, match: match) else { return .lost }
+                    previous = f
+                    report(stitcher, newest: image)
+                    return .moved(error: match.error)
                 }
-                if outcome == .still {
-                    // A page that loads more as it nears its end gets the whole wait, even when an
-                    // unchanged frame came sooner.
-                    let left = wait - (ContinuousClock.now - sentAt)
-                    if left > .zero { try? await Task.sleep(for: left) }
+
+                if let undo = pendingUndo {
+                    // Lost track (the step overshot, or the page jumped): undo the step, so the page is
+                    // back near the last matched frame. If that left it behind the frame (the step hadn't
+                    // moved it all the way), the next step makes up the difference.
+                    let back = stream.frameCount
+                    guard dispatch(by: undo) == nil else { continue }
+                    pendingUndo = nil
+                    if let f = await stream.settledFrame(after: back, timeout: .milliseconds(500)) {
+                        seen = max(seen, f.number)
+                        if let behind = ScrollMatcher.match(previous: previous.profile, current: f.profile, direction: d == .down ? .up : .down),
+                           behind.shift > 0 {
+                            catchUp = CGFloat(behind.shift) / display.scale
+                        }
+                    }
+                    continue
+                }
+
+                let grace = pacer.graceBeforeStep
+                if grace > .zero, !graced {
+                    graced = true
+                    // After steps that showed nothing new: time for the page to load more, watching it
+                    // (content may appear in view). Then the next step probes for what loaded below.
+                    let deadline = ContinuousClock.now + grace
+                    var moved: AutoScrollPacer.Outcome?
+                    while stopRequested == nil, case let left = deadline - .now, left > .zero,
+                          let f = await stream.settledFrame(after: seen, timeout: left) {
+                        let o = examine(f)
+                        if case .moved = o { moved = o; break }
+                    }
+                    if let moved, case .stop(let reason) = pacer.record(moved, height: stitcher.height) {
+                        stopReason = reason
+                        break loop
+                    }
+                    if moved == nil, ContinuousClock.now < deadline { try? await Task.sleep(for: deadline - .now) }
+                    continue   // the checks again before the probe: the wait gave Stop and the pointer time
+                }
+
+                // A step makes up any distance an undo left the page behind the last stitched frame.
+                let points = pacer.step + catchUp
+                let sent = stream.frameCount
+                guard dispatch(by: d == .down ? -points : points) == nil else { continue }
+                catchUp = 0
+                graced = false
+                var outcome = AutoScrollPacer.Outcome.still   // no new frame at all: the page didn't move
+                if let frame = await stream.settledFrame(after: sent, timeout: pacer.settleTimeout) {
+                    outcome = examine(frame)
+                    if outcome == .lost, let later = await stream.settledFrame(after: frame.number, timeout: .milliseconds(400)) {
+                        // Still changing (a redraw, content arriving): judged again once it has settled.
+                        outcome = examine(later)
+                    }
                 }
                 switch pacer.record(outcome, height: stitcher.height) {
-                case .scroll:
-                    break
-                case .undoAndRetry:
-                    // Lost track (the step overshot, or the page jumped): undo the step, so the page
-                    // is back near the last matched frame, and go on with smaller steps. If the undo
-                    // left it behind that frame (the step hadn't moved it all the way), the next
-                    // step makes up the difference.
-                    let back = stream.frameCount
-                    scroll(by: d == .down ? points : -points)
-                    if let f = await stream.settledFrame(after: back, timeout: .milliseconds(500)),
-                       let behind = ScrollMatcher.match(previous: previous.profile, current: f.profile, direction: d == .down ? .up : .down),
-                       behind.shift > 0 {
-                        catchUp = CGFloat(behind.shift) / display.scale
-                    }
+                case .scroll: break
+                case .undoAndRetry: pendingUndo = d == .down ? points : -points
                 case .stop(let reason):
                     stopReason = reason
                     break loop
@@ -206,7 +231,8 @@ public final class ScrollSession {
     }
 
     static let autoStatus = "Scrolling… Return stops, Esc cancels"
-    static let pausedStatus = "Paused: move the pointer back over the area to go on"
+    static let pointerAwayStatus = "Paused: move the pointer back over the area to go on"
+    static let targetChangedStatus = "Paused: the window being captured isn't under the area. Bring it back to go on"
 
     private func report(_ stitcher: Stitcher, newest: CGImage) {
         onProgress?(stitcher.height)
@@ -225,12 +251,38 @@ public final class ScrollSession {
         return region.contains(p)
     }
 
-    /// Scroll events go to the window under the pointer, so put it over the region.
+    /// The window under the region's centre when auto-scrolling began: the one being captured.
+    private var target: ScrollTarget?
+
+    /// The window under the pointer is still that one, where it was (one window-list read).
+    private var targetUnchanged: Bool {
+        guard scrollDriver == nil, let start = target else { return true }
+        let now = Self.pointerLocation.flatMap { ScrollTarget.topmost(at: $0, in: ScrollTarget.onScreen(), excluding: getpid()) }
+        return ScrollTarget.unchanged(start: start, now: now)
+    }
+
+    /// Why a scroll can't be sent now, if it can't.
+    private func scrollHold() -> ScrollHold? {
+        ScrollHold.check(stopped: stopRequested != nil, pointerOverRegion: pointerOverRegion, targetUnchanged: targetUnchanged)
+    }
+
+    /// The one way a synthetic scroll is sent: checked immediately before sending, since the loop's
+    /// waits let Stop, Esc, the pointer or the windows change in between. Nil when it was sent;
+    /// otherwise what held it. Positive scrolls up (content moves down).
+    func dispatch(by points: CGFloat) -> ScrollHold? {
+        if let hold = scrollHold() { return hold }
+        if let scrollDriver { scrollDriver(points) } else { postScroll(points: points) }
+        return nil
+    }
+
+    /// Scroll events go to the window under the pointer, so put it over the region, and note
+    /// which window that is.
     private func takePointer() {
         guard scrollDriver == nil else { return }
         pointerHome = Self.pointerLocation
         CGWarpMouseCursorPosition(regionCenter)
         CGAssociateMouseAndMouseCursorPosition(1)
+        target = ScrollTarget.topmost(at: regionCenter, in: ScrollTarget.onScreen(), excluding: getpid())
     }
 
     /// Puts the pointer back where it was, unless the user has moved it since (to Stop, say).
@@ -240,11 +292,6 @@ public final class ScrollSession {
         guard let now = Self.pointerLocation, hypot(now.x - regionCenter.x, now.y - regionCenter.y) < 2 else { return }
         CGWarpMouseCursorPosition(home)
         CGAssociateMouseAndMouseCursorPosition(1)
-    }
-
-    /// Scrolls the page `points`; positive scrolls up (content moves down).
-    private func scroll(by points: CGFloat) {
-        if let scrollDriver { scrollDriver(points) } else { postScroll(points: points) }
     }
 
     /// Pixel-unit wheel events in a few chunks (some apps clamp a single big delta).
