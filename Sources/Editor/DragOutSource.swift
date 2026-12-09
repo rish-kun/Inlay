@@ -2,28 +2,92 @@ import AppKit
 import Imaging
 import UniformTypeIdentifiers
 
-/// Drag-out as a file promise: the PNG is encoded off the main thread only when dropped.
+/// The PNG a drag-out drops, encoded once, off the main thread, as soon as the drag begins: into
+/// `<name>.png` in a folder of its own under `~/Library/Caches/<bundle id>/Drag`, so a receiver
+/// given the file's URL (rather than a promise) copies a file with the user's file name. Folders
+/// more than a day old go when the next drag begins (a receiver may still be reading a recent one).
+final class DragOutFile: @unchecked Sendable {
+    let url: URL
+    private let encoded = DispatchSemaphore(value: 0)
+    private var written = false   // set before `encoded` is signalled, read after waiting on it
+
+    /// How long a drop waits for the encode (only a stuck one takes this long).
+    static let dropWait: TimeInterval = 5
+
+    static var directory: URL { SharedPNG.directory.deletingLastPathComponent().appending(path: "Drag") }
+
+    init(image: CGImage, fileName: String, in directory: URL = DragOutFile.directory) {
+        let folder = directory.appending(path: "\(getpid())-\(UUID().uuidString)")
+        url = folder.appending(path: Self.safeName(fileName) + ".png")
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            Self.sweep(directory, olderThan: 24 * 3600)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
+                written = true
+            } catch {
+                written = false
+            }
+            encoded.signal()
+        }
+    }
+
+    /// The file once it's written (waiting at most `timeout` for it); nil if it couldn't be.
+    func file(waitingAtMost timeout: TimeInterval = dropWait) -> URL? {
+        guard encoded.wait(timeout: .now() + timeout) == .success else { return nil }
+        encoded.signal()   // for the next caller
+        return written ? url : nil
+    }
+
+    /// A file name the file system takes: no path separators, not hidden, not empty.
+    static func safeName(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        return cleaned.isEmpty ? "Inlay" : cleaned
+    }
+
+    private static func sweep(_ directory: URL, olderThan age: TimeInterval) {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for folder in folders {
+            guard let date = try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  -date.timeIntervalSinceNow > age else { continue }
+            try? fm.removeItem(at: folder)
+        }
+    }
+}
+
+/// Drag-out as a file promise (Finder, Mail, Notes…) that also offers the PNG's file URL, for
+/// receivers that don't take promises (browsers, Electron apps such as Slack). Both come from the
+/// one `DragOutFile` encode, begun with the drag.
 final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
     let image: CGImage
     let fileName: String
+    let file: DragOutFile
     private let queue: OperationQueue = {
         let q = OperationQueue()
         q.qualityOfService = .userInitiated
         return q
     }()
 
-    init(image: CGImage, fileName: String) {
+    init(image: CGImage, fileName: String, directory: URL = DragOutFile.directory) {
         self.image = image
-        self.fileName = fileName
+        self.fileName = DragOutFile.safeName(fileName)
+        file = DragOutFile(image: image, fileName: fileName, in: directory)
     }
 
     func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
         fileName + ".png"
     }
 
+    /// Copies the encoded file to where the receiver wants it (encoding there if that failed).
     func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
         do {
-            try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
+            if let encoded = file.file() {
+                try ImageEncoder.placeAtomically(at: url) { try FileManager.default.copyItem(at: encoded, to: $0) }
+            } else {
+                try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
+            }
             completionHandler(nil)
         } catch {
             completionHandler(error)
@@ -31,6 +95,31 @@ final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked S
     }
 
     func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { queue }
+}
+
+/// The drag's pasteboard writer: the file promise plus the file's URL. The URL is written with the
+/// drag, not promised (`NSFilePromiseProvider` never serves a subclass's promised type: it reads
+/// back empty). It names a file still being encoded then, which is written long before a drop:
+/// moving the pointer from the toolbar into another app takes far longer than one encode.
+final class DragOutProvider: NSFilePromiseProvider {
+    private var source: DragOutSource? { delegate as? DragOutSource }
+
+    convenience init(source: DragOutSource) {
+        self.init(fileType: UTType.png.identifier, delegate: source)
+    }
+
+    override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        super.writableTypes(for: pasteboard) + [.fileURL]
+    }
+
+    override func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+        type == .fileURL ? [] : super.writingOptions(forType: type, pasteboard: pasteboard)
+    }
+
+    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        guard type == .fileURL else { return super.pasteboardPropertyList(forType: type) }
+        return source.flatMap { ($0.file.url as NSURL).pasteboardPropertyList(forType: .fileURL) }
+    }
 }
 
 /// Starts a drag of `image` from `view`, keeping the promise delegate alive until it ends.
@@ -43,16 +132,28 @@ public final class DragOutSession: NSObject, NSDraggingSource {
         self.source = source
     }
 
-    public static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent) {
+    /// The drag image's longest side, in points: a small thumbnail under the pointer.
+    static let previewSide: CGFloat = 128
+
+    /// Where the thumbnail sits: `image`'s shape fitted into `previewSide`, centred on `point`.
+    static func previewFrame(for size: CGSize, at point: NSPoint) -> NSRect {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let k = previewSide / max(w, h)
+        let fitted = NSSize(width: max(16, (w * k).rounded()), height: max(16, (h * k).rounded()))
+        return NSRect(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2, width: fitted.width, height: fitted.height)
+    }
+
+    @discardableResult
+    public static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent) -> NSDraggingSession {
         let session = DragOutSession(source: DragOutSource(image: image, fileName: fileName))
-        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: session.source)
-        let item = NSDraggingItem(pasteboardWriter: provider)
-        let preview = NSImage(cgImage: image, size: .zero)
-        let w: CGFloat = 120, h = max(20, w * CGFloat(image.height) / CGFloat(max(image.width, 1)))
+        let item = NSDraggingItem(pasteboardWriter: DragOutProvider(source: session.source))
         let p = view.convert(event.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: min(h, 160)), contents: preview)
+        item.setDraggingFrame(previewFrame(for: CGSize(width: image.width, height: image.height), at: p),
+                              contents: NSImage(cgImage: image, size: .zero))
         active.insert(session)
-        view.beginDraggingSession(with: [item], event: event, source: session)
+        let dragging = view.beginDraggingSession(with: [item], event: event, source: session)
+        dragging.animatesToStartingPositionsOnCancelOrFail = true
+        return dragging
     }
 
     public nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

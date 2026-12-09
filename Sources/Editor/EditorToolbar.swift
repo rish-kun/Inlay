@@ -409,8 +409,31 @@ final class DragHandleView: SLControl {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Where the press went down (window coordinates); nil once its drag has begun.
+    private var pressPoint: NSPoint?
+
     override var intrinsicContentSize: NSSize { Self.size }
-    override func mouseDragged(with event: NSEvent) { onDragStart?(event) }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        pressPoint = isPressed ? event.locationInWindow : nil
+    }
+
+    /// Past a few points the press becomes a drag of the image (once per press); the session
+    /// takes the mouse from there, so the pressed look goes now.
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = pressPoint,
+              hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > ThumbnailView.dragThreshold else { return }
+        pressPoint = nil
+        cancelPress()
+        onDragStart?(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        pressPoint = nil
+        super.mouseUp(with: event)
+    }
+
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func draw(_ dirtyRect: NSRect) {

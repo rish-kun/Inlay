@@ -38,6 +38,8 @@ public final class Settings {
     public var afterCaptureSave: Bool { get { bool("afterCaptureSave", false) } set { set(newValue, "afterCaptureSave") } }
     public var downscaleRetina: Bool { get { bool("downscaleRetina", false) } set { set(newValue, "downscaleRetina") } }
     public var escCopies: Bool { get { bool("escCopies", true) } set { set(newValue, "escCopies") } }
+    /// A Copy or Save of the image in the editor closes it once done, as in Shottr.
+    public var closeEditorAfterOutput: Bool { get { bool("closeEditorAfterOutput", true) } set { set(newValue, "closeEditorAfterOutput") } }
     public var launchAtLogin: Bool { get { bool("launchAtLogin", false) } set { set(newValue, "launchAtLogin") } }
     public var hideMenuBarIcon: Bool { get { bool("hideMenuBarIcon", false) } set { set(newValue, "hideMenuBarIcon") } }
     /// Restore Previous Capture keeps recent captures on disk (as Shottr does).

@@ -10,9 +10,14 @@ public struct EditorActions {
     /// Puts the image on the clipboard; it's composed and encoded off the main thread (see
     /// `exportSnapshot`). The returned task is true once it's ready to paste; nil: refused.
     public var copy: @MainActor (SharedPNG) -> Task<Bool, Never>?
-    public var save: @MainActor (CGImage) -> Void
-    public var saveAs: @MainActor (CGImage) -> Void
+    /// Save and Save As: the task is true once the file is written; nil when nothing was saved
+    /// (Save As's panel dismissed, say).
+    public var save: @MainActor (CGImage) -> Task<Bool, Never>?
+    public var saveAs: @MainActor (CGImage) -> Task<Bool, Never>?
     public var pin: @MainActor (CGImage) -> Void
+    /// Whether a Copy or Save of the image that worked closes the editor (Settings ▸ General),
+    /// asked each time.
+    public var closesAfterOutput: @MainActor () -> Bool
     /// File name (without extension) for drag-out, from the user's template.
     public var fileName: @MainActor () -> String
     /// Runs an area capture for Add Capture and hands back the image and its scale (nil if cancelled).
@@ -24,8 +29,9 @@ public struct EditorActions {
     /// File ▸ Previous / Next Capture (⌘[ / ⌘]) in this editor: `true` steps to the older one.
     public var stepHistory: @MainActor (EditorWindowController, Bool) -> Void
 
-    public init(copy: @escaping @MainActor (SharedPNG) -> Task<Bool, Never>?, save: @escaping @MainActor (CGImage) -> Void,
-                saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
+    public init(copy: @escaping @MainActor (SharedPNG) -> Task<Bool, Never>?, save: @escaping @MainActor (CGImage) -> Task<Bool, Never>?,
+                saveAs: @escaping @MainActor (CGImage) -> Task<Bool, Never>?, pin: @escaping @MainActor (CGImage) -> Void,
+                closesAfterOutput: @escaping @MainActor () -> Bool = { false },
                 fileName: @escaping @MainActor () -> String = { "Inlay" },
                 addCapture: @escaping @MainActor (@escaping @MainActor ((CGImage, CGFloat)?) -> Void) -> Void = { $0(nil) },
                 backdropChanged: @escaping @MainActor (Backdrop) -> Void = { _ in },
@@ -35,11 +41,19 @@ public struct EditorActions {
         self.save = save
         self.saveAs = saveAs
         self.pin = pin
+        self.closesAfterOutput = closesAfterOutput
         self.fileName = fileName
         self.addCapture = addCapture
         self.backdropChanged = backdropChanged
         self.recognizeText = recognizeText
         self.stepHistory = stepHistory
+    }
+
+    /// Save and Save As that don't say how they went (tests): the editor never closes after them.
+    public init(copy: @escaping @MainActor (SharedPNG) -> Task<Bool, Never>?, save: @escaping @MainActor (CGImage) -> Void,
+                saveAs: @escaping @MainActor (CGImage) -> Void, pin: @escaping @MainActor (CGImage) -> Void,
+                fileName: @escaping @MainActor () -> String = { "Inlay" }) {
+        self.init(copy: copy, save: { save($0); return nil }, saveAs: { saveAs($0); return nil }, pin: pin, fileName: fileName)
     }
 }
 
@@ -76,6 +90,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The style for new annotations; changing it restyles the selected annotation.
     public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
     public var onClose: (() -> Void)?
+    /// The window has closed (`windowWillClose` ran).
+    private(set) var hasClosed = false
     /// The highlighter keeps its own colour, from its own palette.
     public var highlighterColor = RGBAColor.highlighterPalette[0]
 
@@ -618,6 +634,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     public func windowWillClose(_ notification: Notification) {
+        hasClosed = true
         Self.openCount -= 1
         if Self.openCount <= 0 {
             Self.openCount = 0
@@ -1042,11 +1059,34 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Copy Image: on the clipboard at once, composed off the main thread from a snapshot of the
     /// editor as it is now; "Copied" once a paste would get it.
-    @objc func copyImage(_ sender: Any?) {
+    @objc func copyImage(_ sender: Any?) { copyImageThenClose() }
+
+    /// Copy Image; once the image is on the clipboard, the editor closes if Settings says so (see
+    /// `outputFinished`). The task is for tests to await.
+    @discardableResult
+    func copyImageThenClose() -> Task<Void, Never>? {
         // Checked first: a copy that is going to fail never clears the clipboard.
-        guard fitsOutputLimit() else { return }
-        guard let written = actions.copy(exportSnapshot()) else { Self.announceCopy(false); return }
-        Task { Self.announceCopy(await written.value) }
+        guard fitsOutputLimit() else { return nil }
+        guard let written = actions.copy(exportSnapshot()) else { Self.announceCopy(false); return nil }
+        return Task { [weak self] in
+            let copied = await written.value
+            Self.announceCopy(copied)
+            self?.outputFinished(copied)
+        }
+    }
+
+    /// After a Copy or Save of the image: one that worked closes the editor when Settings ▸
+    /// General says to (as Shottr does), the way ⌘W does, so the capture is kept for Restore
+    /// Previous and the app shell hears of it. The toast stays (it isn't the window's), and so does
+    /// the clipboard's image (it never depended on the editor). Not again once the window has
+    /// closed (Esc copies, then closes at once).
+    func outputFinished(_ succeeded: Bool) {
+        guard Self.closesAfterOutput(succeeded: succeeded, enabled: actions.closesAfterOutput(), alreadyClosed: hasClosed) else { return }
+        window?.performClose(nil)
+    }
+
+    nonisolated static func closesAfterOutput(succeeded: Bool, enabled: Bool, alreadyClosed: Bool) -> Bool {
+        succeeded && enabled && !alreadyClosed
     }
 
     /// Whether the export fits the output cap (text being typed included); if not, says so.
@@ -1065,9 +1105,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             exported(actions.recognizeText)
         }
     }
-    @objc func saveImage(_ sender: Any?) { exported(actions.save) }
-    @objc func saveImageAs(_ sender: Any?) { exported(actions.saveAs) }
+    @objc func saveImage(_ sender: Any?) { saveThenClose(actions.save) }
+    @objc func saveImageAs(_ sender: Any?) { saveThenClose(actions.saveAs) }
     @objc func pinImage(_ sender: Any?) { exported(actions.pin) }
+
+    /// Save or Save As; once the file is written, the editor closes if Settings says so (not when
+    /// the save failed or Save As's panel was dismissed). The task is for tests to await.
+    @discardableResult
+    func saveThenClose(_ save: @MainActor (CGImage) -> Task<Bool, Never>?) -> Task<Void, Never>? {
+        var saving: Task<Bool, Never>?
+        exported { saving = save($0) }
+        guard let saving else { return nil }
+        return Task { [weak self] in self?.outputFinished(await saving.value) }
+    }
 
     private func exported(_ action: @MainActor (CGImage) -> Void) {
         // The backdrop's picture first: one still loading says so itself, rather than "couldn't export".

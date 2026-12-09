@@ -359,12 +359,13 @@ public final class CaptureCoordinator {
         let actions = EditorActions(
             copy: { [pasteboard] png in PasteboardWriter.shared.write(png, to: pasteboard) },
             save: { [weak self] img in
-                guard let self else { return }
+                guard let self else { return nil }
                 let config = outputConfig, pasteboard = pasteboard
-                Task { await Output.save(img, scale: scale, config: config, pasteboard: pasteboard) }
+                return Task { await Output.save(img, scale: scale, config: config, pasteboard: pasteboard) != nil }
             },
             saveAs: { [weak self] img in self?.saveAs(img, scale: scale) },
             pin: { [weak self] img in self?.pin(img, scale: scale) },
+            closesAfterOutput: { [weak self] in self?.settings.closeEditorAfterOutput ?? false },
             fileName: { [weak self] in self?.fileName() ?? "Inlay" },
             addCapture: { [weak self] done in
                 Task { @MainActor in done(await self?.captureAreaOnly()) }
@@ -475,7 +476,8 @@ public final class CaptureCoordinator {
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.
-    private func saveAs(_ image: CGImage, scale: CGFloat) {
+    /// The task is true once the file is written; nil when the panel was dismissed.
+    private func saveAs(_ image: CGImage, scale: CGFloat) -> Task<Bool, Never>? {
         let panel = NSSavePanel()
         let formats: [SaveFormat] = [.png, .jpeg, .heic]
         let picker = SLDropdownAccessory(options: ["PNG", "JPEG", "HEIC"])
@@ -486,14 +488,16 @@ public final class CaptureCoordinator {
             panel.allowedContentTypes = [formats[i].utType]
         }
         let downscale = settings.downscaleRetina
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
         let format = formats[picker.selectedIndex]
-        Task.detached {
+        return Task.detached {
             do {
                 try ImageEncoder.write(image, as: format, downscaleTo1x: downscale, scale: scale, to: url)
                 await MainActor.run { Toast.show("Saved") }
+                return true
             } catch {
                 await MainActor.run { Toast.show("Couldn't save the image") }
+                return false
             }
         }
     }

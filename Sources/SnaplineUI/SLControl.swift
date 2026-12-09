@@ -23,6 +23,17 @@ open class SLControl: NSView {
     open override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     open override var mouseDownCanMoveWindow: Bool { false }
 
+    /// In a window with a full-size content view, the title bar's drag region is moved by the
+    /// window server, and AppKit leaves out of it only the rects views report here; a plain
+    /// `NSView` reports none, whatever `mouseDownCanMoveWindow` says (`NSControl` reports its
+    /// bounds). So without this, a press-and-drag on a control in the title bar (the editor's
+    /// toolbar) moves the window instead of reaching the control. The undocumented hook AppKit's
+    /// own controls use; if it ever goes, only that title-bar dragging comes back.
+    @objc(_opaqueRectForWindowMoveWhenInTitlebar)
+    open func opaqueRectForWindowMoveWhenInTitlebar() -> NSRect {
+        mouseDownCanMoveWindow ? .zero : bounds
+    }
+
     open override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
         let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
@@ -39,6 +50,13 @@ open class SLControl: NSView {
         isPressed = true
         needsDisplay = true
         onPressBegan?()
+    }
+
+    /// Lets go of a press without acting on it (a drag took the mouse over, say).
+    public func cancelPress() {
+        guard isPressed else { return }
+        isPressed = false
+        needsDisplay = true
     }
 
     open override func mouseUp(with event: NSEvent) {

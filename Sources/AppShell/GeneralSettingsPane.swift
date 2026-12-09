@@ -54,6 +54,7 @@ final class GeneralSettingsPane: NSView {
     let saveFormat = SLDropdown(options: ["Auto (PNG or HEIC)", "PNG", "JPEG", "HEIC"])
     let downscale = SLCheckbox(title: "Downscale to 1× when saving")
     let escCopies = SLCheckbox(title: "Copy the image before closing")
+    let closeAfterOutput = SLCheckbox(title: "Close the editor after Copy or Save")
     let launchAtLogin = SLCheckbox(title: "Launch at startup")
     let hideMenuBarIcon = SLCheckbox(title: "Hide icon")
     let folderField = SLPathField()
@@ -83,6 +84,7 @@ final class GeneralSettingsPane: NSView {
         saveFormat.select(SaveFormat.allCases.firstIndex(of: settings.saveFormat) ?? 0, fromUser: false)
         downscale.isOn = settings.downscaleRetina
         escCopies.isOn = settings.escCopies
+        closeAfterOutput.isOn = settings.closeEditorAfterOutput
         launchAtLogin.isOn = settings.launchAtLogin
         hideMenuBarIcon.isOn = settings.hideMenuBarIcon
         folderField.text = (settings.saveFolder.path as NSString).abbreviatingWithTildeInPath
@@ -114,6 +116,7 @@ final class GeneralSettingsPane: NSView {
         saveFormat.onChange = { s.saveFormat = SaveFormat.allCases[$0] }
         downscale.onChange = { s.downscaleRetina = $0 }
         escCopies.onChange = { s.escCopies = $0 }
+        closeAfterOutput.onChange = { s.closeEditorAfterOutput = $0 }
         hideMenuBarIcon.onChange = { s.hideMenuBarIcon = $0 }
         launchAtLogin.onChange = { [weak self] on in
             if LoginItem.set(on) {
@@ -194,6 +197,7 @@ final class GeneralSettingsPane: NSView {
             [label("Capture cursor"), captureCursor],
             [label("Capture sound"), captureSound],
             [label("Esc in the editor"), escCopies],
+            [label("Editor"), closeAfterOutput],
             [label("Menu bar"), hideMenuBarIcon],
         ]
         let grid = NSGridView(views: rows)
