@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.1.0",
   "protocol": 1,
-  "schema_hash": "5dc741c390815dcc",
+  "schema_hash": "37f27002fff2e9ac",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -630,7 +630,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
         "clipped": "bool"
       },
@@ -853,7 +854,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
         "window": "{id, app, title}"
       },
@@ -999,7 +1001,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)"
       },
       "mutates": true,
@@ -1137,7 +1140,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)"
       },
       "mutates": true,
@@ -1323,7 +1327,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)"
       },
       "mutates": true,
@@ -1468,7 +1473,8 @@
         "width": "int (pixels)",
         "height": "int (pixels)",
         "scale": "number (pixels per point)",
-        "display": "int (CGDirectDisplayID)",
+        "display": "int (index from 1, as displays list and --display use)",
+        "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
         "mode": "string",
         "text": "string (text mode only)",

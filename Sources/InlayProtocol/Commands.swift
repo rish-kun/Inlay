@@ -126,7 +126,7 @@ public enum Commands {
     private static let captureResult = [
         ResultField("capture", "history_id|null"), ResultField("doc", "doc_id"), ResultField("path", "path|null"),
         ResultField("width", "int (pixels)"), ResultField("height", "int (pixels)"), ResultField("scale", "number (pixels per point)"),
-        ResultField("display", "int (CGDirectDisplayID)"), ResultField("rect", "rect (screen points)"),
+        ResultField("display", "int (index from 1, as displays list and --display use)"), ResultField("display_id", "int (CGDirectDisplayID)"), ResultField("rect", "rect (screen points)"),
     ]
 
     /// The flags every capture takes (spec §3.3).

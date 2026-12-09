@@ -106,6 +106,11 @@ extension CLIHandlers {
     static let coordinateConvention =
         "global points; origin at the top-left of the main display; y grows down; other displays may have negative x or y. --display N makes --rect relative to that display's top-left."
 
+    /// The `displays list` index (1-based, as `--display N` takes it) of the display with this id.
+    @MainActor static func displayIndex(id: CGDirectDisplayID) -> Int? {
+        NSScreen.screens.firstIndex { DisplayInfo(screen: $0).id == id }.map { $0 + 1 }
+    }
+
     @MainActor static func displaysJSON() -> [JSON] {
         let primaryHeight = DisplayInfo.primaryHeight
         let mouse = NSEvent.mouseLocation

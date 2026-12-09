@@ -103,7 +103,7 @@ extension CLIHandlers {
                       ("codes", .array(found.codes.map { .string($0) })),
                       ("capture", .null), ("doc", .null), ("path", .null),
                       ("width", JSON(captured.image.width)), ("height", JSON(captured.image.height)),
-                      ("scale", .number(Double(captured.scale))), ("display", JSON(Int(captured.display))),
+                      ("scale", .number(Double(captured.scale))), ("display", displayIndex(id: captured.display).map { JSON($0) } ?? .null), ("display_id", JSON(Int(captured.display))),
                       ("rect", CLIGeometry.json(captured.rect))]
             return JSON(result)
         }
@@ -121,7 +121,7 @@ extension CLIHandlers {
         result = [("capture", captured.historyID.map { .string($0) } ?? .null), ("doc", .string(doc)),
                   ("path", file.map { .string($0.path) } ?? .null),
                   ("width", JSON(captured.image.width)), ("height", JSON(captured.image.height)),
-                  ("scale", .number(Double(captured.scale))), ("display", JSON(Int(captured.display))),
+                  ("scale", .number(Double(captured.scale))), ("display", displayIndex(id: captured.display).map { JSON($0) } ?? .null), ("display_id", JSON(Int(captured.display))),
                   ("rect", CLIGeometry.json(captured.rect))]
         if let file { result += [("bytes", JSON(file.bytes)), ("format", .string(file.format))] }
         if kind == .area { result.append(("clipped", .bool(captured.clipped))) }
