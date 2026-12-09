@@ -38,6 +38,9 @@
 
   --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
 
+  /* main.js fills in --grain-light and --grain-dark. */
+  --grain: var(--grain-light, none);
+
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --serif: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -76,6 +79,7 @@
     --shot-shadow: 0 22px 44px -18px rgba(0, 0, 0, 0.70), 0 3px 8px rgba(0, 0, 0, 0.30);
     --window-shadow: drop-shadow(0 24px 30px rgba(0, 0, 0, 0.50)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.35));
     --icon-shadow: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 0.5px rgba(255, 248, 230, 0.55));
+    --grain: var(--grain-dark, none);
   }
 }
 
@@ -90,12 +94,34 @@ html {
 
 body {
   margin: 0;
-  background: var(--page);
+  background: var(--page) var(--grain, none) 0 0 / 128px 128px;
   color: var(--ink);
   font: 400 1.0625rem/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
+}
+
+main { position: relative; isolation: isolate; }
+
+/* Page texture. main.js draws each halftone field once (and again if the width
+   changes), sets it as this element's mask, and makes the grain tile; nothing moves. */
+.ht {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.17;
+  -webkit-mask: none 0 0 / 100% 100% no-repeat;
+  mask: none 0 0 / 100% 100% no-repeat;
+}
+.ht.on { background: var(--ink); }
+.ht-hero { top: -80px; left: 0; width: 100%; height: clamp(560px, 62vw, 940px); }
+.ht-side { top: calc(clamp(96px, 13vw, 168px) - 190px); left: calc(50% - 50vw); width: min(46vw, 660px); height: 640px; }
+.ht-side.ht-right { left: auto; right: calc(50% - 50vw); transform: scaleX(-1); }
+.ht-close { top: calc(clamp(104px, 14vw, 180px) - 150px); height: 720px; }
+@media (max-width: 899px) { .ht-side { display: none; } }
+@media (prefers-color-scheme: dark) {
+  .ht { opacity: 0.12; }
 }
 
 img, svg { display: block; }
@@ -271,7 +297,7 @@ h2 em { display: block; }
 }
 .head .pill-row { margin-top: 24px; }
 
-.section { padding-top: clamp(96px, 13vw, 168px); }
+.section { position: relative; padding-top: clamp(96px, 13vw, 168px); }
 
 /* ---------- Hero ---------- */
 
@@ -393,25 +419,46 @@ h2 em { display: block; }
 .stage {
   position: relative;
   margin-top: clamp(44px, 6vw, 72px);
-  padding: clamp(18px, 6vw, 76px) clamp(14px, 6vw, 84px) clamp(34px, 7vw, 88px);
-  border-radius: clamp(16px, 2.4vw, 26px);
-  box-shadow: inset 0 0 0 0.5px var(--well-edge);
 }
-.window { filter: var(--window-shadow); }
-.stage .window { width: 100%; }
 
-.toast-hero {
-  position: absolute;
-  left: 50%;
-  bottom: clamp(16px, 4.6vw, 62px);
-  font-size: clamp(0.8125rem, 0.5vw + 0.7rem, 1rem);
-  padding: 0.7em 1.15em 0.7em 0.85em;
-  border-radius: 1.4em;
-  gap: 0.55em;
-  translate: -50% 0;
-  animation: toast-in 0.26s var(--ease) 0.9s both;
+/* The demo is a finished card of its own (window, backdrop and all), so it gets corners and
+   a shadow and nothing else. The stills and the video share this box; swapping them moves nothing. */
+.stage-frame {
+  position: relative;
+  aspect-ratio: var(--demo-ratio, 1816 / 1360);
+  overflow: hidden;
+  border-radius: clamp(14px, 2.4vw, 26px);
+  background: var(--well);
+  box-shadow: 0 0 0 0.5px var(--hair), var(--shot-shadow);
 }
-.toast-hero .mark { width: 1.25em; height: 1.25em; }
+.stage-frame img, .stage-frame video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.demo-start { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .js .demo-start { display: block; }
+  .js .demo-done { display: none; }
+}
+.stage-frame video {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.has-video .stage-frame video { opacity: 1; }
+
+.stage-toggle {
+  position: absolute;
+  right: clamp(10px, 1.6vw, 18px);
+  bottom: clamp(10px, 1.6vw, 18px);
+  padding: 7px 13px 7px 11px;
+  font-family: var(--sans);
+  box-shadow: var(--pill-shadow);
+  cursor: pointer;
+}
+.stage-toggle[hidden] { display: none; }
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px) scale(0.94); }
@@ -456,6 +503,47 @@ h3.pill { font-size: 0.8125rem; }
   border-radius: clamp(6px, 0.9vw, 11px);
   box-shadow: var(--shot-shadow);
 }
+/* The finished picture brings its own backdrop, so it sits on a quiet frame. */
+.shot-plain {
+  background: color-mix(in srgb, var(--ink) 4%, var(--well));
+  box-shadow: inset 0 0 0 0.5px var(--well-edge);
+}
+.still {
+  border-radius: clamp(5px, 0.7vw, 9px);
+  filter: var(--window-shadow);
+}
+
+/* Line illustrations: charcoal strokes, one green detail each. */
+.ico {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--ink);
+}
+.ico-ac { stroke: var(--mark); }
+.ico-af { fill: var(--mark); stroke: var(--ico-bg, var(--well)); stroke-width: 1.8; paint-order: stroke; }
+.ico-ah { stroke: var(--mark); stroke-width: 6.5; stroke-linecap: butt; opacity: 0.42; }
+.ico-on { stroke: var(--mark-ink); stroke-width: 1.5; }
+.ico-kf { fill: currentColor; stroke: none; opacity: 0.85; }
+.ico-k2 { opacity: 0.3; }
+.ico-k3 { opacity: 0.55; }
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 0 4px 20px;
+}
+.tools li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
 
 /* A big capture with a smaller one set into its corner, like the icon. */
 .duo-main { width: 86%; margin-top: 9%; }
@@ -480,14 +568,7 @@ h3.pill { font-size: 0.8125rem; }
   max-height: calc(100% - 2 * var(--pad));
   margin: auto;
 }
-.shot-bleed img {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  object-fit: cover;
-}
+
 
 .note {
   margin: 14px 4px 2px;
@@ -589,6 +670,7 @@ h3.pill { font-size: 0.8125rem; }
 }
 
 .small-things {
+  --ico-bg: var(--surface);
   margin-top: auto;
   padding: 2px 16px;
   border-radius: clamp(10px, 1.3vw, 16px);
@@ -597,8 +679,15 @@ h3.pill { font-size: 0.8125rem; }
 }
 .small-things > div { padding: 13px 0; }
 .small-things > div + div { border-top: 0.5px solid var(--rule); }
-.small-things dt { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.005em; }
-.small-things dd { margin-top: 1px; color: var(--body); font-size: 0.9375rem; line-height: 1.45; }
+.small-things dt {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.small-things dd { margin: 1px 0 0 33px; color: var(--body); font-size: 0.9375rem; line-height: 1.45; }
 
 /* ---------- Agents ---------- */
 
@@ -797,6 +886,7 @@ h3.pill { font-size: 0.8125rem; }
 /* ---------- Closing and footer ---------- */
 
 .closing {
+  position: relative;
   padding-top: clamp(104px, 14vw, 180px);
   text-align: center;
 }
