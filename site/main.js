@@ -610,6 +610,25 @@
     watcher.observe(box);
   })();
 
+  // ---------- The download button's arrow: one drop-and-return per visit (styles.css plays it,
+  // and only when motion is welcome). A visit that starts mid-drop doesn't restart it ----------
+
+  (function downloadArrow() {
+    Array.prototype.forEach.call(document.querySelectorAll('.btn-primary'), function (btn) {
+      var tile = btn.querySelector('.btn-inlay');
+      if (!tile) return;
+      function play() {
+        if (calmQuery.matches || btn.classList.contains('is-dl')) return;
+        btn.classList.add('is-dl');
+      }
+      btn.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') play(); });
+      btn.addEventListener('focus', function () { if (btn.matches(':focus-visible')) play(); });
+      tile.addEventListener('animationend', function (e) {
+        if (e.target === tile) btn.classList.remove('is-dl');
+      });
+    });
+  })();
+
   // ---------- The agent's name in the hero: a few turns through the names, then it rests.
   // It holds still while pointed at or focused, and never moves under reduced motion ----------
 

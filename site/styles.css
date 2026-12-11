@@ -470,7 +470,26 @@ h2 em { display: block; }
   color: #fff;
 }
 .btn-inlay svg { transition: transform 0.25s var(--ease); }
-.btn-primary:hover .btn-inlay svg { transform: translateY(1.5px); }
+.btn-primary:hover .btn-inlay svg,
+.btn-primary:focus-visible .btn-inlay svg { transform: translateY(1.5px); }
+/* Pointed at (or focused), the arrow does what the button does, once: it drops out through
+   the bottom of the tile, a fresh one slides in from the top and lands with a small bump. */
+@media (prefers-reduced-motion: no-preference) {
+  .btn-inlay { overflow: hidden; }
+  .btn-primary.is-dl .btn-inlay { animation: dl-land 0.72s var(--ease); }
+  .btn-primary.is-dl .btn-inlay svg { animation: dl-arrow 0.72s; }
+}
+@keyframes dl-arrow {
+  0%   { transform: translateY(0); animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.3); }
+  38%  { transform: translateY(24px); animation-timing-function: steps(1, end); }
+  40%  { transform: translateY(-24px); animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.18); }
+  100% { transform: translateY(1.5px); }
+}
+@keyframes dl-land {
+  0%, 62% { transform: none; }
+  78%     { transform: scale(1.07); }
+  100%    { transform: none; }
+}
 
 .hero .pill-row { margin-top: 22px; }
 
