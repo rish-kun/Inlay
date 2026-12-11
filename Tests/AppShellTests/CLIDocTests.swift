@@ -164,8 +164,8 @@ private func isRed(_ p: RGBA8?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.
     // Other tests run alongside and show toasts of their own: count only the ones raised inside
     // this test's own task (its scope).
     var toasts: [String] = []
-    Toast.observer = { text, _, scope in if scope == "cli-doc-silence" { toasts.append(text) } }
-    defer { Toast.observer = nil }
+    let listening = Toast.observe { text, _, scope in if scope == "cli-doc-silence" { toasts.append(text) } }
+    defer { Toast.stopObserving(listening) }
     try await Toast.$scope.withValue("cli-doc-silence") {
     let d = try await rig.open()
     _ = try await rig.run("doc.info", ["doc": .string(d)])   // makes the (hidden) editor
@@ -213,8 +213,8 @@ private func isRed(_ p: RGBA8?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.
     let rig = Rig()
     defer { rig.tearDown() }
     var toasts: [String] = []
-    Toast.observer = { text, _, _ in if text.contains("open that picture") { toasts.append(text) } }
-    defer { Toast.observer = nil }
+    let listening = Toast.observe { text, _, _ in if text.contains("open that picture") { toasts.append(text) } }
+    defer { Toast.stopObserving(listening) }
     let d = try await rig.open()
     _ = try await rig.run("doc.info", ["doc": .string(d)])
     let e = try #require(rig.editor(d))

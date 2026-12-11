@@ -79,8 +79,8 @@ private func grey(_ image: CGImage, _ x: Int, _ y: Int) -> Int {
         let rig = Rig(on: true)
         rig.found = nil
         var toasts: [String] = []
-        Toast.observer = { text, _, _ in if text.contains("sensitive info") { toasts.append(text) } }
-        defer { Toast.observer = nil }
+        let listening = Toast.observe { text, _, _ in if text.contains("sensitive info") { toasts.append(text) } }
+        defer { Toast.stopObserving(listening) }
         await rig.coordinator.deliver(shot(), scale: 1, kind: .area)
         await rig.settle { !toasts.isEmpty }
         #expect(rig.outputs.isEmpty, "nothing unredacted goes out")

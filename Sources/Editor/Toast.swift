@@ -92,8 +92,18 @@ public enum Toast {
     /// Shows `text`. `kind` picks the mark (worked out from the wording when nil); `swatch` shows
     /// a colour in the mark's place, for a copied colour.
     /// Told of every message shown, with the `scope` of the task that showed it (tests: which
-    /// toasts their own actions raised, among other tests' toasts).
-    public static var observer: ((String, Kind, String?) -> Void)?
+    /// toasts their own actions raised, among other tests' toasts). Several can listen at once,
+    /// since suites run side by side: each adds its own and removes only that one.
+    private static var observers: [UUID: (String, Kind, String?) -> Void] = [:]
+
+    /// Starts listening; pass the returned token to `stopObserving` when done.
+    public static func observe(_ observer: @escaping (String, Kind, String?) -> Void) -> UUID {
+        let token = UUID()
+        observers[token] = observer
+        return token
+    }
+
+    public static func stopObserving(_ token: UUID) { observers[token] = nil }
     /// Set around work whose toasts a test wants to tell apart from everyone else's.
     @TaskLocal public static var scope: String?
 
@@ -101,7 +111,7 @@ public enum Toast {
         let text = ToastLayout.displayText(text)
         self.action = action
         let kind = kind ?? .inferred(from: text)
-        observer?(text, kind, scope)
+        for observer in observers.values { observer(text, kind, scope) }
         hideWork?.cancel()
         epoch += 1
 
