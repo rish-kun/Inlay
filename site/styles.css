@@ -234,13 +234,6 @@ kbd { font-family: var(--sans); letter-spacing: 0.04em; }
 .mark-disc { fill: var(--mark); }
 .mark-stroke { stroke: var(--mark-ink); }
 
-.pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
 /* ---------- Top bar, shaped like the capture bar ---------- */
 
 .bar {
@@ -514,11 +507,7 @@ h2 em { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .agent-ico > *, .agent-lbl > * { transform: none !important; }
 }
-.pill-link { display: inline-flex; align-items: center; gap: inherit; color: inherit; text-decoration: none; }
-.pill:has(.pill-link) { transition: background-color 0.15s; }
-.pill:has(.pill-link):hover { background: var(--btn2-hover); }
 
-.hero .pill-row { margin-top: 22px; }
 
 /* The demo: wider than the text above it, held in crop corners like a selection. */
 .stage {
@@ -724,7 +713,6 @@ h2 em { display: block; }
 .promise { margin-top: 16px; }
 .lede { margin-top: 18px; }
 .actions { margin-top: 22px; }
-.hero .pill-row { margin-top: 16px; }
 .stage { max-width: 940px; margin-top: clamp(34px, 4.2vw, 52px); }
 .marquee { margin-top: clamp(36px, 4.4vw, 52px); }
 
@@ -1598,11 +1586,10 @@ h3.pill { font-size: 0.8125rem; }
 
 @media (prefers-reduced-motion: no-preference) {
   /* One arrival, at the top of the page. */
-  .hero-icon img, .hero h1, .lede, .hero .actions, .hero .pill-row { animation: rise 0.7s var(--ease) both; }
+  .hero-icon img, .hero h1, .lede, .hero .actions { animation: rise 0.7s var(--ease) both; }
   .hero h1 { animation-delay: 0.05s; }
   .lede { animation-delay: 0.1s; }
   .hero .actions { animation-delay: 0.15s; }
-  .hero .pill-row { animation-delay: 0.2s; }
   .closing .hero-icon img { animation: none; }
 
   /* main.js adds .motion, then .is-in as each piece comes into view. */
@@ -1624,8 +1611,6 @@ h3.pill { font-size: 0.8125rem; }
   .card:hover { transform: translateY(-3px); }
   .tools li:hover { transform: translateY(-2px); }
   .brand:hover img { transform: rotate(-6deg) scale(1.06); }
-  .pill-row .pill:not(.pill-quiet) { transition: transform 0.3s var(--ease); }
-  .pill-row .pill:not(.pill-quiet):hover { transform: translateY(-1.5px); }
   .faq summary:hover { color: color-mix(in srgb, var(--ink) 72%, var(--mark)); }
 }
 
