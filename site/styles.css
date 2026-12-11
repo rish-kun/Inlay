@@ -856,6 +856,7 @@ h2 em { display: block; }
   font-weight: 600;
   text-align: left;
   transition: width 0.4s var(--ease);
+  min-width: 0; /* as a flex item it would otherwise never shrink below the longest name */
 }
 .rot-item {
   grid-area: 1 / 1;
