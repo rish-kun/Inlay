@@ -48,8 +48,8 @@ extension EditorWindowController {
     /// The backdrop is a picture fill whose picture couldn't be read, so exports draw its plain
     /// fill. (A hidden editor never toasts about it; the command line reports this instead.)
     public var scriptBackdropPictureUnreadable: Bool {
-        guard let b = editorDocument.backdrop, let source = Self.pictureSource(b.fill) else { return false }
-        return picturesUnavailable.contains(source)
+        guard let b = editorDocument.backdrop, let key = pictureKey(for: b) else { return false }
+        return picturesUnavailable.contains(key)
     }
 
     /// The image a pasted or inserted annotation shows.
@@ -157,9 +157,11 @@ extension EditorWindowController {
         var undone: [EditOp] = []
         for _ in 0..<max(steps, 0) {
             guard let op = editorDocument.nextUndo else { break }
+            let depth = editorDocument.undoDepth
             editorUndo(nil)
-            // A turn that couldn't be undone (its pixels) stops here.
-            guard editorDocument.nextRedo == op else { break }
+            // A turn that couldn't be undone (its pixels) stops here. Depth, not the op: a group
+            // (a per-app style) undoes several changes in one step.
+            guard editorDocument.undoDepth < depth else { break }
             undone.append(op)
         }
         return undone
@@ -171,8 +173,9 @@ extension EditorWindowController {
         var redone: [EditOp] = []
         for _ in 0..<max(steps, 0) {
             guard let op = editorDocument.nextRedo else { break }
+            let depth = editorDocument.redoDepth
             editorRedo(nil)
-            guard editorDocument.nextUndo == op else { break }
+            guard editorDocument.redoDepth < depth else { break }
             redone.append(op)
         }
         return redone
@@ -291,11 +294,12 @@ extension EditorWindowController {
     /// true once a paste would get it; nil: refused.
     public func scriptCopy() -> Task<Bool, Never>? {
         guard editorDocument.fitsOutputLimit else { return nil }
+        defer { onFinish?() }
         return actions.copy(exportSnapshot())
     }
 
     /// Pins `image` (the export) as Pin does.
-    public func scriptPin(_ image: CGImage) { actions.pin(image) }
+    public func scriptPin(_ image: CGImage) { actions.pin(image); onFinish?() }
 
     // MARK: Window
 

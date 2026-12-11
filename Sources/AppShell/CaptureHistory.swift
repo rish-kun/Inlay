@@ -67,6 +67,8 @@ final class CaptureHistory: Sendable {
         var images: [UUID: CGImage]
         /// The frame the entry's editor window last had, if one was open.
         var frame: CGRect?
+        /// The app it was captured from (per-app styles); nil for entries kept before that was recorded.
+        var source: SourceApp? = nil
     }
 
     enum Target: Sendable {
@@ -76,14 +78,14 @@ final class CaptureHistory: Sendable {
     }
 
     /// The capture's pixel size (absent from entries written before it was kept) and the window frame.
-    private struct Meta: Codable { var scale: CGFloat; var width: Int?; var height: Int?; var frame: CGRect? }
+    private struct Meta: Codable { var scale: CGFloat; var width: Int?; var height: Int?; var frame: CGRect?; var source: SourceApp? = nil }
     private static let captureFile = "capture.png", metaFile = "meta.json", documentFile = "document.json"
 
     // MARK: - Writing
 
     /// Keeps `image` as the newest capture and returns its id at once; the file is written later,
     /// off the main thread. `png`: the capture's PNG, shared with Copy and Save, so it's encoded once.
-    func add(_ image: CGImage, scale: CGFloat, png: SharedPNG? = nil) -> String {
+    func add(_ image: CGImage, scale: CGFloat, png: SharedPNG? = nil, source: SourceApp? = nil) -> String {
         // Nanoseconds first, so names sort by age.
         let ns = UInt64(max(0, now().timeIntervalSince1970) * 1e9)
         let id = String(format: "%019llu-", ns) + UUID().uuidString.prefix(8)
@@ -94,7 +96,7 @@ final class CaptureHistory: Sendable {
             commit(id, asked) { staging in
                 let capture = staging.appending(path: Self.captureFile)
                 if let file = png?.file() { try Self.link(file, to: capture) } else { try Self.writePNG(image, to: capture) }
-                try Self.writeJSON(Meta(scale: scale, width: image.width, height: image.height), to: staging.appending(path: Self.metaFile))
+                try Self.writeJSON(Meta(scale: scale, width: image.width, height: image.height, source: source), to: staging.appending(path: Self.metaFile))
             }
         }
         return id
@@ -103,7 +105,8 @@ final class CaptureHistory: Sendable {
     /// Keeps what an editor of capture `id` left: its document, the images its annotations show,
     /// `base` when Rotate or Rasterize replaced the capture's pixels, and the window's frame.
     /// Nothing if `id` is gone.
-    func save(id: String, document: EditorDocument.Snapshot, images: [UUID: CGImage], base: CGImage?, frame: CGRect? = nil) {
+    func save(id: String, document: EditorDocument.Snapshot, images: [UUID: CGImage], base: CGImage?, frame: CGRect? = nil,
+              source: SourceApp? = nil) {
         let asked = generation.withLock { $0 }
         queue.async { [self] in
             let dir = directory.appending(path: id)
@@ -111,7 +114,8 @@ final class CaptureHistory: Sendable {
             commit(id, asked) { staging in
                 let capture = staging.appending(path: Self.captureFile)
                 if let base { try Self.writePNG(base, to: capture) } else { try Self.link(dir.appending(path: Self.captureFile), to: capture) }
-                let meta = Meta(scale: old.scale, width: base?.width ?? old.width, height: base?.height ?? old.height, frame: frame ?? old.frame)
+                let meta = Meta(scale: old.scale, width: base?.width ?? old.width, height: base?.height ?? old.height, frame: frame ?? old.frame,
+                                source: source ?? old.source)
                 try Self.writeJSON(meta, to: staging.appending(path: Self.metaFile))
                 try Self.writeJSON(document, to: staging.appending(path: Self.documentFile))
                 // Pasted images by id; a turned base turned them too, so they're written afresh.
@@ -309,7 +313,7 @@ final class CaptureHistory: Sendable {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name != Self.captureFile && name.hasSuffix(".png") {
             if let uuid = UUID(uuidString: String(name.dropLast(4))), let img = Self.readPNG(dir.appending(path: name)) { images[uuid] = img }
         }
-        return Entry(id: id, image: image, scale: meta.scale, document: document, images: images, frame: meta.frame)
+        return Entry(id: id, image: image, scale: meta.scale, document: document, images: images, frame: meta.frame, source: meta.source)
     }
 
     // MARK: - Files

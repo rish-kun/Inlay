@@ -60,10 +60,28 @@ enum MockupHandlers {
             guard let preset = DeviceScene.Preset(rawValue: p) else { throw .usage("Unknown preset \(p)") }
             scene.preset = preset
         }
-        if let path = try a.string("background-image") {
-            scene.background = .image(try DocHandlers.loadImage(path))
+        // A photo (a file of the user's or an Unsplash one), a scene or a finish: drawn from a picture
+        // prepared in the scene's shape, behind the devices only.
+        let bg = try await BackgroundArgs.resolve(a, builtin: false)
+        let finish = bg.finish ?? nil
+        var styled: Backdrop?
+        if let fill = bg.fill {
+            styled = Backdrop(fill: fill, backgroundFinish: finish)
         } else {
             scene.background = try background(try a.string("background") ?? "sky")
+            if case .fill(let fill) = scene.background, finish != nil || { if case .builtin = fill { true } else { false } }() {
+                styled = Backdrop(fill: fill, backgroundFinish: finish)
+            } else if finish != nil {
+                throw .usage("--background-finish needs a background", hint: "Add --background builtin:dunes (or a preset)")
+            }
+        }
+        if let styled {
+            scene.background = .custom { ctx, size in
+                guard let picture = BackgroundArgs.picture(styled, canvas: size) else { return }
+                ctx.interpolationQuality = .high
+                SoftShadow.drawUpright(picture, in: BackdropRenderer.aspectFill(CGSize(width: picture.width, height: picture.height),
+                                                                                in: CGRect(origin: .zero, size: size)), ctx: ctx)
+            }
         }
         if let name = try a.string("aspect"), name != "auto" {
             guard let i = Commands.backdropAspects.firstIndex(of: name) else { throw .usage("Unknown aspect \(name)") }
@@ -90,6 +108,7 @@ enum MockupHandlers {
         let preset = DeviceScene.resolved(scene.preset, kinds: shots.map(\.device.kind))
         var pairs: Pairs = [("doc", .string(id)), ("width", JSON(image.width)), ("height", JSON(image.height)),
                             ("preset", .string(preset.rawValue)), ("devices", .array(placed))]
+        if let credit = bg.credit { pairs.append(("attribution", CLIAnnotationCodec.attribution(credit))) }
         if let out = try a.string("out") {
             let (doc, e) = try s.editor(id)
             pairs.append(("export", try await DocHandlers.exportFile(doc, e, out: out, format: nil, quality: nil,
@@ -144,6 +163,7 @@ enum MockupHandlers {
     static func background(_ s: String) throws(CLIError) -> DeviceScene.Background {
         let lower = s.lowercased().trimmingCharacters(in: .whitespaces)
         if lower == "transparent" || lower == "none" { return .transparent }
+        if lower.hasPrefix("builtin:") { return .fill(.builtin(try BackgroundArgs.scene(lower).rawValue)) }
         if let i = Commands.backdropPresets.firstIndex(of: lower) {
             let fill = Backdrop.presets[i]
             guard !fill.isPicture else { throw .usage("A mockup can't use the desktop picture", hint: "Use --background-image PATH") }

@@ -611,22 +611,27 @@ final class CanvasView: NSView {
         backdropLayer.contents = nil
         backdropLayer.backgroundColor = nil
         gradientLayer.isHidden = true
-        switch b.fill {
-        case .solid(let c):
-            backdropLayer.backgroundColor = c.cgColor
-        case .gradient(let kind, let a, let c):
-            gradientLayer.isHidden = false
-            gradientLayer.colors = [a.cgColor, c.cgColor]
-            // CAGradientLayer's unit space is y-up here (the view isn't flipped).
-            switch kind {
-            case .vertical: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 1); gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
-            case .diagonal: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0, y: 1); gradientLayer.endPoint = CGPoint(x: 1, y: 0)
-            case .radial: gradientLayer.type = .radial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5); gradientLayer.endPoint = CGPoint(x: 1.2, y: 1.2)
-            }
-        case .mesh(let colors):
-            backdropLayer.contents = BackdropRenderer.meshImage(colors)
-        case .wallpaper, .image:
+        if b.needsPicture {
+            // A photo, a scene or a finish: the prepared picture (`BackgroundPicture`), as exports draw it.
             if let wallpaper { backdropLayer.contents = wallpaper } else { backdropLayer.backgroundColor = CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1) }
+        } else {
+            switch b.fill {
+            case .solid(let c):
+                backdropLayer.backgroundColor = c.cgColor
+            case .gradient(let kind, let a, let c):
+                gradientLayer.isHidden = false
+                gradientLayer.colors = [a.cgColor, c.cgColor]
+                // CAGradientLayer's unit space is y-up here (the view isn't flipped).
+                switch kind {
+                case .vertical: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 1); gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
+                case .diagonal: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0, y: 1); gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+                case .radial: gradientLayer.type = .radial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5); gradientLayer.endPoint = CGPoint(x: 1.2, y: 1.2)
+                }
+            case .mesh(let colors):
+                backdropLayer.contents = BackdropRenderer.meshImage(colors)
+            case .wallpaper, .image, .photo, .builtin:
+                break   // drawn from a picture, above
+            }
         }
         if layout.device != nil {
             // The device brings its own corners and shadow (`deviceLayers`).

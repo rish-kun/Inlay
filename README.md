@@ -30,7 +30,7 @@
   <p><sub><a href="https://rish-kun.github.io/Inlay/">Watch the demo video on the website</a></sub></p>
 </div>
 
-Inlay is a student-built alternative to paid macOS screenshot apps, inspired by Shottr and CleanShot X. It weighs about 5 MB, uses around 25 MB of memory, takes no CPU at idle, and makes no network connections.
+Inlay is a student-built alternative to paid macOS screenshot apps, inspired by Shottr and CleanShot X. It weighs about 5 MB, uses around 25 MB of memory, takes no CPU at idle, and makes no network connections unless you browse Unsplash backgrounds.
 
 ## What it does
 

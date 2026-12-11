@@ -43,6 +43,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Self-test builds capture the real screen: they never keep captures.
         let history = CaptureHistory(directory: CaptureHistory.standardDirectory)
         coordinator?.history = history
+        // Per-app styles: self-test builds leave them off too, so they never learn from (or change) the user's.
+        coordinator?.styles = AppStyles(file: AppStyles.standardFile)
+        SettingsWindowController.appStyles = coordinator?.styles
         // Expired captures go at launch; with the setting off, any left from before go too.
         if settings.keepCaptureHistory { history.prune() } else { history.removeAll() }
         #endif

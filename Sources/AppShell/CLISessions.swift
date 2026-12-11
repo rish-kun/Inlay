@@ -31,6 +31,10 @@ final class CLIDocument {
     var keys: [String: UUID] = [:]
     /// Exports so far, for default file names (`d3-1.png`).
     var exports = 0
+    /// The app a capture came from (per-app styles), given to its editor when that's made.
+    var sourceApp: SourceApp? {
+        didSet { editor?.sourceApp = sourceApp }
+    }
 
     fileprivate init(id: String, source: String) {
         self.id = id
@@ -142,6 +146,7 @@ public final class CLISessions {
         if let e = doc.editor { return e }
         guard let p = doc.pending, let coordinator else { return nil }
         let e = coordinator.cliOpenEditor(image: p.image, scale: p.scale, historyID: p.historyID, restoring: p.restoring, present: false)
+        if let app = doc.sourceApp { e.sourceApp = app }
         doc.editor = e
         doc.pending = nil
         return e

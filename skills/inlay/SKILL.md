@@ -44,5 +44,8 @@ inlay doc close d1
 Annotation positions are pixels of the captured image, origin top-left. Look at the preview before you
 hand anything over.
 
+Captures start in the look the user keeps for that app (`style_applied` in the result); see it with
+`inlay prefs get --app Safari`, skip it with `--no-style`.
+
 For recipes and details (areas, OCR, blur, backdrops, effects, callouts, errors), read `reference.md`
 next to this file, or run `inlay describe --skill`.

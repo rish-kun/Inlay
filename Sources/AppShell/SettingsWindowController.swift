@@ -8,10 +8,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static var current: SettingsWindowController?
     /// Clears Restore Previous Capture's store (set by the app).
     static var clearCaptureHistory: () -> Void = {}
+    /// The per-app styles store (set by the app; nil: the Styles pane says there are none).
+    static var appStyles: AppStyles?
 
     private let window: NSWindow
     private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .capture, title: "Capture"), (icon: .keyboard, title: "Hotkeys"),
-                                        (icon: .advanced, title: "Advanced")])
+                                        (icon: .backdrop, title: "Styles"), (icon: .advanced, title: "Advanced")])
     private let header = Header()
     private let titleLabel = SLLabel("Settings", style: .title)
     private let settings = Settings.shared
@@ -91,6 +93,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case 0: GeneralSettingsPane(settings: settings)
         case 1: CaptureSettingsPane(settings: settings)
         case 2: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
+        case 3: StylesSettingsPane(settings: settings, styles: Self.appStyles)
         default: AdvancedSettingsPane(settings: settings, clearHistory: Self.clearCaptureHistory)
         }
         p.translatesAutoresizingMaskIntoConstraints = false

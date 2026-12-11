@@ -39,6 +39,9 @@ public enum LayoutBackground: Hashable, Sendable {
     case transparent
     /// A backdrop fill: a solid colour, a gradient or a mesh (pictures aren't drawn here).
     case fill(Backdrop.Fill)
+    /// A backdrop's background drawn from a picture: a stored photo, a built-in scene, or any
+    /// fill with a finish (`BackgroundPicture`), prepared in the layout's shape.
+    case backdrop(Backdrop)
 }
 
 /// Everything about a layout but its images. Lengths are in points; the output's pixels per point

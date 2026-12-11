@@ -19,6 +19,10 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
         case halftone
         case chromaticAberration = "chromatic-aberration"
         case vignette
+        /// Everything but one area (`rect`) blurred and a little dimmed: attention on that area.
+        case focus
+        /// The picture fading out toward one edge of the crop, into `color` or what's behind it.
+        case fade
 
         public var title: String {
             switch self {
@@ -28,6 +32,8 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
             case .halftone: "Halftone"
             case .chromaticAberration: "Colour Fringe"
             case .vignette: "Vignette"
+            case .focus: "Focus"
+            case .fade: "Fade"
             }
         }
 
@@ -47,12 +53,17 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
                 [ParameterSpec(.amount, "Amount", 0...20, default: 3, unit: .points), ParameterSpec(.angle, "Angle", 0...359, default: 0, unit: .degrees)]
             case .vignette:
                 [ParameterSpec(.amount, "Amount", 0...100, default: 45, unit: .percent), ParameterSpec(.size, "Size", 0...100, default: 60, unit: .percent)]
+            case .focus:
+                [ParameterSpec(.amount, "Blur", 0...40, default: 10, unit: .points), ParameterSpec(.size, "Dim", 0...80, default: 15, unit: .percent)]
+            case .fade:
+                [ParameterSpec(.size, "Length", 5...100, default: 35, unit: .percent), ParameterSpec(.amount, "Strength", 0...100, default: 100, unit: .percent),
+                 ParameterSpec(.angle, "Edge", 0...359, default: 270, unit: .degrees)]
             }
         }
 
         /// Whether the result depends on what the crop shows (a vignette darkens the crop's edges,
         /// not the whole image's), so a new crop renders it again.
-        public var dependsOnFrame: Bool { self == .vignette }
+        public var dependsOnFrame: Bool { self == .vignette || self == .fade || self == .focus }
     }
 
     public enum Parameter: String, CaseIterable, Sendable { case amount, angle, size }
@@ -131,6 +142,12 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
     public var size: Double
     public var palette: Palette
     public var method: DitherMethod
+    /// Focus: the area kept sharp, in image pixels (top-left origin); nil keeps the middle of the
+    /// crop (its central half each way).
+    public var rect: CGRect?
+    /// Fade: the colour faded into; nil fades to transparent, so whatever is behind the picture
+    /// (the backdrop's background) shows through.
+    public var color: RGBAColor?
 
     /// A `kind` with its default settings.
     public init(_ kind: Kind, id: UUID = UUID()) {
@@ -174,24 +191,33 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
         switch kind {
         case .motionBlur, .grain, .chromaticAberration, .vignette: return amount > 0
         case .dither, .halftone: return true
+        case .focus: return amount > 0 || size > 0
+        case .fade: return amount > 0 && size > 0
         }
+    }
+
+    /// The area a focus keeps sharp within `frame` (the crop, image pixels): its own, or the
+    /// middle of the frame.
+    public func focusRect(in frame: CGRect) -> CGRect {
+        rect ?? frame.insetBy(dx: frame.width / 4, dy: frame.height / 4)
     }
 
     /// The effect after a quarter turn of the image (`EditOp.rotate`): directions turn with the
     /// picture, so a blur along a slanted line stays along it.
-    public func rotated(clockwise: Bool) -> ImageEffect {
+    public func rotated(clockwise: Bool, imageSize: CGSize? = nil) -> ImageEffect {
         var e = self
+        if let r = rect, let imageSize { e.rect = AnnotationEditing.rotated(r, clockwise: clockwise, imageSize: imageSize) }
         switch kind {
-        case .motionBlur, .chromaticAberration:
+        case .motionBlur, .chromaticAberration, .fade:
             e.angle = (angle + (clockwise ? -90 : 90)).truncatingRemainder(dividingBy: 360)
             if e.angle < 0 { e.angle += 360 }
-        case .grain, .dither, .halftone, .vignette:
+        case .grain, .dither, .halftone, .vignette, .focus:
             break   // a halftone screen repeats every 90°
         }
         return e
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, enabled, amount, angle, size, palette, method }
+    private enum CodingKeys: String, CodingKey { case id, kind, enabled, amount, angle, size, palette, method, rect, color }
 
     /// Missing fields take the kind's defaults, so a hand-written or older archive still opens.
     public init(from decoder: any Decoder) throws {
@@ -203,5 +229,7 @@ public struct ImageEffect: Codable, Hashable, Sendable, Identifiable {
         size = try c.decodeIfPresent(Double.self, forKey: .size) ?? size
         palette = try c.decodeIfPresent(Palette.self, forKey: .palette) ?? palette
         method = try c.decodeIfPresent(DitherMethod.self, forKey: .method) ?? method
+        rect = try c.decodeIfPresent(CGRect.self, forKey: .rect)
+        color = try c.decodeIfPresent(RGBAColor.self, forKey: .color)
     }
 }

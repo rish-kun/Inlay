@@ -119,9 +119,22 @@ public enum BackdropRenderer {
     }
 
     /// Draws the background into a y-down context whose user space is the canvas in pixels.
-    /// `wallpaper` is the picture a wallpaper or image fill shows, prepared (nil: not loaded).
+    /// `wallpaper` is the prepared picture (`BackgroundPicture`) of a backdrop that needs one: a
+    /// picture fill, a built-in scene or a finish (nil: not loaded). A scene or a finished plain
+    /// fill not given is prepared here; an unloaded picture fill draws a plain grey.
     public static func drawFill(_ b: Backdrop, layout: BackdropLayout, scale: CGFloat, wallpaper: CGImage?, in ctx: CGContext) {
         let canvas = CGRect(origin: .zero, size: layout.canvas)
+        if b.needsPicture {
+            let picture = wallpaper ?? (b.fill.isPicture ? nil : BackgroundPicture.render(b, canvas: layout.canvas, quality: .full) { nil })
+            if let picture {
+                ctx.interpolationQuality = .high
+                AnnotationRenderer.drawUpright(picture, in: aspectFill(CGSize(width: picture.width, height: picture.height), in: canvas), ctx: ctx)
+            } else {
+                ctx.setFillColor(CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1))
+                ctx.fill(canvas)
+            }
+            return
+        }
         switch b.fill {
         case .solid(let c):
             ctx.setFillColor(c.cgColor)
@@ -141,14 +154,8 @@ public enum BackdropRenderer {
         case .mesh(let colors):
             ctx.interpolationQuality = .high
             AnnotationRenderer.drawUpright(meshImage(colors), in: canvas, ctx: ctx)
-        case .wallpaper, .image:
-            if let wallpaper {
-                ctx.interpolationQuality = .high
-                AnnotationRenderer.drawUpright(wallpaper, in: aspectFill(CGSize(width: wallpaper.width, height: wallpaper.height), in: canvas), ctx: ctx)
-            } else {
-                ctx.setFillColor(CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1))
-                ctx.fill(canvas)
-            }
+        case .wallpaper, .image, .photo, .builtin:
+            break   // drawn from a picture, above
         }
     }
 

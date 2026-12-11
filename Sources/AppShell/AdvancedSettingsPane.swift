@@ -21,6 +21,9 @@ final class AdvancedSettingsPane: NSView {
     let keepHistory = SLCheckbox(title: "Keep recent captures")
     let historyNote = SLLabel("The last 5 captures, kept unredacted in Caches for up to 7 days.", style: .small)
     let clearHistory = SLButton(title: "Clear Capture History…")
+    /// What uses the network: only Unsplash backgrounds, and only when asked for.
+    let networkNote = SLLabel("Inlay goes online only to browse and download Unsplash backgrounds, when you open that tab in a backdrop's backgrounds or an agent asks for one.",
+                              style: .small)
     /// Where Clear Capture History asks first.
     let confirmation = SLPopover()
     private let clearCaptureHistory: () -> Void
@@ -281,7 +284,7 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
-        for note in [historyNote, extendedNote, commandLineNote, agentSkillNote, cliStatus, pathLine] {
+        for note in [historyNote, extendedNote, networkNote, commandLineNote, agentSkillNote, cliStatus, pathLine] {
             note.color = SLTheme.info
             note.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
         }
@@ -307,6 +310,8 @@ final class AdvancedSettingsPane: NSView {
             [label("Restore Previous"), keepHistory],
             [NSGridCell.emptyContentView, historyNote],
             [NSGridCell.emptyContentView, clearHistory],
+            [SLSeparator(), NSGridCell.emptyContentView],
+            [label("Network"), networkNote],
             [SLSeparator(), NSGridCell.emptyContentView],
             [label("Command line"), allowCommandLine],
             [NSGridCell.emptyContentView, commandLineNote],

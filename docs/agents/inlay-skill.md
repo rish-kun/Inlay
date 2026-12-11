@@ -195,6 +195,61 @@ inlay mockup --doc d1 --doc d2 --out ./devices.png       # auto: laptop + phone 
 - One screenshot on a device in its own editor (undoable, editable): `inlay doc backdrop d1 --device
   phone --finish dark` (`--device none` removes it). The crop sits 1:1 on the screen.
 
+## Per-app styles
+
+Inlay remembers the look the user finishes each app's captures with (backdrop, device, effects), so
+don't ask again which background goes with which app. Once the last two finished captures from an
+app looked the same, or the user pinned a rule, a new capture from that app starts in that look.
+
+```sh
+inlay capture window --app Safari            # result: "style_applied": {"app":"Safari","source":"learned"}
+inlay capture window --app Safari --no-style # leave the document plain
+inlay prefs list                             # every app with a style: pinned, learned, learning or off
+inlay prefs get --app Safari                 # the style its next capture gets
+inlay doc style apply d1 --app Safari        # put Safari's style on any document now (one undo step)
+inlay prefs pin --from-doc d1                # make d1's look the rule for the app it came from
+inlay prefs forget --app Safari
+```
+
+- `style_applied` is null when nothing applied; `source_app` says which app the capture came from.
+  The style goes on the document, not the capture's file: `doc export` shows it.
+- Finishing a document (`doc export`, `doc save`, `doc copy`, `doc pin`) teaches its app's style, just
+  as the user's Copy or Save does. Asked for a one-off look? Use `--no-style`, or pin only when told to.
+- Pinned rules beat learned ones. `settings set learn-app-styles false` stops learning (pins still apply).
+
+## Photo backgrounds and finishes
+
+A backdrop's background can be a scene Inlay draws (no download), a photo of the user's, or an
+Unsplash photo, and any background can take a finish. The finish treats the background only: the
+screenshot, the device and the annotations are drawn over it untouched.
+
+```sh
+inlay doc backdrop d1 --background builtin:ridges --background-finish risograph   # dunes ridges clouds paper aurora bloom
+inlay doc backdrop d1 --background-image ~/Pictures/beach.jpg --background-finish watercolor --finish-amount 80
+inlay doc backdrop d1 --unsplash "palm shadows" --background-finish dither         # palm shadows printed as a one-bit dither
+inlay doc backdrop d1 --unsplash id:Dwu85P9SOIk                                    # or a photo's unsplash.com link
+inlay doc backdrop d1 --background-finish none                                     # keep the photo, drop the finish
+inlay mockup --doc d1 --device laptop --background builtin:dunes --background-finish oil
+inlay layout --doc d1,d2 --kind row --background builtin:paper --background-finish newsprint
+```
+
+- Finishes: `risograph`, `newsprint`, `halftone`, `dither` (one-bit), `oil`, `watercolor`, `ink`
+  (ink wash), `fluted-glass`, `cinematic` (a film grade), `soft-blur`. `--finish-amount 0–100` sets
+  how strongly it shows; each has its own default. (`--finish light|dark` is the device's colour.)
+- `--unsplash` is the only flag that goes online. A search takes the top landscape result; the
+  reply's `backdrop.attribution` (also in `doc info`, and `attribution` on `layout`/`mockup`) is
+  "Photo by NAME on Unsplash" with links: show it wherever the image is published.
+- Photos are copied into Inlay's background store, so the document keeps its background if the
+  file moves.
+
+Scene effects are effects (see Effects): attention on one area, or the picture fading out.
+
+```sh
+inlay doc effect d1 focus --rect 40,320,880,64 --amount 14 --size 25   # blur (pt) and dim (%) everything but that row
+inlay doc effect d1 fade --size 40 --color dark                        # fade the bottom 40% into dark
+inlay doc effect d1 fade --angle 90 --color background                 # toward the top, into the backdrop
+```
+
 ## Errors
 
 Read `error.code` and `error.hint` (often the next command to run).

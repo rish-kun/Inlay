@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import UniformTypeIdentifiers
 import Imaging
 import SnaplineUI
 
@@ -47,6 +48,10 @@ final class BackdropBar: NSView, OptionsPanelContent {
     var onRemove: (() -> Void)?
     /// Image File…: the editor asks for a picture and sets it as the fill.
     var onChooseImage: (() -> Void)?
+    /// Unsplash…: the editor opens the Unsplash browser.
+    var onChooseUnsplash: (() -> Void)?
+    /// An image file dropped on the fill well or the grid.
+    var onDropImage: ((URL) -> Void)?
 
     private(set) var backdrop = Backdrop.default
     /// The fill showing, which opens the presets grid.
@@ -106,6 +111,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
             v.alignment = .left
         }
         fillWell.onPress = { [weak self] in self?.togglePresets() }
+        fillWell.onDropImage = { [weak self] url in self?.onDropImage?(url) }
         balance.toolTip = "Auto-balance: pad so the screenshot sits in the middle"
         balance.onChange = { [weak self] on in
             guard let self else { return }
@@ -336,7 +342,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
         balance.isEnabled = b.device == nil
         device.select(Self.devices.firstIndex(of: b.device) ?? 0, fromUser: false)
         fillWell.fill = b.fill
-        presetGrid?.select(b.fill)
+        presetGrid?.show(b)
         switch b.fill {
         case .gradient(let k, _, _):
             kind.select(Backdrop.GradientKind.allCases.firstIndex(of: k) ?? 1, fromUser: false)
@@ -381,7 +387,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
         case .gradient(_, let a, let b): [a, b]
         case .mesh(let c): c
         case .solid(let c): [c, c]
-        case .wallpaper, .image: [RGBAColor(r: 1, g: 0.6, b: 0.55, a: 1), RGBAColor(r: 1, g: 0.42, b: 0.53, a: 1)]
+        case .wallpaper, .image, .photo, .builtin: [RGBAColor(r: 1, g: 0.6, b: 0.55, a: 1), RGBAColor(r: 1, g: 0.42, b: 0.53, a: 1)]
         }
     }
 
@@ -416,7 +422,7 @@ final class BackdropBar: NSView, OptionsPanelContent {
     /// The presets grid under the fill well, or closes it.
     private func togglePresets() {
         if presets.isShown { presets.close(); return }
-        let grid = BackdropPresetGrid(selected: backdrop.fill)
+        let grid = BackdropPresetGrid(selected: backdrop)
         grid.onPick = { [weak self] fill in
             guard let self else { return }
             var b = backdrop
@@ -426,6 +432,17 @@ final class BackdropBar: NSView, OptionsPanelContent {
         grid.onChooseImage = { [weak self] in
             self?.presets.close()
             self?.onChooseImage?()
+        }
+        grid.onUnsplash = { [weak self] in
+            self?.presets.close()
+            self?.onChooseUnsplash?()
+        }
+        grid.onDropImage = { [weak self] url in self?.onDropImage?(url) }
+        grid.onFinish = { [weak self] finish, final in
+            guard let self else { return }
+            var b = backdrop
+            b.backgroundFinish = finish
+            final ? commit(b) : preview(b)
         }
         presets.show(content: grid, relativeTo: fillWell, edge: .below)
         presetGrid = grid
@@ -470,6 +487,14 @@ enum BackdropFillDrawing {
         case .mesh(let c):
             ctx.interpolationQuality = .high
             ctx.draw(BackdropRenderer.meshImage(c), in: r)
+        case .builtin, .photo:
+            if let thumb = BackgroundThumbnails.image(for: fill) {
+                ctx.interpolationQuality = .high
+                ctx.draw(thumb, in: BackdropRenderer.aspectFill(CGSize(width: thumb.width, height: thumb.height), in: r))
+            } else {
+                ctx.setFillColor(SLTheme.cgColor(SLTheme.controlFill, in: view))
+                ctx.fill(r)
+            }
         case .wallpaper, .image:
             ctx.setFillColor(SLTheme.cgColor(SLTheme.controlFill, in: view))
             ctx.fill(r)
@@ -492,6 +517,8 @@ enum BackdropFillDrawing {
         switch fill {
         case .wallpaper: return "Desktop picture"
         case .image(let path): return "Image: " + (path as NSString).lastPathComponent
+        case .builtin(let name): return BackgroundPicture.scene(name).title
+        case .photo(let p): return p.credit?.text ?? "Photo: " + (p.name ?? "your picture")
         case .solid: return "Colour"
         case .mesh: return "Mesh gradient"
         case .gradient: return "Gradient"
@@ -560,9 +587,26 @@ final class BackdropFillWell: SLControl {
     }
     static let size = NSSize(width: 46, height: 24)
 
+    /// An image file dropped on the well becomes the background.
+    var onDropImage: ((URL) -> Void)?
+
     override init(frame: NSRect) {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         toolTip = "Background: " + BackdropFillDrawing.name(fill)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    private func droppedImage(_ info: NSDraggingInfo) -> URL? {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return urls?.first { url in (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { droppedImage(sender) == nil ? [] : .copy }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = droppedImage(sender) else { return false }
+        onDropImage?(url)
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -590,44 +634,82 @@ final class BackdropFillWell: SLControl {
     }
 }
 
-/// The backdrop presets, in a small grid under the fill well: twelve gradients (two rows of six),
-/// six solid colours, then the desktop picture and Image File…. Picking one applies it at once and
-/// keeps the grid open, so fills can be tried in turn.
+/// The backdrop's backgrounds, in a small grid under the fill well: twelve gradients (two rows of
+/// six), six solid colours, six scenes drawn in code, then pictures (the desktop picture, Image
+/// File…, Unsplash…), and the finishes for whichever background is in use, each chip showing it
+/// in that finish, with its amount. Picking one applies it at once and keeps the grid open, so
+/// backgrounds and finishes can be tried in turn. An image file dropped on it becomes the background.
 /// Shown in an `SLPopover`, it takes the keyboard: the arrows move a focus ring about the grid,
-/// Tab and ⇧Tab through the chips and Image File… in turn, Return or Space picks; Esc (the
+/// Tab and ⇧Tab through the chips and buttons in turn, Return or Space picks; Esc (the
 /// popover's) closes. VoiceOver reads it as a radio group of the presets, by name.
 @MainActor
 final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     var onPick: ((Backdrop.Fill) -> Void)?
     var onChooseImage: (() -> Void)?
+    var onUnsplash: (() -> Void)?
+    /// A finish picked (nil: none), or its amount moved (`final` false while dragging).
+    var onFinish: ((BackgroundFinish?, _ final: Bool) -> Void)?
+    /// An image file dropped on the grid.
+    var onDropImage: ((URL) -> Void)?
     static let columns = 6
     static let chip: CGFloat = 28
     static let gap: CGFloat = 4
     static let padding: CGFloat = 10
+    /// Finish chips: four to a row, wider than tall, so each shows enough of its texture.
+    static let finishColumns = 4
 
     let gradients = Backdrop.gradientPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
     let solids = Backdrop.solidPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
+    let scenes = Backdrop.builtinPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
     let desktop = BackdropSwatch(fill: .wallpaper(blur: 0.5), side: BackdropPresetGrid.chip)
     let chooseImage = SLButton(title: "Image File…")
-    private let titles = ["Gradients", "Colours", "Picture"].map { SLLabel($0, style: .small) }
-    var swatches: [BackdropSwatch] { gradients + solids + [desktop] }
+    let unsplash = SLButton(title: "Unsplash…")
+    /// "Photo by … on Unsplash" while an Unsplash photo is the background; opens the photo's page.
+    let credit = BackdropCreditLink()
+    let finishes = ([nil] + BackgroundFinish.Kind.allCases).map { FinishSwatch(kind: $0) }
+    let amount = SLSlider(range: 0...100)
+    let amountValue = SLLabel("", style: .info)
+    private let amountLabel = SLLabel("Amount", style: .small)
+    private let titles = ["Gradients", "Colours", "Scenes", "Picture", "Finish"].map { SLLabel($0, style: .small) }
+    var swatches: [BackdropSwatch] { gradients + solids + scenes + [desktop] }
+    private(set) var backdrop: Backdrop
 
-    init(selected: Backdrop.Fill) {
+    init(selected: Backdrop) {
+        backdrop = selected
         super.init(frame: .zero)
         for s in swatches {
             // The fill, not the swatch: a swatch holding a closure that holds it would never be freed.
             let fill = s.fill
             s.onPress = { [weak self] in
+                self?.backdrop.fill = fill
                 self?.select(fill)
                 self?.onPick?(fill)
             }
             addSubview(s)
         }
-        chooseImage.toolTip = "Use a picture of your own, scaled to fill"
+        for f in finishes {
+            let kind = f.kind
+            f.onPress = { [weak self] in self?.pickFinish(kind) }
+            addSubview(f)
+        }
+        chooseImage.toolTip = "Use a photo of your own, scaled to fill"
         chooseImage.onPress = { [weak self] in self?.onChooseImage?() }
-        addSubview(chooseImage)
+        unsplash.toolTip = "Browse photos on Unsplash (connects to the internet)"
+        unsplash.onPress = { [weak self] in self?.onUnsplash?() }
+        amount.toolTip = "How strongly the finish shows"
+        amount.onChange = { [weak self] v, final in
+            guard let self, var f = backdrop.backgroundFinish else { return }
+            f.amount = v.rounded()
+            backdrop.backgroundFinish = f
+            amountValue.text = "\(Int(f.amount))%"
+            onFinish?(f, final)
+        }
+        amountValue.color = SLTheme.label
+        credit.placeholder = "Or drop an image file here."
+        [chooseImage, unsplash, credit, amount, amountValue, amountLabel].forEach(addSubview)
         titles.forEach(addSubview)
-        select(selected)
+        registerForDraggedTypes([.fileURL])
+        show(selected)
         setFrameSize(Self.size(buttonHeight: chooseImage.intrinsicContentSize.height))
         layoutGrid()
         setAccessibilityElement(true)
@@ -641,10 +723,20 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
 
     private static var gridWidth: CGFloat { CGFloat(columns) * chip + CGFloat(columns - 1) * gap }
     private static let titleHeight: CGFloat = 16
+    private static var finishSize: CGSize {
+        let w = ((gridWidth - CGFloat(finishColumns - 1) * gap) / CGFloat(finishColumns)).rounded(.down)
+        return CGSize(width: w, height: (w * 0.68).rounded())
+    }
+    private static let creditHeight: CGFloat = 16
+    private static let sliderHeight: CGFloat = 22
 
     static func size(buttonHeight: CGFloat) -> NSSize {
-        let rows = (Backdrop.gradientPresets.count + columns - 1) / columns + (Backdrop.solidPresets.count + columns - 1) / columns
-        let height = 2 * padding + 3 * (titleHeight + 2) + CGFloat(rows) * chip + CGFloat(rows - 2) * gap + 2 * 8 + max(chip, buttonHeight)
+        let rows = [Backdrop.gradientPresets.count, Backdrop.solidPresets.count, Backdrop.builtinPresets.count].map { ($0 + columns - 1) / columns }
+        let chipRows = rows.reduce(0, +)
+        let finishRows = (BackgroundFinish.Kind.allCases.count + 1 + finishColumns - 1) / finishColumns
+        var height = 2 * padding + 5 * (titleHeight + 2) + CGFloat(chipRows) * chip + CGFloat(chipRows - rows.count) * gap + 4 * 8
+        height += max(chip, buttonHeight) + gap + buttonHeight + 4 + creditHeight + 8
+        height += CGFloat(finishRows) * finishSize.height + CGFloat(finishRows - 1) * gap + 8 + sliderHeight
         return NSSize(width: gridWidth + 2 * padding, height: height)
     }
 
@@ -652,9 +744,12 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
 
     private func layoutGrid() {
         var y = Self.padding
-        func section(_ title: SLLabel, _ chips: [BackdropSwatch]) {
-            title.frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth, height: Self.titleHeight)
+        func title(_ t: SLLabel) {
+            t.frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth, height: Self.titleHeight)
             y += Self.titleHeight + 2
+        }
+        func section(_ t: SLLabel, _ chips: [BackdropSwatch]) {
+            title(t)
             for (i, c) in chips.enumerated() {
                 let row = i / Self.columns, col = i % Self.columns
                 c.frame = CGRect(x: Self.padding + CGFloat(col) * (Self.chip + Self.gap), y: y + CGFloat(row) * (Self.chip + Self.gap),
@@ -665,12 +760,33 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
         }
         section(titles[0], gradients)
         section(titles[1], solids)
-        titles[2].frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth, height: Self.titleHeight)
-        y += Self.titleHeight + 2
-        let h = chooseImage.intrinsicContentSize.height
-        desktop.frame = CGRect(x: Self.padding, y: y, width: Self.chip, height: Self.chip)
-        chooseImage.frame = CGRect(x: Self.padding + Self.chip + 8, y: (y + (Self.chip - h) / 2).rounded(),
+        section(titles[2], scenes)
+        title(titles[3])
+        // The desktop picture beside Image File…, then Unsplash… under that button.
+        let h = chooseImage.intrinsicContentSize.height, rowH = max(Self.chip, h)
+        desktop.frame = CGRect(x: Self.padding, y: y + (rowH - Self.chip) / 2, width: Self.chip, height: Self.chip)
+        chooseImage.frame = CGRect(x: Self.padding + Self.chip + 8, y: (y + (rowH - h) / 2).rounded(),
                                    width: chooseImage.intrinsicContentSize.width, height: h)
+        y += rowH + Self.gap
+        unsplash.frame = CGRect(x: chooseImage.frame.minX, y: y, width: unsplash.intrinsicContentSize.width, height: h)
+        y += h + 4
+        credit.frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth - 2, height: Self.creditHeight)
+        y += Self.creditHeight + 8
+        title(titles[4])
+        let fs = Self.finishSize
+        for (i, f) in finishes.enumerated() {
+            let row = i / Self.finishColumns, col = i % Self.finishColumns
+            f.frame = CGRect(x: Self.padding + CGFloat(col) * (fs.width + Self.gap), y: y + CGFloat(row) * (fs.height + Self.gap),
+                             width: fs.width, height: fs.height)
+        }
+        let rows = (finishes.count + Self.finishColumns - 1) / Self.finishColumns
+        y += CGFloat(rows) * fs.height + CGFloat(rows - 1) * Self.gap + 8
+        let lw = ceil(amountLabel.intrinsicContentSize.width), vw: CGFloat = 40
+        amountLabel.frame = CGRect(x: Self.padding + 2, y: y + (Self.sliderHeight - amountLabel.intrinsicContentSize.height) / 2,
+                                   width: lw, height: amountLabel.intrinsicContentSize.height)
+        amount.frame = CGRect(x: amountLabel.frame.maxX + 6, y: y, width: Self.gridWidth - lw - 8 - vw, height: Self.sliderHeight)
+        amountValue.frame = CGRect(x: amount.frame.maxX + 2, y: y + (Self.sliderHeight - amountValue.intrinsicContentSize.height) / 2,
+                                   width: vw, height: amountValue.intrinsicContentSize.height)
     }
 
     /// Rings `fill`'s chip, if it's a preset.
@@ -678,22 +794,64 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
         for s in swatches { s.isSelected = s.fill == fill || (s === desktop && { if case .wallpaper = fill { true } else { false } }()) }
     }
 
+    /// Shows `b`: its fill's chip ringed, its finish's too, the finish chips showing its
+    /// background, the amount, and the photo's credit.
+    func show(_ b: Backdrop) {
+        let backgroundChanged = b.fill != backdrop.fill || finishes.contains { $0.image == nil }
+        backdrop = b
+        select(b.fill)
+        let current = b.backgroundFinish?.isVisible == true ? b.backgroundFinish?.kind : nil
+        for f in finishes { f.isSelected = f.kind == current }
+        if backgroundChanged { FinishSwatch.render(finishes, background: b.fill) }
+        amount.isEnabled = current != nil
+        amount.value = b.backgroundFinish?.amount ?? 0
+        amountValue.text = current == nil ? "" : "\(Int((b.backgroundFinish?.amount ?? 0).rounded()))%"
+        if case .photo(let p) = b.fill, let c = p.credit { credit.show(c) } else { credit.show(nil) }
+    }
+
+    private func pickFinish(_ kind: BackgroundFinish.Kind?) {
+        let f = kind.map { k in BackgroundFinish(k, amount: backdrop.backgroundFinish?.kind == k ? backdrop.backgroundFinish?.amount : nil) }
+        var b = backdrop
+        b.backgroundFinish = f
+        show(b)
+        onFinish?(f, true)
+    }
+
+    // MARK: Drop
+
+    private func droppedImage(_ info: NSDraggingInfo) -> URL? {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return urls?.first { url in (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { droppedImage(sender) == nil ? [] : .copy }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = droppedImage(sender) else { return false }
+        onDropImage?(url)
+        return true
+    }
+
     // MARK: Keyboard
 
-    /// What the keyboard moves through, in reading order: the chips, then Image File….
-    var focusOrder: [SLControl] { swatches + [chooseImage] }
+    /// What the keyboard moves through, in reading order: the chips, the two buttons, the finishes.
+    var focusOrder: [SLControl] { swatches + [chooseImage, unsplash] + finishes }
     /// The place in `focusOrder` with the focus ring (nil: none yet).
     private(set) var focused: Int?
 
-    /// The grid's rows, as places in `focusOrder`: two of gradients, one of colours, then the
-    /// desktop picture beside Image File….
+    /// The grid's rows, as places in `focusOrder`: two of gradients, one of colours, one of
+    /// scenes, the desktop picture beside Image File…, Unsplash…, then the finishes four to a row.
     static var rows: [[Int]] {
         var rows: [[Int]] = [], start = 0
-        for count in [Backdrop.gradientPresets.count, Backdrop.solidPresets.count] {
+        for count in [Backdrop.gradientPresets.count, Backdrop.solidPresets.count, Backdrop.builtinPresets.count] {
             for r in stride(from: 0, to: count, by: columns) { rows.append(Array(start + r ..< start + min(r + columns, count))) }
             start += count
         }
         rows.append([start, start + 1])
+        rows.append([start + 2])
+        start += 3
+        let finishCount = BackgroundFinish.Kind.allCases.count + 1
+        for r in stride(from: 0, to: finishCount, by: finishColumns) { rows.append(Array(start + r ..< start + min(r + finishColumns, finishCount))) }
         return rows
     }
 
@@ -747,5 +905,29 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
         }
         setFocus(Self.place(after: move, from: focused, home: home))
         return true
+    }
+}
+
+/// Small pictures of the scenes and photos for chips and the fill well: drawn or read once, kept.
+@MainActor
+enum BackgroundThumbnails {
+    private static var images: [String: CGImage] = [:]
+    /// Photos that couldn't be read: not tried again on every redraw.
+    private static var missing: Set<String> = []
+
+    static func image(for fill: Backdrop.Fill) -> CGImage? {
+        switch fill {
+        case .builtin(let name):
+            let scene = BackgroundPicture.scene(name)
+            return BackgroundPicture.scenery(scene, width: 96, height: 64)
+        case .photo(let p):
+            if let hit = images[p.id] { return hit }
+            guard !missing.contains(p.id) else { return nil }
+            guard let image = BackgroundStore.standard.load(p, maxSide: 96) else { missing.insert(p.id); return nil }
+            images[p.id] = image
+            return image
+        default:
+            return nil
+        }
     }
 }

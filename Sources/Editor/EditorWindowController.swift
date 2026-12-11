@@ -90,6 +90,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The style for new annotations; changing it restyles the selected annotation.
     public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
     public var onClose: (() -> Void)?
+    /// The app the capture came from (per-app styles: `EditorWindowController+Style`); nil for a file or the clipboard.
+    public var sourceApp: SourceApp?
+    /// The document left the editor as a finished picture (copied, saved, pinned, dragged out):
+    /// the app shell learns its style from it.
+    public var onFinish: (() -> Void)?
     /// The window has closed (`windowWillClose` ran).
     private(set) var hasClosed = false
     /// The highlighter keeps its own colour, from its own palette.
@@ -151,6 +156,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var pictureLoad: PictureLoad?
     /// Pictures that couldn't be read: not tried again.
     var picturesUnavailable: Set<String> = []
+    /// The background the shown picture is of, and a slider step waiting for the load under way.
+    var pictureShownFill: Backdrop.Fill?
+    var pendingPicturePreview: Backdrop?
+    /// The Unsplash sheet while it's open.
+    var unsplashBrowser: AnyObject?
     /// What Auto-balance's margins were last measured from.
     var balanceKey: BalanceKey?
     let topBar = EditorToolbar()
@@ -327,6 +337,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         b.onRemove = { [weak self] in self?.removeBackdrop() }
         b.onHeightChange = { [weak self] in self?.placeOptionsPanel() }
         b.onChooseImage = { [weak self] in self?.chooseBackdropImage() }
+        b.onChooseUnsplash = { [weak self] in self?.openUnsplash() }
+        b.onDropImage = { [weak self] url in self?.useBackdropPhoto(at: url) }
         if let backdrop = editorDocument.backdrop { b.configure(backdrop) }
         builtBackdropBar = b
         return b
@@ -418,6 +430,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.autoscrollsDrag = { [weak self] in self?.gesture?.cropping == true }
         topBar.dragHandle.onDragStart = { [weak self] event in
             guard let self, pictureReadyForExport(), let img = exportImage() else { return }
+            onFinish?()
             DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
         }
         magnifyObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView,
@@ -698,7 +711,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// The document changed: the canvas, options and readouts follow, and the window re-fits to a
     /// new size (`refit`; a turn re-fits about the window's centre instead).
-    private func documentChanged(refit: Bool = true) {
+    func documentChanged(refit: Bool = true) {
         if imageAnchor == nil { imageAnchor = imageOriginOnScreen() }
         defer { imageAnchor = nil }
         refreshBackdropBalance()
@@ -1153,6 +1166,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         // Checked first: a copy that is going to fail never clears the clipboard.
         guard fitsOutputLimit() else { return nil }
         guard let written = actions.copy(exportSnapshot()) else { Self.announceCopy(false); return nil }
+        onFinish?()
         return Task { [weak self] in
             let copied = await written.value
             Self.announceCopy(copied)
@@ -1187,7 +1201,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let r = pendingCrop, let region = baseImage.cropping(to: r) {
             actions.recognizeText(region)
         } else {
-            exported(actions.recognizeText)
+            exported(actions.recognizeText, finishes: false)   // reading its text isn't finishing the picture
         }
     }
     @objc func saveImage(_ sender: Any?) { saveThenClose(actions.save) }
@@ -1204,11 +1218,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return Task { [weak self] in self?.outputFinished(await saving.value) }
     }
 
-    private func exported(_ action: @MainActor (CGImage) -> Void) {
+    private func exported(_ action: @MainActor (CGImage) -> Void, finishes: Bool = true) {
         // The backdrop's picture first: one still loading says so itself, rather than "couldn't export".
         guard fitsOutputLimit(), pictureReadyForExport() else { return }
         guard let img = exportImage() else { Self.showError("Couldn't export the image"); return }
         action(img)
+        if finishes { onFinish?() }
     }
 
     /// ⌘C copies the selected annotation, else the image (text views handle their own ⌘C first).

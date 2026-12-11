@@ -9,7 +9,7 @@ public enum Commands {
     public static let version = "0.2.0"
 
     /// Every command, grouped as `inlay --help` lists them.
-    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + layouts + mockups + settingsCommands + client)
+    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + layouts + mockups + prefsCommands + settingsCommands + client)
         .map(exportWording)
 
     /// `--export [PATH]` (added by `Command.init` to every editing command) overwrites its file on
@@ -53,6 +53,7 @@ public enum Commands {
         ("doc", "Edit documents: annotate, crop, backdrop, preview, export, copy, save, pin."),
         ("layout", "Combine documents and images into one: grid, masonry, row, column or stack."),
         ("mockup", "Show screenshots on devices (laptop, phone, tablet, display, browser), together in one image."),
+        ("prefs", "Per-app styles: the look Inlay learned, or was told, for each app's captures."),
         ("settings", "Read and change app settings."),
         ("describe", "Machine-readable command reference, or the agent skill file."),
         ("batch", "Run many requests from JSON lines on stdin."),
@@ -129,6 +130,8 @@ public enum Commands {
         ResultField("capture", "history_id|null"), ResultField("doc", "doc_id"), ResultField("path", "path|null"),
         ResultField("width", "int (pixels)"), ResultField("height", "int (pixels)"), ResultField("scale", "number (pixels per point)"),
         ResultField("display", "int (index from 1, as displays list and --display use)"), ResultField("display_id", "int (CGDirectDisplayID)"), ResultField("rect", "rect (screen points)"),
+        ResultField("source_app", "{app, bundle_id}|null (the app captured from)"),
+        ResultField("style_applied", "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"),
     ]
 
     /// The flags every capture takes (spec §3.3).
@@ -145,6 +148,7 @@ public enum Commands {
         Arg("history", .bool, summary: "Keep the capture in capture history (when that setting is on); --no-history skips it.",
             default: true),
         Arg("file", .bool, summary: "Write the image file; --no-file only makes the document.", default: true),
+        Arg("style", .bool, summary: "Give the document its source app's pinned or learned style (see prefs); --no-style skips it.", default: true),
     ]
     private static let captureGroups = [ArgGroup(.atMostOne, ["stdout", "base64"])]
 
@@ -165,7 +169,7 @@ public enum Commands {
                 result: [ResultField("quitting", "bool")], mutates: true, handler: .system, launchesApp: false,
                 examples: ["inlay app quit"]),
         Command("app settings", summary: "Open the app's Settings window.",
-                args: [Arg("tab", .enum, summary: "Which tab to show.", values: ["general", "capture", "hotkeys", "advanced"],
+                args: [Arg("tab", .enum, summary: "Which tab to show.", values: ["general", "capture", "hotkeys", "styles", "advanced"],
                            default: "general")],
                 result: [ResultField("tab", "string")], mutates: true, lane: .control, handler: .system,
                 examples: ["inlay app settings --tab advanced"]),
@@ -390,8 +394,9 @@ public enum Commands {
 
     // MARK: - Backdrop flags
 
-    private static let backdropFills = ["preset", "color", "gradient", "mesh", "image", "desktop"]
-    private static let backdropLayout = ["padding", "shadow", "inset", "radius", "inner-radius", "aspect", "balance", "device", "finish"]
+    private static let backdropFills = ["preset", "color", "gradient", "mesh", "image", "desktop", "background", "background-image", "unsplash"]
+    private static let backdropLayout = ["padding", "shadow", "inset", "radius", "inner-radius", "aspect", "balance", "device", "finish",
+                                         "background-finish", "finish-amount"]
 
     private static let backdropFlags: [Arg] = [
         Arg("preset", .enum, summary: "A preset fill.", values: backdropPresets),
@@ -404,6 +409,8 @@ public enum Commands {
         Arg("image", .path, summary: "A picture, scaled to fill (- reads stdin).", acceptsStdin: true),
         Arg("desktop", .bool, summary: "The current desktop picture.", default: false),
         Arg("blur", .number, summary: "Desktop picture blur.", min: 0, max: 1, default: 0.5, requires: ["desktop"]),
+        Arg("background", .string, summary: "A built-in scene drawn by Inlay (no download): builtin:dunes, ridges, clouds, paper, aurora or bloom."),
+        backgroundImageArg, unsplashArg, backgroundFinishArg, finishAmountArg,
         Arg("padding", .number, summary: "Points of backdrop around the screenshot.", min: 0, max: 200),
         Arg("shadow", .number, summary: "Shadow strength.", min: 0, max: 1),
         Arg("inset", .number, summary: "Points of frame in the screenshot's own edge colour.", min: 0, max: 60),
@@ -522,6 +529,9 @@ public enum Commands {
                 examples: ["inlay doc backdrop d1 --preset sonoma --aspect 16:9 --padding 64",
                            "inlay doc backdrop d1 --gradient \"#A1C4FD,#C2E9FB\" --gradient-kind vertical",
                            "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance", "inlay doc backdrop d1 --device phone --finish dark",
+                           "inlay doc backdrop d1 --background builtin:ridges --background-finish risograph",
+                           "inlay doc backdrop d1 --unsplash \"palm shadows\" --background-finish dither",
+                           "inlay doc backdrop d1 --background-image ~/Pictures/beach.jpg --background-finish watercolor --finish-amount 80",
                            "inlay doc backdrop d1 --off"]),
         Command("doc export", summary: "Export the image a human would get from Copy or Save.",
                 args: [doc(), out(),
@@ -612,6 +622,8 @@ public enum Commands {
             summary: "Show a toast when a command-line capture is taken (off: command-line captures are silent).", default: false),
         Arg("keep-agent-skill", .bool,
             summary: "Install the agent skill for Claude Code and Codex (when set up) and refresh it at each launch.", default: true),
+        Arg("learn-app-styles", .bool,
+            summary: "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way).", default: true),
     ]
 
     public static var settingKeys: [String] { settings.map(\.name) }

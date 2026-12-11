@@ -49,6 +49,8 @@ public struct EditorDocument: Sendable {
         var op: EditOp
         var index: Int?
         var clips: [UUID: CGRect]?
+        /// Undone and redone together with the entry before it (`apply(group:)`).
+        var joined = false
     }
     private var undoStack: [Entry] = []
     private var redoStack: [Entry] = []
@@ -62,6 +64,9 @@ public struct EditorDocument: Sendable {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    /// Changes on each stack (a group counts each of its changes): one shrinking tells a step was taken.
+    public var undoDepth: Int { undoStack.count }
+    public var redoDepth: Int { redoStack.count }
     /// What `undo()` / `redo()` would act on next.
     public var nextUndo: EditOp? { undoStack.last?.op }
     public var nextRedo: EditOp? { redoStack.last?.op }
@@ -72,8 +77,28 @@ public struct EditorDocument: Sendable {
         refreshCanvas()
     }
 
+    /// Several changes as one undo step (a per-app style: its backdrop and its effects, which a
+    /// single Undo must take back together). Nothing for an empty list.
+    public mutating func apply(group ops: [EditOp]) {
+        for (i, op) in ops.enumerated() {
+            var entry = perform(op)
+            entry.joined = i > 0
+            undoStack.append(entry)
+        }
+        guard !ops.isEmpty else { return }
+        redoStack.removeAll()
+        refreshCanvas()
+    }
+
+    /// Undoes the last step: one change, or every change of a group. Returns the last one undone.
     @discardableResult
     public mutating func undo() -> EditOp? {
+        guard var op = undoOne() else { return nil }
+        while redoStack.last?.joined == true, let next = undoOne() { op = next }
+        return op
+    }
+
+    private mutating func undoOne() -> EditOp? {
         guard let entry = undoStack.popLast() else { return nil }
         switch entry.op {
         case .add(let a): annotations.removeAll { $0.id == a.id }
@@ -95,10 +120,18 @@ public struct EditorDocument: Sendable {
 
     @discardableResult
     public mutating func redo() -> EditOp? {
-        guard let entry = redoStack.popLast() else { return nil }
-        undoStack.append(perform(entry.op))
+        guard let first = redoStack.popLast() else { return nil }
+        var op = first.op
+        undoStack.append(perform(first.op))
+        // The rest of its group lies under it, each marked as joined to the one before.
+        while redoStack.last?.joined == true, let entry = redoStack.popLast() {
+            var redone = perform(entry.op)
+            redone.joined = true
+            undoStack.append(redone)
+            op = entry.op
+        }
         refreshCanvas()
-        return entry.op
+        return op
     }
 
     /// The exported image's size in pixels.
@@ -258,7 +291,7 @@ public struct EditorDocument: Sendable {
         annotations = annotations.map { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size, scale: scale) }
         cropRect = AnnotationEditing.rotated(cropRect, clockwise: clockwise, imageSize: size)
         clips = clips.mapValues { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size) }
-        effects = effects.map { $0.rotated(clockwise: clockwise) }
+        effects = effects.map { $0.rotated(clockwise: clockwise, imageSize: size) }
         imageSize = CGSize(width: size.height, height: size.width)
     }
 

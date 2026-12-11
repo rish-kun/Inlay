@@ -102,8 +102,66 @@ public enum EffectRenderer {
                     kCIInputCenterKey: centre, kCIInputRadiusKey: radius, kCIInputIntensityKey: intensity, "inputFalloff": 0.6,
                 ]).cropped(to: extent)
             }
+        case .focus:
+            return focus(e, size: size, scale: scale, frame: frame)
+        case .fade:
+            return fade(e, size: size, frame: frame)
         case .grain, .dither, .halftone:
             return nil
+        }
+    }
+
+    /// Focus: the picture blurred (and dimmed by `size` percent) everywhere but a rounded area,
+    /// which stays sharp with a soft edge the blur's width.
+    private static func focus(_ e: ImageEffect, size: CGSize, scale: CGFloat, frame: CGRect) -> (CIImage) -> CIImage {
+        let extent = CGRect(origin: .zero, size: size)
+        let radius = e.amount * scale, dim = e.size / 100
+        let r = e.focusRect(in: frame).standardized
+        // Core Image's y runs up.
+        let area = CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height)
+        let feather = max(1.5 * scale, radius * 0.6)
+        return { img in
+            var outside = radius > 0
+                ? img.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: extent)
+                : img
+            if dim > 0 {
+                // Premultiplied: scaling the colour (not the alpha) darkens without thinning.
+                let k = CGFloat(1 - dim)
+                outside = outside.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0),
+                ])
+            }
+            let mask = CIImage(color: .white).cropped(to: area)
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: feather / 2])
+                .composited(over: CIImage(color: .black)).cropped(to: extent)
+            return img.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: outside, kCIInputMaskImageKey: mask])
+                .cropped(to: extent)
+        }
+    }
+
+    /// Fade: toward the crop's edge in the direction `angle` (degrees, counterclockwise from
+    /// pointing right; 270 is the bottom), over `size` percent of the crop, eased, into `color` or
+    /// to transparent. `amount` is how far it goes at the edge.
+    private static func fade(_ e: ImageEffect, size: CGSize, frame: CGRect) -> (CIImage) -> CIImage {
+        let extent = CGRect(origin: .zero, size: size)
+        let radians = e.angle * .pi / 180
+        let d = CGPoint(x: cos(radians), y: sin(radians))
+        let f = CGRect(x: frame.minX, y: size.height - frame.maxY, width: frame.width, height: frame.height)
+        let along = [CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY), CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)]
+            .map { $0.x * d.x + $0.y * d.y }
+        let end = along.max() ?? 0, start = end - ((end - (along.min() ?? 0)) * e.size / 100)
+        let keep = CGFloat(1 - e.amount / 100)
+        let color = e.color
+        return { img in
+            let mask = CIFilter(name: "CISmoothLinearGradient", parameters: [
+                "inputPoint0": CIVector(x: d.x * start, y: d.y * start), "inputPoint1": CIVector(x: d.x * end, y: d.y * end),
+                "inputColor0": CIColor(red: 1, green: 1, blue: 1), "inputColor1": CIColor(red: keep, green: keep, blue: keep),
+            ])?.outputImage?.cropped(to: extent) ?? CIImage(color: .white).cropped(to: extent)
+            let behind = color.map { CIImage(color: CIColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a)).cropped(to: extent) }
+                ?? CIImage(color: .clear).cropped(to: extent)
+            return img.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: behind, kCIInputMaskImageKey: mask])
+                .cropped(to: extent)
         }
     }
 

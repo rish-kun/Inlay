@@ -99,6 +99,12 @@ extension AppDelegate {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }
+            // `make uxshots ONLY=styles`: just per-app styles' (Settings ▸ Styles, the toast with Undo).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "styles" }) ?? false {
+                await snapStyles(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             // `make uxshots ONLY=devices`: just the device frames' (the Backdrop's device, and the scenes).
             if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "devices" }) ?? false {
                 await snapDevices(on: screen, note: note, write: write)

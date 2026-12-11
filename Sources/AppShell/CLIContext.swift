@@ -66,7 +66,7 @@ public struct CLIError: Error, Sendable, Equatable {
 public enum CLIHandlers {
     /// Every table, and its group.
     public static var tables: [(group: HandlerGroup, handlers: [String: CLIHandler])] {
-        [(.capture, capture), (.system, system), (.history, history), (.doc, doc), (.doc, layout), (.doc, effects), (.doc, mockup)]
+        [(.capture, capture), (.system, system), (.history, history), (.doc, doc), (.doc, layout), (.doc, effects), (.doc, mockup), (.system, prefs), (.doc, docStyle)]
     }
 
     /// All handlers in one map, plus any wire name more than one table answers (which is a bug;

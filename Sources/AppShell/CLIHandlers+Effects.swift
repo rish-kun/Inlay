@@ -80,7 +80,25 @@ enum EffectHandlers {
             guard let method = ImageEffect.DitherMethod(rawValue: m) else { throw .usage("--method must be one of \(Commands.ditherMethods.joined(separator: ", "))") }
             effect.method = method
         }
+        if let r = try a.rect("rect") {
+            guard effect.kind == .focus else { throw .usage("--rect applies to focus", hint: "inlay describe doc effect") }
+            guard r.width >= 1, r.height >= 1 else { throw .usage("--rect needs a width and height of at least 1") }
+            effect.rect = r
+        }
+        if let c = try a.string("color") {
+            guard effect.kind == .fade else { throw .usage("--color applies to fade", hint: "inlay describe doc effect") }
+            effect.color = try fadeColor(c)
+        }
         if let on = try a.bool("enabled") { effect.enabled = on }
+    }
+
+    /// `background` (nil: transparent), `dark`, or a colour.
+    static func fadeColor(_ s: String) throws(CLIError) -> RGBAColor? {
+        switch s.lowercased() {
+        case "background", "transparent", "none": return nil
+        case "dark": return RGBAColor(r: 0.06, g: 0.065, b: 0.09, a: 1)
+        default: return try CLIAnnotationCodec.color(s)
+        }
     }
 
     private static func format(_ v: Double) -> String { v.rounded() == v ? String(Int(v)) : String(v) }
@@ -90,6 +108,8 @@ enum EffectHandlers {
         var pairs: [(key: String, value: JSON)] = [("type", .string(e.kind.rawValue)), ("index", JSON(index)), ("enabled", .bool(e.enabled))]
         for spec in e.kind.parameters { pairs.append((spec.parameter.rawValue, .number(e[spec.parameter]))) }
         if e.kind == .dither { pairs += [("palette", .string(e.palette.rawValue)), ("method", .string(e.method.rawValue))] }
+        if e.kind == .focus { pairs.append(("rect", e.rect.map { CLIAnnotationCodec.rect($0) } ?? .null)) }
+        if e.kind == .fade { pairs.append(("color", e.color.map { .string(CLIAnnotationCodec.hex($0)) } ?? .string("background"))) }
         return .object(pairs)
     }
 

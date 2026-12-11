@@ -53,6 +53,9 @@ public final class Settings {
     }
     /// The app installs and refreshes the agent skill for Claude Code and Codex (`SkillInstaller`).
     public var keepAgentSkill: Bool { get { bool("keepAgentSkill", true) } set { set(newValue, "keepAgentSkill") } }
+    /// Inlay learns the look each app's captures are finished with and starts the next one in it
+    /// (Settings ▸ Styles). Off: nothing is learned or applied from what was learned; pinned styles still apply.
+    public var learnAppStyles: Bool { get { bool("learnAppStyles", true) } set { set(newValue, "learnAppStyles") } }
 
     public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }

@@ -23,7 +23,18 @@ enum LayoutHandlers {
         guard docRefs.count + files.count <= LayoutEngine.maxImages else {
             throw .usage("A layout takes at most \(LayoutEngine.maxImages) images")
         }
-        let options = try self.options(a)
+        var options = try self.options(a)
+        // A photo, a scene or a finish: the background drawn from a prepared picture.
+        let bg = try await BackgroundArgs.resolve(a, builtin: false)
+        let finish = bg.finish ?? nil
+        if let fill = bg.fill {
+            options.background = .backdrop(Backdrop(fill: fill, backgroundFinish: finish))
+        } else if finish != nil || { if case .fill(.builtin) = options.background { true } else { false } }() {
+            guard case .fill(let fill) = options.background else {
+                throw .usage("--background-finish needs a background", hint: "Add --background builtin:paper (or a preset)")
+            }
+            options.background = .backdrop(Backdrop(fill: fill, backgroundFinish: finish))
+        }
 
         // Documents first, in the order given, then files.
         var inputs: [(source: String, image: LayoutImage)] = []
@@ -42,8 +53,8 @@ enum LayoutHandlers {
             inputs.append((path, LayoutImage(image: try DocHandlers.loadImage(path), scale: LayoutFiles.scale(of: URL(fileURLWithPath: path)))))
         }
 
-        let images = inputs.map(\.image)
-        let result = await Task.detached(priority: .userInitiated) { LayoutRenderer.render(images, options: options) }.value
+        let images = inputs.map(\.image), laidOut = options
+        let result = await Task.detached(priority: .userInitiated) { LayoutRenderer.render(images, options: laidOut) }.value
         guard let result else { throw .internal("Couldn't draw the layout") }
         try CLIFileWrite.checkCancelled()   // timed out or hung up while drawing: open nothing
 
@@ -54,6 +65,7 @@ enum LayoutHandlers {
         var pairs: Pairs = [("doc", .string(id)), ("width", JSON(result.image.width)), ("height", JSON(result.image.height)),
                             ("scale", CLIAnnotationCodec.num(result.plan.scale)), ("kind", .string(options.kind.rawValue)),
                             ("columns", result.plan.columns.map { JSON($0) } ?? .null), ("tiles", .array(tiles))]
+        if let credit = bg.credit { pairs.append(("attribution", CLIAnnotationCodec.attribution(credit))) }
         if let out = try a.string("out") {
             let (doc, e) = try s.editor(id)
             pairs.append(("export", try await DocHandlers.exportFile(doc, e, out: out, format: nil, quality: nil,
@@ -92,6 +104,7 @@ enum LayoutHandlers {
     static func background(_ s: String) throws(CLIError) -> LayoutBackground {
         let lower = s.lowercased().trimmingCharacters(in: .whitespaces)
         if lower == "transparent" || lower == "none" { return .transparent }
+        if lower.hasPrefix("builtin:") { return .fill(.builtin(try BackgroundArgs.scene(lower).rawValue)) }
         if let i = Commands.backdropPresets.firstIndex(of: lower) {
             let fill = Backdrop.presets[i]
             guard !fill.isPicture else {

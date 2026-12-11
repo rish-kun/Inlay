@@ -39,8 +39,8 @@ final class LayoutSidebar: NSView {
     let create = SLButton(title: "Create", style: .primary)
     let cancel = SLButton(title: "Cancel")
     let readout = SLLabel("", style: .info)
-    /// Transparent, then the gradients, then the solid colours.
-    static let fills: [Backdrop.Fill?] = [nil] + (Backdrop.gradientPresets + Backdrop.solidPresets).map { Optional($0) }
+    /// Transparent, then the gradients, the solid colours and the scenes drawn in code (no picture to load).
+    static let fills: [Backdrop.Fill?] = [nil] + (Backdrop.gradientPresets + Backdrop.solidPresets + Backdrop.builtinPresets).map { Optional($0) }
     private(set) var swatches: [SLControl] = []
 
     private let layoutLabel = SLLabel("Layout", style: .small)

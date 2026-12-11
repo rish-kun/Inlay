@@ -454,6 +454,12 @@ enum CLIAnnotationCodec {
                 o += [("gradient", .array([.string(hex(c1)), .string(hex(c2))])), ("gradient_kind", .string(kind.rawValue))]
             case .mesh(let cs): o.append(("mesh", .array(cs.map { .string(hex($0)) })))
             case .image(let path): o.append(("image", .string(path)))
+            case .builtin(let name): o.append(("background", .string("builtin:\(BackgroundPicture.scene(name).rawValue)")))
+            case .photo(let p):
+                var photo: [(key: String, value: JSON)] = [("id", .string(p.id)), ("width", JSON(p.width)), ("height", JSON(p.height))]
+                if let n = p.name { photo.append(("name", .string(n))) }
+                o.append(("photo", .object(photo)))
+                if let c = p.credit { o.append(("attribution", attribution(c))) }
             case .wallpaper: break
             }
         }
@@ -461,7 +467,14 @@ enum CLIAnnotationCodec {
               ("inner_radius", num(b.innerRadius)), ("aspect", .string(name(b.aspect, aspectCases, Commands.backdropAspects))),
               ("balance", .bool(b.autoBalance))]
         if let d = b.device { o += [("device", .string(d.kind.rawValue)), ("finish", .string(d.finish == .black ? "dark" : "light"))] }
+        if let f = b.backgroundFinish { o.append(("background_finish", .object([("type", .string(f.kind.rawValue)), ("amount", num(f.amount))]))) }
         return .object(o)
+    }
+
+    /// A photo's credit as the command line gives it: the line to show, and its links.
+    static func attribution(_ c: PhotoCredit) -> JSON {
+        .object([("text", .string(c.text)), ("photographer", .string(c.photographer)), ("photographer_url", .string(c.photographerURL)),
+                 ("photo_url", .string(c.photoURL)), ("source", .string(c.source)), ("photo_id", .string(c.photoID))])
     }
 
     /// `current` with the backdrop flags given; unspecified fields keep their values.

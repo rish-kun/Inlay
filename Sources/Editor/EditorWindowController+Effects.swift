@@ -13,6 +13,11 @@ extension EditorWindowController {
         b.isHidden = true
         b.onChange = { [weak self] list, final in self?.effectsEdited(list, final: final) }
         b.onHeightChange = { [weak self] in self?.placeOptionsPanel() }
+        // Focus on what's selected: draw a box round the row to keep, select it, add Focus.
+        b.focusArea = { [weak self] in
+            guard let self, let id = selectedID, let a = editorDocument.annotations.first(where: { $0.id == id }) else { return nil }
+            return AnnotationGeometry.bounds(a, scale: scale).insetBy(dx: -4 * scale, dy: -4 * scale)
+        }
         b.configure(editorDocument.effects)
         builtEffectsBar = b
         return b

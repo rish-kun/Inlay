@@ -1,4 +1,5 @@
 import AppKit
+import Annotations
 import Capture
 import Imaging
 import InlayProtocol
@@ -126,6 +127,9 @@ extension CLIHandlers {
         if let file { result += [("bytes", JSON(file.bytes)), ("format", .string(file.format))] }
         if kind == .area { result.append(("clipped", .bool(captured.clipped))) }
         if let w = captured.window { result.append(("window", JSON(CLIWindowList.json(w)))) }
+        // Per-app styles: the window's app, else the app under the middle of what was captured.
+        let source = captured.window.map { SourceApp(bundleID: $0.bundleID, name: $0.app) } ?? ctx.coordinator.sourceAppIn(captured.rect)
+        result += PrefsHandlers.styleCapture(doc: doc, source: source, apply: req.argBool("style") ?? true, ctx).map { ($0.key, $0.value) }
         if let mode = captured.mode { result.append(("mode", .string(mode.rawValue))) }
         if req.argBool("base64") == true {
             result.append(("data", .string(try await CLIImageFile.base64(captured.image, file: file, format: format))))

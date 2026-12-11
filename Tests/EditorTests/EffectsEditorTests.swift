@@ -68,3 +68,34 @@ private func bytes(_ image: CGImage) -> [UInt8] {
     #expect(e.editorDocument.effects.first?.size == 4)
     await settle(e)
 }
+
+// Round 16: focus and fade are effects like the rest: the canvas shows what the export draws.
+@Test @MainActor func focusAndFadeOnTheCanvasMatchTheExport() async throws {
+    let e = makeEditor()
+    var focus = ImageEffect(.focus)
+    focus.rect = CGRect(x: 50, y: 20, width: 50, height: 40)
+    var fade = ImageEffect(.fade)
+    fade.color = RGBAColor(r: 0.1, g: 0.1, b: 0.2, a: 1)
+    e.scriptSetEffects([focus, fade])
+    await settle(e)
+    let shown = try #require(e.canvas.shownPicture)
+    #expect(bytes(shown) == bytes(Exporter.picture(base: e.baseImage, document: e.editorDocument, scale: 1)))
+    // One undo step takes both away.
+    e.editorUndo(nil)
+    await settle(e)
+    #expect(e.editorDocument.effects.isEmpty)
+}
+
+// A finished background: the canvas's picture is the one the export draws, prepared off the main thread.
+@Test @MainActor func aFinishedBackgroundOnTheCanvasIsTheExportsPicture() async throws {
+    let e = makeEditor()
+    e.scriptSetBackdrop(Backdrop(fill: .builtin("paper"), padding: 10, shadow: 0, backgroundFinish: BackgroundFinish(.halftone)))
+    for _ in 0..<1000 where e.pictureLoad != nil { try? await Task.sleep(for: .milliseconds(10)) }
+    let shown = try #require(e.canvas.wallpaper)
+    guard case .ready(let exported) = e.exportPicture() else { Issue.record("still loading"); return }
+    #expect(exported === shown)
+    // Undo: back to no backdrop; redo finds the picture already prepared.
+    e.editorUndo(nil)
+    e.editorRedo(nil)
+    #expect(e.pictureLoad == nil && e.canvas.wallpaper === shown)
+}

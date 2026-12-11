@@ -162,8 +162,13 @@ final class EffectsBar: NSView, OptionsPanelContent {
         onHeightChange?()
     }
 
+    /// Where a new Focus keeps sharp (image pixels): the editor's selected annotation, or nil for
+    /// the middle of the crop.
+    var focusArea: (() -> CGRect?)?
+
     func add(_ kind: ImageEffect.Kind) {
-        let e = ImageEffect(kind)
+        var e = ImageEffect(kind)
+        if kind == .focus { e.rect = focusArea?() }
         commit(effects + [e], select: e.id)
     }
 

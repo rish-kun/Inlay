@@ -55,7 +55,15 @@ enum ToastLayout {
     static let minAnchorHeight: CGFloat = 180
     static let anchorGap: CGFloat = 10
 
+    /// An action (`Toast.Action`): its word sits in a capsule (shown on hover) that keeps the same
+    /// inset from the pill's end as from its top and bottom, so the two curves stay concentric.
+    static let actionHeight: CGFloat = 24
+    static let actionPadding: CGFloat = 8
+    static let actionGap: CGFloat = 10
+    static var actionInset: CGFloat { cornerRadius - actionHeight / 2 }
+
     static var font: NSFont { SLTheme.hudFont }
+    static var actionFont: NSFont { NSFont.systemFont(ofSize: font.pointSize, weight: .semibold) }
     static var lineHeight: CGFloat { ceil(font.ascender - font.descender + font.leading) }
 
     static func attributes(color: NSColor) -> [NSAttributedString.Key: Any] {
@@ -73,31 +81,55 @@ enum ToastLayout {
     struct Metrics: Equatable {
         var size: CGSize
         var lines: Int
+        /// The action's capsule width; 0 without one.
+        var actionWidth: CGFloat = 0
         var iconFrame: CGRect { CGRect(x: iconX, y: (size.height - iconSide) / 2, width: iconSide, height: iconSide) }
         var textFrame: CGRect {
-            CGRect(x: textX, y: verticalPadding, width: size.width - textX - trailingPadding, height: size.height - 2 * verticalPadding)
+            CGRect(x: textX, y: verticalPadding, width: size.width - textX - trailing(actionWidth), height: size.height - 2 * verticalPadding)
+        }
+        /// The action's capsule, in the pill's coordinates (nil: no action).
+        var actionFrame: CGRect? {
+            guard actionWidth > 0 else { return nil }
+            return CGRect(x: size.width - actionInset - actionWidth, y: (size.height - actionHeight) / 2, width: actionWidth, height: actionHeight)
+        }
+        /// The action's word, inside its capsule.
+        var actionTextFrame: CGRect? {
+            actionFrame.map { CGRect(x: $0.minX + actionPadding, y: ((size.height - lineHeight) / 2).rounded(), width: $0.width - 2 * actionPadding,
+                                     height: lineHeight) }
         }
     }
 
-    /// The pill for `text` (already through `displayText`): as wide as its text up to `maxWidth`
+    /// Room right of the text: the usual padding, or the action and the gap before it.
+    static func trailing(_ actionWidth: CGFloat) -> CGFloat {
+        actionWidth > 0 ? actionGap + actionWidth + actionInset : trailingPadding
+    }
+
+    static func actionWidth(_ title: String?) -> CGFloat {
+        guard let title, !title.isEmpty else { return 0 }
+        return ceil((title as NSString).size(withAttributes: [.font: actionFont]).width) + 2 * actionPadding
+    }
+
+    /// The pill for `text` (already through `displayText`) and an `action`'s title: as wide as its text up to `maxWidth`
     /// (less on a narrow screen), then wrapping to at most `maxLines`; the rest is cut with "…" when drawn.
-    static func metrics(for text: String, availableWidth: CGFloat = .greatestFiniteMagnitude) -> Metrics {
-        let chrome = textX + trailingPadding
+    static func metrics(for text: String, availableWidth: CGFloat = .greatestFiniteMagnitude, action: String? = nil) -> Metrics {
+        let actionWidth = actionWidth(action)
+        let chrome = textX + trailing(actionWidth)
         let widest = max(40, min(maxWidth, availableWidth - 2 * screenMargin) - chrome)
         let r = (text as NSString).boundingRect(with: CGSize(width: widest, height: .greatestFiniteMagnitude),
                                                 options: [.usesLineFragmentOrigin], attributes: attributes(color: .black))
         let lines = min(maxLines, max(1, Int((r.height / lineHeight).rounded())))
         return Metrics(size: CGSize(width: min(widest, ceil(r.width)) + chrome, height: CGFloat(lines) * lineHeight + 2 * verticalPadding),
-                       lines: lines)
+                       lines: lines, actionWidth: actionWidth)
     }
 
     /// How long the message stays once shown: 1.5 s, a little longer for longer text (up to 1.6 s
     /// more), and a second more for something that went wrong. Work under way waits for its result,
     /// but not for ever.
-    static func duration(for text: String, kind: ToastKind) -> TimeInterval {
+    /// `hasAction`: 3 s more, time to reach it (hovering holds it too).
+    static func duration(for text: String, kind: ToastKind, hasAction: Bool = false) -> TimeInterval {
         if kind == .progress { return 20 }
         let reading = min(1.6, Double(max(0, text.count - 16)) * 0.03)
-        return 1.5 + reading + (kind == .error || kind == .warning ? 1 : 0)
+        return 1.5 + reading + (kind == .error || kind == .warning ? 1 : 0) + (hasAction ? 3 : 0)
     }
 
     /// The time left after the pointer stops hovering.

@@ -17,7 +17,24 @@ protocol ToastAnchoring {
 public enum Toast {
     public typealias Kind = ToastKind
 
+    /// One action at the pill's end, such as Undo: a word in the accent colour. A toast with one
+    /// stays a little longer, takes the pointer even over the canvas (so the action can be
+    /// clicked), and runs it on a click there; a click elsewhere on the pill still dismisses it.
+    public struct Action {
+        public var title: String
+        /// Said after the message to VoiceOver users, who can't click the word: the keyboard route.
+        public var spokenHint: String?
+        public var perform: @MainActor () -> Void
+        public init(_ title: String, spokenHint: String? = nil, perform: @escaping @MainActor () -> Void) {
+            self.title = title
+            self.spokenHint = spokenHint
+            self.perform = perform
+        }
+    }
+
     private static var panel: NSPanel?
+    /// The showing toast's action, if it has one.
+    private static var action: Action?
     private static var view: ToastView? { panel?.contentView as? ToastView }
     private static var hideWork: DispatchWorkItem?
     /// When the message showing is due to leave; hovering puts that off.
@@ -64,6 +81,7 @@ public enum Toast {
         hideWork = nil
         epoch += 1
         leaving = false
+        action = nil
         guard let p = panel else { return false }
         let wasVisible = p.isVisible
         p.orderOut(nil)
@@ -79,8 +97,9 @@ public enum Toast {
     /// Set around work whose toasts a test wants to tell apart from everyone else's.
     @TaskLocal public static var scope: String?
 
-    public static func show(_ text: String, kind: Kind? = nil, swatch: NSColor? = nil) {
+    public static func show(_ text: String, kind: Kind? = nil, swatch: NSColor? = nil, action: Action? = nil) {
         let text = ToastLayout.displayText(text)
+        self.action = action
         let kind = kind ?? .inferred(from: text)
         observer?(text, kind, scope)
         hideWork?.cancel()
@@ -89,7 +108,7 @@ public enum Toast {
         let anchor = anchorView()
         let screen = anchor?.window?.screen ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
-        let metrics = ToastLayout.metrics(for: text, availableWidth: visible.width)
+        let metrics = ToastLayout.metrics(for: text, availableWidth: visible.width, action: action?.title)
         let anchorRect = anchor.flatMap { v in v.window?.convertToScreen(v.convert(v.bounds, to: nil)) }
         let pill = CGRect(origin: ToastLayout.origin(size: metrics.size, anchor: anchorRect, visible: visible), size: metrics.size)
         let margin = ToastLayout.shadowMargin
@@ -112,15 +131,16 @@ public enum Toast {
         p.setFrame(frame, display: false)
         // Over the canvas, clicks and drags belong to the image under it: no hover hold there.
         let overCanvas = anchorRect != nil
-        p.ignoresMouseEvents = overCanvas
-        view.show(ToastView.Content(text: text, kind: kind, swatch: swatch), metrics: metrics,
+        // An action must be clickable, wherever the pill is; the pill is small and low on the canvas.
+        p.ignoresMouseEvents = overCanvas && action == nil
+        view.show(ToastView.Content(text: text, kind: kind, swatch: swatch, action: action?.title), metrics: metrics,
                   pillFrame: pill.offsetBy(dx: -frame.minX, dy: -frame.minY), from: from,
                   pointerInside: !overCanvas && pill.contains(NSEvent.mouseLocation), motion: !reduceMotion())
         leaving = false
         p.orderFrontRegardless()
-        announce(text, kind)
+        announce([text, action?.spokenHint].compactMap { $0 }.joined(separator: ". "), kind)
 
-        let duration = ToastLayout.duration(for: text, kind: kind)
+        let duration = ToastLayout.duration(for: text, kind: kind, hasAction: action != nil)
         deadline = Date(timeIntervalSinceNow: duration)
         if !view.isHovered { scheduleHide(after: duration) }
     }
@@ -175,6 +195,11 @@ public enum Toast {
         let v = ToastView(frame: .zero)
         v.onHover = { hoverChanged($0) }
         v.onClick = { dismiss() }
+        v.onAction = {
+            let run = action
+            dismiss()
+            run?.perform()
+        }
         p.contentView = v
         return p
     }
@@ -188,6 +213,8 @@ final class ToastView: NSView {
         var text: String
         var kind: ToastKind
         var swatch: NSColor?
+        /// The action's title, drawn at the pill's end.
+        var action: String? = nil
     }
 
     private let surface = SLFloatingSurface(cornerRadius: ToastLayout.cornerRadius)
@@ -195,6 +222,11 @@ final class ToastView: NSView {
     private var pill: CALayer { surface.content }
     private var icon = CAShapeLayer()
     private var label = ToastTextLayer()
+    /// The action's word, and the soft capsule behind it while the pointer is over it.
+    private var actionLabel: ToastTextLayer?
+    private var actionHover: CALayer?
+    /// The action's area, in this view's coordinates (nil: no action).
+    private(set) var actionFrame: CGRect?
     private(set) var content: Content?
     /// The pill, in this view's coordinates.
     private(set) var pillFrame = CGRect.zero
@@ -202,6 +234,7 @@ final class ToastView: NSView {
     private var hoverArea: NSTrackingArea?
     var onHover: ((Bool) -> Void)?
     var onClick: (() -> Void)?
+    var onAction: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -243,13 +276,14 @@ final class ToastView: NSView {
         } else {
             // The mark and the text sit in the pill, measured from its left end, so they keep to
             // that end while the pill changes width.
-            let oldIcon = icon, oldLabel = label
+            let oldIcon = icon, oldLabel = label, oldAction = [actionHover, actionLabel].compactMap { $0 as CALayer? }
             icon = makeIcon(content, frame: metrics.iconFrame, motion: motion)
             label = ToastTextLayer()
             label.frame = metrics.textFrame
             label.contentsScale = scale
             pill.addSublayer(icon)
             pill.addSublayer(label)
+            makeAction(content, metrics: metrics)
             if old != nil {
                 // The old mark and text fade out as the new ones fade in, and the mark pops.
                 for (was, now) in [(oldIcon as CALayer, icon as CALayer), (oldLabel, label)] {
@@ -258,10 +292,15 @@ final class ToastView: NSView {
                     was.opacity = 0
                     Self.animate(now, "opacity", from: 0, 0.18, after: 0.05)   // the two texts barely overlap
                 }
+                for was in oldAction {
+                    Self.animate(was, "opacity", from: was.opacity, 0.1)
+                    was.opacity = 0
+                }
+                if let actionLabel { Self.animate(actionLabel, "opacity", from: 0, 0.18, after: 0.05) }
                 if motion { Self.animate(icon, "transform.scale", from: 0.5, 0.3, SLFloatingSurface.pop) }
                 if fadeFrom < 1 { Self.animate(stage, "opacity", from: fadeFrom, 0.12) }   // it was on its way out
             } else {
-                for l in pill.sublayers ?? [] where l !== icon && l !== label { l.removeFromSuperlayer() }
+                for l in pill.sublayers ?? [] where !isShowing(l) { l.removeFromSuperlayer() }
                 surface.appear(motion: motion)
             }
         }
@@ -274,9 +313,34 @@ final class ToastView: NSView {
 
     /// Takes the marks and texts that have finished fading out off the pill.
     private func removeFaded() {
-        for l in pill.sublayers ?? [] where l !== icon && l !== label && l.animation(forKey: "opacity") == nil {
+        for l in pill.sublayers ?? [] where !isShowing(l) && l.animation(forKey: "opacity") == nil {
             l.removeFromSuperlayer()
         }
+    }
+
+    /// One of the layers of the message showing (not one fading out).
+    private func isShowing(_ l: CALayer) -> Bool {
+        l === icon || l === label || l === actionLabel || l === actionHover
+    }
+
+    /// The action's word and its hover capsule, for `content` (none without an action).
+    private func makeAction(_ content: Content, metrics: ToastLayout.Metrics) {
+        actionLabel = nil
+        actionHover = nil
+        actionFrame = nil
+        guard content.action != nil, let capsule = metrics.actionFrame, let text = metrics.actionTextFrame else { return }
+        let hover = CALayer()
+        hover.frame = capsule
+        hover.cornerRadius = capsule.height / 2
+        hover.opacity = 0
+        let l = ToastTextLayer()
+        l.frame = text
+        l.contentsScale = scale
+        pill.addSublayer(hover)
+        pill.addSublayer(l)
+        actionHover = hover
+        actionLabel = l
+        actionFrame = capsule.offsetBy(dx: pillFrame.minX, dy: pillFrame.minY)
     }
 
     /// Fades the pill out (sinking a little, with `motion`), then calls `done`.
@@ -308,6 +372,14 @@ final class ToastView: NSView {
         let ink = NSColor(cgColor: SLTheme.cgColor(SLTheme.label, in: self)) ?? .labelColor
         label.text = NSAttributedString(string: content.text, attributes: ToastLayout.attributes(color: ink))
         label.setNeedsDisplay()
+        if let actionLabel, let title = content.action {
+            let tint = NSColor(cgColor: SLTheme.cgColor(SLTheme.accentInk, in: self)) ?? .controlAccentColor
+            var attributes = ToastLayout.attributes(color: tint)
+            attributes[.font] = ToastLayout.actionFont
+            actionLabel.text = NSAttributedString(string: title, attributes: attributes)
+            actionLabel.setNeedsDisplay()
+            actionHover?.backgroundColor = SLTheme.cgColor(SLTheme.controlHover, in: self)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -318,7 +390,8 @@ final class ToastView: NSView {
     }
 
     override func viewDidChangeBackingProperties() {
-        for l in [icon, label] as [CALayer] { l.contentsScale = scale }
+        for l in [icon, label, actionLabel].compactMap({ $0 as CALayer? }) { l.contentsScale = scale }
+        actionLabel?.setNeedsDisplay()
         pill.borderWidth = SLFloatingSurface.hairline(for: self)
         label.setNeedsDisplay()
     }
@@ -343,9 +416,22 @@ final class ToastView: NSView {
         onHover?(on)
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseMoved(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) { setHovered(true); trackAction(event) }
+    override func mouseMoved(with event: NSEvent) { setHovered(true); trackAction(event) }
+    override func mouseExited(with event: NSEvent) { setHovered(false); showActionHover(false) }
+
+    /// The action's capsule shows while the pointer is over it: it's the one part of the pill that does something.
+    private func trackAction(_ event: NSEvent) {
+        showActionHover(actionFrame?.contains(convert(event.locationInWindow, from: nil)) ?? false)
+    }
+
+    private func showActionHover(_ on: Bool) {
+        guard let actionHover, (actionHover.opacity == 1) != on else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        actionHover.opacity = on ? 1 : 0
+        CATransaction.commit()
+    }
 
     /// Only the pill takes clicks; the room left around it for the shadow doesn't.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -354,7 +440,12 @@ final class ToastView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        if actionFrame?.contains(convert(event.locationInWindow, from: nil)) == true { onAction?() } else { onClick?() }
+    }
+
+    /// The action's area (for tests and self-tests).
+    var actionFrameForTesting: CGRect? { actionFrame }
 }
 
 /// Text drawn into a layer: wrapped, and cut with "…" where its frame ends.

@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.2.0",
   "protocol": 1,
-  "schema_hash": "3a7bf23a9a1674f3",
+  "schema_hash": "fb42798f03b5af53",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -321,6 +321,7 @@
             "general",
             "capture",
             "hotkeys",
+            "styles",
             "advanced"
           ],
           "default": "general",
@@ -597,6 +598,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -633,6 +641,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "clipped": "bool"
       },
       "mutates": true,
@@ -808,6 +818,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -857,6 +874,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "window": "{id, app, title}"
       },
       "mutates": true,
@@ -983,6 +1002,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1003,7 +1029,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1122,6 +1150,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1142,7 +1177,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1302,6 +1339,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1329,7 +1373,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1455,6 +1501,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1476,6 +1529,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "mode": "string",
         "text": "string (text mode only)",
         "lines": "[{text, box}] (text mode only)",
@@ -3569,6 +3624,51 @@
           "summary": "Desktop picture blur."
         },
         {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "summary": "A built-in scene drawn by Inlay (no download): builtin:dunes, ridges, clouds, paper, aurora or bloom."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A photo of yours as the background, scaled to cover (copied into Inlay's background store, so the document keeps it if the file moves)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
+        },
+        {
           "name": "padding",
           "type": "number",
           "wire": "padding",
@@ -3679,6 +3779,9 @@
             "mesh",
             "image",
             "desktop",
+            "background",
+            "background-image",
+            "unsplash",
             "off"
           ]
         },
@@ -3744,6 +3847,20 @@
             "off",
             "finish"
           ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "background-finish"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "finish-amount"
+          ]
         }
       ],
       "result": {
@@ -3761,6 +3878,9 @@
         "inlay doc backdrop d1 --gradient \"#A1C4FD,#C2E9FB\" --gradient-kind vertical",
         "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance",
         "inlay doc backdrop d1 --device phone --finish dark",
+        "inlay doc backdrop d1 --background builtin:ridges --background-finish risograph",
+        "inlay doc backdrop d1 --unsplash \"palm shadows\" --background-finish dither",
+        "inlay doc backdrop d1 --background-image ~/Pictures/beach.jpg --background-finish watercolor --finish-amount 80",
         "inlay doc backdrop d1 --off"
       ]
     },
@@ -4166,7 +4286,9 @@
             "dither",
             "halftone",
             "chromatic-aberration",
-            "vignette"
+            "vignette",
+            "focus",
+            "fade"
           ],
           "summary": "Effect type."
         }
@@ -4182,9 +4304,11 @@
             "motion-blur",
             "grain",
             "chromatic-aberration",
-            "vignette"
+            "vignette",
+            "focus",
+            "fade"
           ],
-          "summary": "Strength: motion-blur 0–100 pt of travel, grain 0–100%, chromatic-aberration 0–20 pt of shift, vignette 0–100%."
+          "summary": "Strength: motion-blur 0–100 pt of travel, grain 0–100%, chromatic-aberration 0–20 pt of shift, vignette 0–100%, focus blur 0–40 pt, fade 0–100% gone at the edge."
         },
         {
           "name": "angle",
@@ -4195,9 +4319,10 @@
           "for": [
             "motion-blur",
             "halftone",
-            "chromatic-aberration"
+            "chromatic-aberration",
+            "fade"
           ],
-          "summary": "Direction in degrees, counterclockwise from pointing right (halftone: the screen's angle, 0–90)."
+          "summary": "Direction in degrees, counterclockwise from pointing right (halftone: the screen's angle, 0–90; fade: the edge it fades toward, 270 = bottom, 90 = top)."
         },
         {
           "name": "size",
@@ -4209,9 +4334,29 @@
             "grain",
             "dither",
             "halftone",
-            "vignette"
+            "vignette",
+            "focus",
+            "fade"
           ],
-          "summary": "grain 0.5–4 pt, dither pixel 1–8 pt, halftone dot spacing 3–24 pt, vignette clear centre 0–100%."
+          "summary": "grain 0.5–4 pt, dither pixel 1–8 pt, halftone dot spacing 3–24 pt, vignette clear centre 0–100%, focus dim outside the area 0–80%, fade length 5–100% of the crop."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "for": [
+            "focus"
+          ],
+          "summary": "Focus: the area kept sharp, x,y,w,h in document pixels (default: the middle of the crop)."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "wire": "color",
+          "for": [
+            "fade"
+          ],
+          "summary": "Fade: what it fades into: background (transparent, so the backdrop shows through; the default), dark, black, white, or #RRGGBB."
         },
         {
           "name": "palette",
@@ -4287,7 +4432,7 @@
       ],
       "scoped_by": "type",
       "result": {
-        "effect": "effect {type, index, enabled, amount?, angle?, size?, palette?, method?} | null (removed or cleared)",
+        "effect": "effect {type, index, enabled, amount?, angle?, size?, palette?, method?, rect?, color?} | null (removed or cleared)",
         "effects": "[effect] (the stack, in order)",
         "existed": "bool (it was already in the stack)"
       },
@@ -4302,6 +4447,8 @@
         "inlay doc effect d1 motion-blur --amount 20 --angle 30",
         "inlay doc effect d1 grain --amount 35 --size 1.5",
         "inlay doc effect d1 dither --palette gray --method floyd-steinberg --size 2",
+        "inlay doc effect d1 focus --rect 40,320,880,64 --amount 14 --size 25",
+        "inlay doc effect d1 fade --size 40 --color dark",
         "inlay doc effect d1 grain --no-enabled",
         "inlay doc effect d1 vignette --remove",
         "inlay doc effect d1 --clear"
@@ -4418,7 +4565,46 @@
           "type": "string",
           "wire": "background",
           "default": "transparent",
-          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
+          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a built-in scene builtin:NAME (dunes, ridges, clouds, paper, aurora, bloom), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A photo of yours as the background, scaled to cover (copied into Inlay's background store, so the document keeps it if the file moves)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
         },
         {
           "name": "align",
@@ -4494,6 +4680,14 @@
             "doc",
             "file"
           ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "background",
+            "background-image",
+            "unsplash"
+          ]
         }
       ],
       "result": {
@@ -4504,6 +4698,7 @@
         "kind": "string",
         "columns": "int|null",
         "tiles": "[{source: doc id or file path, rect: [x,y,w,h] pixels in the new document, rotation: degrees}] in input order",
+        "attribution": "{text, photographer, photographer_url, photo_url, source, photo_id} (with --unsplash: show it with the image)",
         "export": "{path, width, height, bytes, format} (with --out)"
       },
       "mutates": true,
@@ -4514,6 +4709,7 @@
       "gated": true,
       "timeout_s": 30,
       "examples": [
+        "inlay layout --file a.png,b.png --kind row --background builtin:paper --background-finish newsprint",
         "inlay layout --doc d1 --doc d2 --doc d3 --kind masonry --columns 2 --background sonoma",
         "inlay layout --file a.png,b.png,c.png --kind row --gap 32 --padding 64 --background \"#F4F4F6\" --out ./row.png",
         "inlay layout --doc d1,d2,d3 --kind stack --rotation 6 --background monterey --aspect 16:9"
@@ -4642,13 +4838,46 @@
           "type": "string",
           "wire": "background",
           "default": "sky",
-          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
+          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a built-in scene builtin:NAME (dunes, ridges, clouds, paper, aurora, bloom), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
         },
         {
           "name": "background-image",
           "type": "path",
           "wire": "background_image",
           "summary": "A picture to put behind the devices, scaled to cover (instead of --background)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
         },
         {
           "name": "aspect",
@@ -4726,7 +4955,8 @@
           "rule": "at_most_one",
           "args": [
             "background",
-            "background-image"
+            "background-image",
+            "unsplash"
           ]
         }
       ],
@@ -4736,6 +4966,7 @@
         "height": "int (pixels)",
         "preset": "string (auto resolved)",
         "devices": "[{source: doc id or file path, device, finish, frame: rect, screen: rect, screen_corners: [[x,y] ×4: top-left, top-right, bottom-right, bottom-left]}] in input order, pixels in the new document",
+        "attribution": "{text, photographer, photographer_url, photo_url, source, photo_id} (with --unsplash: show it with the image)",
         "export": "{path, width, height, bytes, format} (with --out)"
       },
       "mutates": true,
@@ -4747,10 +4978,182 @@
       "timeout_s": 30,
       "examples": [
         "inlay mockup --doc d1 --file ~/Desktop/phone.png --out ./devices.png",
+        "inlay mockup --doc d1 --device laptop --background builtin:dunes --background-finish oil",
         "inlay mockup --doc d1 --doc d2 --device laptop,phone --finish dark --background dusk",
         "inlay mockup --file a.png,b.png,c.png --device phone --preset staircase --background monterey",
         "inlay mockup --file phone.png --preset rise --tilt -8 --aspect 4:5",
         "inlay mockup --doc d1 --device laptop --perspective left --background transparent"
+      ]
+    },
+    {
+      "name": "prefs list",
+      "wire": "prefs.list",
+      "summary": "Every app Inlay has a style for: learned from finished captures, or pinned as a rule. Most recently used first.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "learning": "bool (Settings ▸ Styles ▸ Learn styles per app)",
+        "apps": "[{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs list"
+      ]
+    },
+    {
+      "name": "prefs get",
+      "wire": "prefs.get",
+      "summary": "One app's styles, and the style its next capture gets.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "required": true,
+          "summary": "The app: its bundle id (com.apple.Safari) or name (Safari)."
+        }
+      ],
+      "result": {
+        "app": "{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs get --app Safari",
+        "inlay prefs get --app com.apple.Safari"
+      ]
+    },
+    {
+      "name": "prefs pin",
+      "wire": "prefs.pin",
+      "summary": "Pin a document's current look (backdrop and effects) as an app's rule: every new capture from it gets that look, whatever is learned. --app defaults to the app the document was captured from.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "The app (bundle id or name); default: the document's source app. A name Inlay hasn't seen needs the document's own app."
+        },
+        {
+          "name": "from-doc",
+          "type": "doc_id",
+          "wire": "from_doc",
+          "required": true,
+          "summary": "The document whose look to pin."
+        }
+      ],
+      "result": {
+        "app": "{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs pin --from-doc d1",
+        "inlay prefs pin --app Safari --from-doc d1"
+      ]
+    },
+    {
+      "name": "prefs forget",
+      "wire": "prefs.forget",
+      "summary": "Forget an app's styles: what was learned, its pinned rule and \"don't learn\".",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "required": true,
+          "summary": "The app: its bundle id (com.apple.Safari) or name (Safari)."
+        }
+      ],
+      "result": {
+        "app": "string",
+        "forgot": "bool (there was something to forget)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs forget --app Safari"
+      ]
+    },
+    {
+      "name": "doc style",
+      "wire": "doc.style",
+      "summary": "apply: give the document an app's style (pinned, else learned) now, as one undo step, replacing its backdrop and effects. get: the document's source app, its current look and the style that app would get.",
+      "positionals": [
+        {
+          "name": "action",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "apply",
+            "get"
+          ],
+          "summary": "apply or get."
+        },
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "Use this app's style (bundle id or name); default: the document's source app."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "source_app": "{app, bundle_id}|null",
+        "style": "{backdrop, effects} (the document's look, after apply)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (apply)",
+        "app_style": "{app, bundle_id, source}|null (get: what a new capture from the source app gets)"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc style apply d1",
+        "inlay doc style apply d1 --app Safari",
+        "inlay doc style get d1"
       ]
     },
     {
@@ -4815,7 +5218,8 @@
             "hide-menu-bar-icon",
             "launch-at-login",
             "notify-on-command-line-capture",
-            "keep-agent-skill"
+            "keep-agent-skill",
+            "learn-app-styles"
           ],
           "summary": "The setting."
         }
@@ -4878,7 +5282,8 @@
             "hide-menu-bar-icon",
             "launch-at-login",
             "notify-on-command-line-capture",
-            "keep-agent-skill"
+            "keep-agent-skill",
+            "learn-app-styles"
           ],
           "summary": "The setting."
         },
@@ -5372,6 +5777,13 @@
       "wire": "keep_agent_skill",
       "default": true,
       "summary": "Install the agent skill for Claude Code and Codex (when set up) and refresh it at each launch."
+    },
+    {
+      "name": "learn-app-styles",
+      "type": "bool",
+      "wire": "learn_app_styles",
+      "default": true,
+      "summary": "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way)."
     }
   ],
   "types": {

@@ -62,6 +62,12 @@ public enum LayoutRenderer {
         if case .fill(let fill) = o.background {
             BackdropRenderer.drawFill(Backdrop(fill: fill), layout: BackdropLayout(canvas: plan.canvas, content: canvas), scale: plan.scale,
                                       wallpaper: nil, in: ctx)
+        } else if case .backdrop(let b) = o.background {
+            let picture = BackgroundPicture.render(b, canvas: plan.canvas, quality: .full) {
+                if case .photo(let p) = b.fill { return BackgroundStore.standard.load(p) }
+                return nil
+            }
+            BackdropRenderer.drawFill(b, layout: BackdropLayout(canvas: plan.canvas, content: canvas), scale: plan.scale, wallpaper: picture, in: ctx)
         }
         let radius = max(o.cornerRadius, 0) * plan.scale
         // The backdrop's own shadow, drawn per tile: the shape and softness match a framed screenshot's.
