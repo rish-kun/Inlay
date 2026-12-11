@@ -9,7 +9,7 @@
 
   <p><strong>Capture, mark up, get back to work.</strong></p>
 
-  <p>A free, open-source macOS screenshot app — quick for you, and ready for your AI agents.</p>
+  <p>A free, open-source screenshot app for Mac — area, window and scrolling screenshots, annotation, blur and text recognition (OCR). Quick for you, and ready for your AI agents.</p>
 
   <p>
     <a href="https://rish-kun.github.io/Inlay/"><strong>Website</strong></a> ·

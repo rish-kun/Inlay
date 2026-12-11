@@ -1,6 +1,6 @@
 # Inlay
 
-> Inlay is a free, open-source screenshot app for macOS. It captures an area, a window, the full screen or a scrolling page, lets you annotate the result, and includes an `inlay` command-line tool so AI agents that run commands on your Mac can take and edit screenshots through the running app.
+> Inlay is a free, open-source screenshot app for Mac (macOS), a lightweight alternative to CleanShot X and Shottr. It captures an area, a window, the full screen or a scrolling page, lets you annotate the result, and includes an `inlay` command-line tool so AI agents that run commands on your Mac can take and edit screenshots through the running app.
 
 - Price and license: free and open source under the MIT License. No trial, no paid tier and no account.
 - Requirements: macOS 26 (Tahoe) or later.
