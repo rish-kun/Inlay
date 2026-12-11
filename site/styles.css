@@ -812,22 +812,8 @@ h2 em { display: block; }
   white-space: nowrap;
 }
 
-/* The lede's facts, marked the way Inlay's highlighter marks a screenshot: a soft stroke
-   across the lower part of the words, which sweeps in once the headline has arrived. */
-.hl {
-  color: var(--ink);
-  background: linear-gradient(var(--hl), var(--hl)) no-repeat 0 92% / 100% 0.62em;
-  padding: 0 0.14em;
-  margin: 0 -0.14em;
-  border-radius: 0.18em;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-:root { --hl: color-mix(in srgb, var(--mark) 32%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .hl { animation: hl-sweep 0.75s var(--ease) 0.55s both; }
-}
-@keyframes hl-sweep { from { background-size: 0% 0.62em; } }
+/* The lede's facts read a shade brighter and firmer than the rest of the sentence. */
+.lede-key { color: var(--ink); font-weight: 500; }
 
 /* The second promise: someone else can take the screenshot. One name at a time slides
    through the pill, and the pill's width eases to fit each name (main.js sets it; without
