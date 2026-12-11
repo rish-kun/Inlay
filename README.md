@@ -9,7 +9,7 @@
 
   <p><strong>Capture, mark up, get back to work.</strong></p>
 
-  <p>A free, open-source screenshot app for Mac: area, window and scrolling screenshots, annotation, blur and text recognition (OCR). Quick for you, and ready for your AI agents.</p>
+  <p>A free, open-source screenshot app for Mac: area, window and scrolling screenshots, screen recording, annotation, blur and text recognition (OCR). Quick for you, and ready for your AI agents.</p>
 
   <p>
     <a href="https://rish-kun.github.io/Inlay/"><strong>Website</strong></a> ·
@@ -30,19 +30,25 @@
   <p><sub><a href="https://rish-kun.github.io/Inlay/">Watch the demo video on the website</a></sub></p>
 </div>
 
-Inlay is a student-built alternative to paid macOS screenshot apps, inspired by Shottr and CleanShot X. It weighs about 7 MB, uses around 25 MB of memory, takes no CPU at idle, and makes no network connections unless you browse Unsplash for a background.
+Inlay is a student-built alternative to paid macOS screenshot apps, inspired by Shottr and CleanShot X. It weighs about 8 MB, uses around 25 MB of memory, takes no CPU at idle, and makes no network connections unless you browse Unsplash for a background.
 
 ## What it does
 
 - **Capture**: area, window (with or without shadow), fullscreen, scrolling (automatic or manual), and repeat last area. Press `⇧⌘6` for the All-in-One bar with a self-timer, and optionally hide desktop icons while capturing. If automatic scrolling needs Accessibility, Inlay says so clearly and gives you a button to open the setting.
+- **Record**: record an area, a window or the whole screen to MP4 with `⇧⌘7`, or with **Record** in the All-in-One bar. Show the pointer, click highlights and the shortcuts you press, and add microphone or system sound if you like. A small control pill stays out of the video. Trim afterwards and export as MP4 or GIF.
 - **Annotate**: straight, curved and double arrows; plain, outlined and pill text; rectangles and ovals (outline or filled); highlighter, spotlight, numbered counters, blur and pixelate (including blur text only), magnifier, ruler, freehand, crop, rotate and Backdrop (gradient presets, solid colours, your wallpaper or your own image, in aspect ratios like 16:9 and 1:1). Copy or Save closes the editor automatically, and everything adapts to light and dark mode.
+- **Redact**: one click finds and hides email addresses, phone numbers, card numbers, API keys and tokens, IP addresses and more, all on your Mac. Review what was hidden, undo it, or have Inlay redact automatically before you copy or save.
 - **Layouts**: combine several captures into one image as a grid, masonry (great for a collage of tweets), row, column, fanned stack or set of devices. Start from **Combine** on the capture cards or **New Layout…** in the menu bar.
 - **Effects**: motion blur, grain, dither, halftone, colour fringe and vignette, plus Focus (blur everything except one area) and Fade (dissolve toward an edge). They never change the original, you can undo them, and arrows and text stay sharp.
 - **Device frames**: show captures on a laptop, phone, tablet, display or browser window, alone or together (a laptop with a phone in front, a staircase of phones), with tilt and perspective.
 - **Zoom callouts**: magnify a detail in a glass loupe or a lens beside it, or lift a card out of the screenshot.
 - **Photo backgrounds and finishes**: use a built-in scene, your own photo or one from Unsplash. Print the background as a risograph, newsprint or halftone, repaint it in oil, watercolour or ink, or set it behind fluted glass. The finish never touches your screenshot.
 - **Per-app styles**: Inlay learns the backdrop and effects you use for each app and starts the next capture from that app the same way, with Undo. Pin or forget styles in Settings.
+- **Guides**: turn a series of captures into a numbered how-to with captions, then export it as one image, Markdown or a PDF.
+- **Store images**: make exact-size App Store and social images with a headline, a device and your brand kit (colours, logo, font and watermark).
+- **Before and after**: compare two captures side by side, with a slider, or with the changes highlighted.
 - **Share and pin**: recent shots stack neatly on a floating corner card. Hover to Copy or Save, swipe away to dismiss, drag an image straight into any app, or pin screenshots on top of everything.
+- **See-through pins**: make a pinned screenshot transparent and click-through to lay a design over the real app and check alignment. Nudge it, lock it in place, or switch on a difference view.
 - **Text, QR and colour**: recognize text (OCR) and QR codes, pick colours in HEX, RGB or OKLCH, and restore your last captures whenever you need them back.
 
 <table align="center">
@@ -77,7 +83,7 @@ Inlay is a student-built alternative to paid macOS screenshot apps, inspired by 
 
 ## For AI agents
 
-The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor, or any agent that runs commands on your Mac, take and edit screenshots through the running app. An agent that only runs in the cloud can't reach it. An agent can list your screens and their sizes, capture an area between two points, capture another app's window in the background without bringing it forward (even when it is covered), annotate, preview its own work, export and run OCR. Layouts, effects, device frames, zoom callouts, photo backgrounds and per-app styles all work from `inlay` too.
+The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor, or any agent that runs commands on your Mac, take and edit screenshots through the running app. An agent that only runs in the cloud can't reach it. An agent can list your screens and their sizes, capture an area between two points, capture another app's window in the background without bringing it forward (even when it is covered), annotate, preview its own work, export and run OCR. Layouts, effects, device frames, zoom callouts, photo backgrounds and per-app styles all work from `inlay` too. So do recording, redaction, see-through pins, guides and store images, and an agent can check its own UI changes with `inlay diff` and `inlay capture after`.
 
 ### Get your agent using it
 
@@ -85,7 +91,7 @@ The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor, or any agent th
 2. Claude Code and Codex get the skill by themselves: Inlay installs it into their skills folders and keeps it up to date with each update (you can turn this off in the same place). For another agent, paste the output of `inlay describe --skill` into it, or write the skill into its skills folder with `inlay describe --skill --install claude --dir DIR` (also in [`skills/inlay`](skills/inlay/SKILL.md) and [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md)).
 3. Just ask. For example: *"Take a screenshot of the Figma window, blur the email and save it to my Desktop."*
 
-**MCP clients** such as Claude Desktop, Cursor or Zed can use Inlay without a shell. Click **Copy Config** next to **Use with MCP clients** in the same place and paste it into the client's MCP servers. It runs `inlay mcp`, which offers every command as a tool (`capture_window`, `doc_add`, `doc_preview` and so on):
+**MCP apps** such as Claude Desktop, Cursor or Zed can use Inlay directly, without a shell. In **Settings ▸ Advanced**, click **Copy Config** next to **Use with MCP clients** and paste it into the app's MCP servers. It runs `inlay mcp`, which offers every command as a tool (`capture_window`, `doc_add`, `doc_preview` and so on):
 
 ```json
 {"mcpServers": {"inlay": {"command": "/Applications/Inlay.app/Contents/Helpers/inlay", "args": ["mcp"]}}}
@@ -93,7 +99,7 @@ The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor, or any agent th
 
 ### You stay in control
 
-- **Off by default**: nothing runs until you turn it on, and one switch turns it off again.
+- **Off by default**: nothing runs until you turn it on, and one switch turns it off again, for the command line and MCP alike.
 - **Local only**: only your Mac user account can connect, never over the network, and there's no account. Nothing goes online unless you or your agent pick an Unsplash background.
 - **Quiet**: no flashes, sounds or focus changes while you work. A small dot on the menu-bar icon shows when an agent is working, and you can turn on an optional notification for every capture in Settings.
 
@@ -120,6 +126,19 @@ inlay doc backdrop d1 --background builtin:ridges --background-finish risograph
 inlay prefs list
 ```
 
+Recording, redaction, see-through pins, before and after, guides and store images:
+
+```sh
+inlay record start --rect 100,120,1280,720 --clicks
+inlay record stop --out ./demo.mp4 --gif --gif-width 480
+inlay doc redact d1
+inlay doc pin d1 --opacity 0.5 --click-through
+inlay capture after --mode difference
+inlay diff d1 d2
+inlay guide export --format pdf --pdf-layout flow --out ./dark-mode.pdf
+inlay store-image --doc d1 --preset x --device laptop --background sonoma --caption "Screenshots, finished" --out ./x.png
+```
+
 Run `inlay describe` for the full list of commands, or `inlay describe --skill` to print the agent skill at any time.
 
 ## Default shortcuts
@@ -127,6 +146,7 @@ Run `inlay describe` for the full list of commands, or `inlay describe --skill` 
 | Action | Shortcut |
 | --- | --- |
 | All-in-One capture | `⇧⌘6` |
+| Record the screen | `⇧⌘7` |
 | Fullscreen screenshot | `⇧⌘1` |
 | Area capture | `⇧⌘2` |
 | Recognize text or QR | `⌃⌥⌘O` |
