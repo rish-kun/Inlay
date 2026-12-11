@@ -70,6 +70,14 @@ public final class SLMenuPanel: NSView, SLPopoverKeyHandling {
         return nil
     }
 
+    /// Each row's title, nil for a separator (tests find rows by title, not position).
+    var titles: [String?] {
+        rows.map { if case .item(let title, _, _, _, _) = $0 { title } else { nil } }
+    }
+
+    /// The row titled `title`.
+    func row(titled title: String) -> Int? { titles.firstIndex(of: title) }
+
     public func activate(row i: Int) {
         guard rows.indices.contains(i), case .item(_, _, _, _, let action) = rows[i] else { return }
         onActivate?()

@@ -97,3 +97,24 @@ private func shot(_ w: Int, _ h: Int, _ v: UInt8) -> CGImage { TestImages.solid(
     #expect(md.contains("## Step 2\n\n![Step 2](images/step-02.png)"))
     #expect(md.contains("![Click [Done)](images/step-03.png)"))
 }
+
+@Test func markdownExportRefusesToReplaceAnyFileUnlessAsked() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "inlay-guide-md-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let images = dir.appending(path: "images")
+    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+    // No guide.md yet, but a picture from something else where step 2's would go.
+    let other = images.appending(path: "step-02.png")
+    try Data("someone else's".utf8).write(to: other)
+    #expect(GuideExporter.imageName(2) == "images/step-02.png")
+    let steps = [shot(40, 30, 10), shot(40, 30, 20)].map { GuideExporter.Step(image: $0, scale: 1, caption: "") }
+    #expect(throws: GuideFiles.Failure.exists(other)) {
+        try GuideFiles.write(title: "T", steps: steps, format: .markdown, to: dir, replace: false, pdfLayout: .pages, backdrop: nil)
+    }
+    #expect(try String(contentsOf: other, encoding: .utf8) == "someone else's")
+    #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "guide.md").path), "nothing was written")
+    #expect(!FileManager.default.fileExists(atPath: images.appending(path: "step-01.png").path))
+    let written = try GuideFiles.write(title: "T", steps: steps, format: .markdown, to: dir, replace: true, pdfLayout: .pages, backdrop: nil)
+    #expect(written.files.count == 3)
+    #expect(try Data(contentsOf: other).starts(with: [0x89, 0x50, 0x4E, 0x47]), "replaced when asked")
+}

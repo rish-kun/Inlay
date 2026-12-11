@@ -318,8 +318,12 @@ final class AdvancedSettingsPane: NSView {
         }
         let access = NSStackView(views: [accessibilityStatus, openAccessibility])
         access.spacing = 10
+        // One above the other: side by side, Install Command-Line Tool and Uninstall (both shown
+        // when the link points at another copy) are wider than the column and were cut off.
         let cliButtons = NSStackView(views: [installCLI, uninstallCLI])
-        cliButtons.spacing = 10
+        cliButtons.orientation = .vertical
+        cliButtons.alignment = .leading
+        cliButtons.spacing = 8
         cliButtons.detachesHiddenViews = true
         pathLine.color = SLTheme.label
         let mcp = NSStackView(views: [mcpLabel, copyMCPConfig])

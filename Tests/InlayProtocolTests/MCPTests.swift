@@ -79,6 +79,31 @@ private func tool(_ name: String) throws -> JSON {
     #expect(!description.contains("--"))
 }
 
+@Test func toolsListStaysSmall() throws {
+    // Every tool's schema goes to the model with each tools/list: about 84 KB for 76 tools in
+    // round 17 (down from 102 KB), most of it the schemas themselves. A bound with a little room,
+    // so a new command fits but long prose doesn't creep back.
+    let size = JSON.array(MCP.tools).serialized().utf8.count
+    #expect(size < 88_000, "tools/list is \(size) bytes")
+    for t in MCP.tools {
+        let name = t["name"]?.string ?? ""
+        #expect(t["title"] == nil && t["annotations"]?["title"] == nil, "\(name): the name says it")
+        #expect((t["description"]?.string?.count ?? 0) < 700, "\(name)")
+        for (arg, p) in t["inputSchema"]?["properties"]?.object ?? [] {
+            #expect((p["description"]?.string?.count ?? 0) < 240, "\(name).\(arg)")
+        }
+    }
+    // Trimmed, not changed: enums, ranges and rules are all still there.
+    let backdrop = try tool("doc_backdrop")
+    #expect(backdrop["inputSchema"]?["properties"]?["background_finish"]?["enum"]?.array?.count == 11)
+    #expect(backdrop["inputSchema"]?["properties"]?["background_finish"]?["description"] == "A finish for the background only.")
+    #expect(backdrop["description"]?.string?.contains("at most one of off, padding") == true)
+    let colors = try #require(try tool("doc_add")["inputSchema"]?["properties"]?["color"]?["anyOf"]?[1]?["enum"]?.array)
+    #expect(colors.count == Set(colors.compactMap(\.string)).count, "each colour name once")
+    #expect(MCP.firstSentence("Rect x,y,w,h. Repeat the flag (e.g. Twice. Or more).") == "Rect x,y,w,h.")
+    #expect(MCP.firstSentence("Pick one, e.g. a window. Then more.") == "Pick one, e.g. a window.")
+}
+
 @Test func annotationsFollowWhatACommandChanges() throws {
     func hints(_ name: String) throws -> JSON { try #require(try tool(name)["annotations"]) }
     for readOnly in ["status", "doc_list", "doc_info", "doc_preview", "ocr", "windows_list"] {
@@ -135,6 +160,14 @@ private func tool(_ name: String) throws -> JSON {
     #expect(relative.forwarded.isEmpty && relative.reply?["result"]?["isError"] == true)
     let home = handle(call(4, "doc_export", ["doc": "d1", "out": "~/shot.png"]))
     #expect(home.forwarded.first?.1 == ["doc": "d1", "out": "/Users/someone/shot.png"])
+    // Every path in a list counts, whether it comes as an array or as comma-separated text.
+    for files: JSON in ["/tmp/a.png,relative.png", ["/tmp/a.png", "relative.png"]] {
+        let listed = handle(call(6, "layout", ["file": files]))
+        #expect(listed.forwarded.isEmpty && listed.reply?["result"]?["isError"] == true, "\(files)")
+        #expect(listed.reply?["result"]?["content"]?[0]?["text"]?.string?.contains("file must be an absolute path") == true)
+    }
+    let absolute = handle(call(7, "layout", ["file": "/tmp/a.png,~/b.png"]))
+    #expect(absolute.forwarded.first?.1["file"] == ["/tmp/a.png", "/Users/someone/b.png"])
     // A success: structured content plus the same JSON as text.
     let ok = handle(call(5, "doc_add", ["doc": "d1", "type": "arrow", "from": [1, 2], "to": [30, 40]]), answer: .success(["doc": "d1"]))
     #expect(ok.forwarded.first?.0 == "doc.add")
@@ -256,6 +289,21 @@ private final class MCPProcess {
     #expect(mcp.next()?["id"] == 3)
     Thread.sleep(forTimeInterval: 0.2)
     #expect(app.hangUps == 1)   // the closed socket tells the app to cancel
+    #expect(mcp.finish() == 0)
+}
+
+@Test func mcpSeesACancelSentInTheSameWriteAsTheCall() throws {
+    let app = try FakeApp { req in .success(req.id, ["cmd": .string(req.cmd)]) }
+    defer { app.stop() }
+    let mcp = try MCPProcess(["--socket", app.path])
+    // One write: a call, its cancellation, a ping, another call, a call cancelled while waiting its turn, a last call.
+    mcp.send([call(1, "doc_list"), #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#,
+              rpc(2, "ping"), call(3, "doc_list"), call(4, "doc_list"),
+              #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#, call(5, "status")].joined(separator: "\n"))
+    #expect(mcp.next() == ["jsonrpc": "2.0", "id": 2, "result": [:]])
+    #expect(mcp.next()?["id"] == 3, "queued requests keep their order")
+    #expect(mcp.next()?["id"] == 5, "no reply to the cancelled calls")
+    #expect(app.received.compactMap { try? Request(line: $0).cmd } == ["doc.list", "status"], "cancelled calls never reach the app")
     #expect(mcp.finish() == 0)
 }
 

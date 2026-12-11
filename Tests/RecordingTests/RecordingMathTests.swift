@@ -64,6 +64,18 @@ import Testing
     #expect(KeystrokeLabel.label(keyCode: 0, characters: "A", modifiers: [.shift]) == nil)
     #expect(KeystrokeLabel.label(keyCode: 18, characters: "1", modifiers: []) == nil)
     #expect(KeystrokeLabel.label(keyCode: 49, characters: " ", modifiers: []) == nil)
+    // ⌥ (and ⌥⇧) alone types accents and symbols: never shown.
+    #expect(KeystrokeLabel.label(keyCode: 0, characters: "a", modifiers: [.option]) == nil)
+    #expect(KeystrokeLabel.label(keyCode: 14, characters: "e", modifiers: [.option, .shift]) == nil)
+    #expect(KeystrokeLabel.label(keyCode: 49, characters: " ", modifiers: [.option]) == nil)
+    #expect(KeystrokeLabel.label(keyCode: 49, characters: " ", modifiers: [.control]) == "⌃Space")
+    // ⌥ or ⇧ alongside ⌘ or ⌃ is a shortcut; keys that type nothing show with any modifier.
+    #expect(KeystrokeLabel.label(keyCode: 35, characters: "p", modifiers: [.command, .option]) == "⌥⌘P")
+    #expect(KeystrokeLabel.label(keyCode: 124, characters: nil, modifiers: [.option]) == "⌥→")
+    #expect(KeystrokeLabel.label(keyCode: 53, characters: "\u{1b}", modifiers: []) == "⎋")
+    #expect(KeystrokeLabel.label(keyCode: 48, characters: "\t", modifiers: []) == "⇥")
+    #expect(KeystrokeLabel.label(keyCode: 51, characters: nil, modifiers: []) == "⌫")
+    #expect(KeystrokeLabel.label(keyCode: 122, characters: nil, modifiers: []) == "F1")
 }
 
 @Test func gifRunsAndDelaysFollowTheVideo() {

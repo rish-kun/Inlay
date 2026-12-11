@@ -442,9 +442,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         canvas.autoscrollsDrag = { [weak self] in self?.gesture?.cropping == true }
         topBar.dragHandle.onDragStart = { [weak self] event in
-            guard let self, pictureReadyForExport(), let img = exportImage() else { return }
+            guard let self, pictureReadyForExport() else { return }
+            // Redacting first (Settings ▸ Privacy): an image already read only has what a widened
+            // crop now shows hidden; one not read yet drops once it has been, and nothing if it can't be.
+            let content = dragOutContent()
+            guard let img = exportImage() else { return }
             onFinish?()
-            DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event)
+            DragOutSession.begin(image: img, fileName: actions.fileName(), from: topBar.dragHandle, event: event, content: content)
         }
         magnifyObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView,
                                                                  queue: .main) { [weak self] _ in

@@ -115,17 +115,18 @@ public struct MCPServer {
     /// Checks the arguments with the CLI's own validator, forwards them, and shapes the outcome as
     /// a tool result. Every failure past this point is a tool error (`isError`), which the model sees.
     func call(_ command: Command, _ args: JSON, id: JSON, forward: Forward) -> JSON {
-        if let bad = relativePath(in: args, for: command) {
-            return Self.toolError(ErrorInfo(code: .usage, message: "\(bad) must be an absolute path (or start with ~/).",
-                                            hint: "MCP clients start this server in a folder of their choosing, so relative paths would land somewhere unexpected."))
-        }
         let checked: JSON
         do {
-            // No cwd: relative paths were refused above. Client-only args (stdout) and `-` for stdin
-            // aren't accepted: neither means anything here.
+            // No cwd, so relative paths stay relative and are refused below. Client-only args
+            // (stdout) and `-` for stdin aren't accepted: neither means anything here.
             checked = try Validate.args(args, for: command, context: ValidationContext(cwd: nil, home: home))
         } catch {
             return Self.toolError(error.info, command: command)
+        }
+        // Checked after validation, so a comma-separated list has been split and every path in it is seen.
+        if let bad = relativePath(in: checked, for: command) {
+            return Self.toolError(ErrorInfo(code: .usage, message: "\(bad) must be an absolute path (or start with ~/).",
+                                            hint: "MCP clients start this server in a folder of their choosing, so relative paths would land somewhere unexpected."))
         }
         switch forward(command, checked, id) {
         case .failure(let info): return Self.toolError(info, command: command)
@@ -133,18 +134,20 @@ public struct MCPServer {
         }
     }
 
-    /// The first path argument that's relative, by its wire name.
+    /// The first path argument with a relative path in it (any element of a list), by its wire
+    /// name. Runs on validated arguments, where `~` is already expanded and lists are split.
     func relativePath(in args: JSON, for command: Command) -> String? {
-        func relative(_ v: JSON) -> Bool {
-            guard let s = v.string, !s.isEmpty else { return false }
-            return !(s.hasPrefix("/") || s == "~" || s.hasPrefix("~/"))
-        }
         for (key, value) in args.object ?? [] {
-            var type = command.args.first { $0.wireName == key }?.type
+            let arg = command.args.first { $0.wireName == key }
+            var type = arg?.type
             if command.wire == "settings.set", key == "value", let k = args["key"]?.string {
                 type = Commands.settings.first { $0.name == k }?.type
             }
             guard type == .path else { continue }
+            func relative(_ v: JSON) -> Bool {
+                guard let s = v.string, !s.isEmpty, !(arg?.keywords.contains(s) ?? false) else { return false }
+                return !s.hasPrefix("/")
+            }
             if relative(value) || (value.array ?? []).contains(where: relative) { return key }
         }
         return nil

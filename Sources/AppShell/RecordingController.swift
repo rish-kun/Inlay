@@ -74,6 +74,16 @@ final class RecordingController {
     private var starting = false
     private weak var statusMenu: StatusMenu?
     private var menuTimer: Timer?
+    /// Told when a recording starts or ends: the app shows the menu-bar icon for as long as one
+    /// runs, even with "Hide menu bar icon" on (`menuBarIconShows`).
+    var onRecordingChanged: (@MainActor () -> Void)?
+    private var reportedRecording = false
+
+    /// Whether the menu-bar icon is shown: always while anything records, so the human can see
+    /// that the screen is being recorded and stop it from there, whatever Settings says.
+    nonisolated static func menuBarIconShows(hiddenInSettings: Bool, recording: Bool) -> Bool {
+        !hiddenInSettings || recording
+    }
 
     // Seams: tests record from a synthetic source, without permissions or the screen.
     var makeSource: @MainActor (RecordingTarget, RecordingOptions) async throws -> any RecordingSource = { target, options in
@@ -430,8 +440,8 @@ final class RecordingController {
         NSApp.activate()
         guard panel.runModal() == .OK, let dest = panel.url, dest.standardizedFileURL != url.standardizedFileURL else { return }
         do {
-            if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
-            try FileManager.default.copyItem(at: url, to: dest)
+            // Copied beside it first, so a failed copy leaves a file already there as it was.
+            try AtomicFile.writeNow(to: dest) { temp in try FileManager.default.copyItem(at: url, to: temp) }
             Toast.show("Saved")
         } catch {
             Toast.show("Couldn't save the recording", kind: .error)
@@ -464,6 +474,11 @@ final class RecordingController {
     }
 
     private func stateChanged() {
+        // First, so a menu-bar icon shown just for this recording is attached before it's updated.
+        if isRecording != reportedRecording {
+            reportedRecording = isRecording
+            onRecordingChanged?()
+        }
         menuTimer?.invalidate()
         menuTimer = nil
         guard let a = active else {

@@ -19,6 +19,9 @@ public struct ThumbnailActions {
     public var pin: @MainActor () -> Void
     /// The capture was dragged out of the card (as a file).
     public var dragOut: @MainActor () -> Void
+    /// What a drag-out drops instead of the capture: the capture redacted first (Settings ▸
+    /// Privacy), or nil from the task when it couldn't be checked. Nil: the capture as it is.
+    public var dragContent: (@MainActor () -> Task<CGImage?, Never>)?
     public var close: @MainActor () -> Void
     public init(edit: @escaping @MainActor () -> Void, copy: @escaping @MainActor () -> Void,
                 save: @escaping @MainActor () -> Void, ocr: @escaping @MainActor () -> Void = {},
@@ -550,7 +553,7 @@ public final class ThumbnailPanel {
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             actions.dragOut()
-            DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
+            DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event, content: actions.dragContent?())
         }
         view.onAction = { [weak self] action in self?.perform(action) }
         view.onHover = { [weak self] inside in self?.hoverChanged(inside) }

@@ -126,3 +126,52 @@ private func rendered(_ text: String) -> CGImage {
     said = await e.redactInteractively(kinds: [.email])?.value
     #expect(conceals(e).count == 1 && ["Nothing new to redact", "Nothing sensitive found"].contains(said))
 }
+
+@Test @MainActor func wideningTheCropBeforeTheNextCopyHidesWhatItNowShows() async throws {
+    var copies = 0
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    let e = EditorWindowController(image: TestImages.solid(width: 600, height: 200, rgba: (250, 250, 250, 255)), scale: 1, escCopies: true,
+                                   actions: EditorActions(copy: { _ in copies += 1; return nil }, save: noop, saveAs: noop, pin: noop))
+    e.preferences.redaction.beforeOutput = true
+    e.preferences.redaction.kinds = [.email, .key]
+    var scans = 0
+    e.redaction.scanner = { _, _ in scans += 1; return findings }
+    // Cropped to the two emails: the key (y 100…124) is outside.
+    e.apply(.crop(old: e.editorDocument.cropRect, new: CGRect(x: 0, y: 0, width: 600, height: 90)))
+    e.copyImage(nil)
+    _ = await e.redactionStore?.task?.value
+    #expect(copies == 1 && scans == 1)
+    #expect(conceals(e).count == 2 && !e.isHidden(findings[2].box))
+    // Widened to the whole image: the key is hidden before the second copy, without reading the image again.
+    e.apply(.crop(old: e.editorDocument.cropRect, new: CGRect(x: 0, y: 0, width: 600, height: 200)))
+    e.copyImage(nil)
+    #expect(copies == 2 && scans == 1)
+    #expect(e.isHidden(findings[2].box) && conceals(e).count == 3)
+    // What the user shows again stays shown at the next copy.
+    e.setRedacted([0], false)
+    e.copyImage(nil)
+    #expect(copies == 3 && conceals(e).count == 2)
+}
+
+@Test @MainActor func aDragOutIsRedactedFirstAndDropsNothingWhenTheImageCantBeRead() async throws {
+    let e = makeEditor()
+    e.preferences.redaction.beforeOutput = true
+    e.preferences.redaction.kinds = [.email, .key]
+    e.redaction.scanner = { _, _ in findings }
+    // Not read yet: the drag's image comes once the redaction is done.
+    let content = try #require(e.dragOutContent())
+    #expect(await content.value != nil)
+    #expect(conceals(e).count == 3)
+    // Read already: nothing to wait for (the drag's own image is redacted).
+    #expect(e.dragOutContent() == nil)
+
+    let unreadable = makeEditor()
+    unreadable.preferences.redaction.beforeOutput = true
+    unreadable.redaction.scanner = { _, _ in nil }
+    #expect(await unreadable.dragOutContent()?.value == nil, "a failed reading drops nothing")
+    #expect(makeEditor().dragOutContent() == nil, "the setting off: the drag goes as it always has")
+    let nothingChosen = makeEditor()
+    nothingChosen.preferences.redaction.beforeOutput = true
+    nothingChosen.preferences.redaction.kinds = []
+    #expect(nothingChosen.dragOutContent() == nil, "no kinds to look for: the drag goes as it is")
+}

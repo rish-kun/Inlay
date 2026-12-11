@@ -189,3 +189,28 @@ private struct Sandbox {
     defer { bare.cleanup() }
     #expect(!AdvancedSettingsPane(settings: freshSettings(), cliInstaller: bare.installer, readLoginPath: nil).copyMCPConfig.isEnabled)
 }
+
+@Test @MainActor func advancedPaneFitsItsWidthWithBothCommandLineButtons() throws {
+    let s = try Sandbox()
+    defer { s.cleanup() }
+    let pane = AdvancedSettingsPane(settings: freshSettings(), cliInstaller: s.installer, readLoginPath: nil)
+    // Both buttons, as when the link points at another copy of Inlay.
+    pane.installCLI.isHidden = false
+    pane.uninstallCLI.isHidden = false
+    // In a window, as Settings shows it, so the grid lays out at the pane's own width.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+    window.contentView = pane
+    pane.layoutSubtreeIfNeeded()
+    #expect((pane.installCLI.superview as? NSStackView)?.orientation == .vertical)
+    let limit = pane.bounds.maxX - GeneralSettingsPane.sideInset + 1
+    func check(_ v: NSView) {
+        if v is NSControl, !v.isHiddenOrHasHiddenAncestor {
+            let f = v.convert(v.bounds, to: pane)
+            #expect(f.maxX <= limit, "\(type(of: v)) \((v as? NSButton)?.title ?? "") ends at \(f.maxX), past \(limit)")
+        }
+        v.subviews.forEach(check)
+    }
+    check(pane)
+    let install = pane.installCLI.convert(pane.installCLI.bounds, to: pane), uninstall = pane.uninstallCLI.convert(pane.uninstallCLI.bounds, to: pane)
+    #expect(install.width > 0 && uninstall.width > 0 && !install.intersects(uninstall))
+}

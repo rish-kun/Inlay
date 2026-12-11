@@ -14,7 +14,7 @@ extension AppDelegate {
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             try? await Task.sleep(for: .milliseconds(300))
             pane.layoutSubtreeIfNeeded()
-            // Down to the note, without scrolling sideways (the button row is wider than the column).
+            // Down to the note, without scrolling sideways.
             let noteRect = pane.mcpNote.convert(pane.mcpNote.bounds, to: pane)
             pane.scrollToVisible(NSRect(x: 0, y: noteRect.minY - 24, width: 1, height: noteRect.height + 48))
             try? await Task.sleep(for: .milliseconds(400))

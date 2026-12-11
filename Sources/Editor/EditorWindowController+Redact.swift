@@ -22,15 +22,32 @@ extension EditorWindowController {
 
     /// What `kinds` finds in the image, inside the crop, each marked if a conceal already hides it.
     func findSensitive(kinds: Set<SensitiveKind>) async throws(ScriptError) -> [(finding: SensitiveFinding, hidden: Bool)] {
+        let found = try await scanSensitive(kinds: kinds)
+        return inCrop(found.indices).map { (found[$0], isHidden(found[$0].box)) }
+    }
+
+    /// What `kinds` finds anywhere in the base image (outside the crop too), remembered for the
+    /// outputs that follow.
+    func scanSensitive(kinds: Set<SensitiveKind>) async throws(ScriptError) -> [SensitiveFinding] {
         finishTextEditing()
         let base = baseImage
         // Cancelling the task stops the helper.
-        let read = await OCRProcess.sensitiveFindings(base, kinds: kinds)
+        let read = await redaction.scanner(base, kinds)
         if Task.isCancelled { throw .cancelled }
         guard let found = read else { throw .failed("The image couldn't be read") }
         guard baseImage === base else { throw .failed("The image changed while it was being read") }
-        let crop = editorDocument.cropRect
-        return found.filter { $0.box.intersects(crop) }.map { ($0, isHidden($0.box)) }
+        let r = redaction
+        r.scannedBase = base
+        r.scannedKinds = kinds
+        r.scan = found
+        r.offered = []
+        return found
+    }
+
+    /// The indices among `indices` of the last scan whose findings show inside the crop.
+    func inCrop(_ indices: some Sequence<Int>) -> [Int] {
+        let crop = editorDocument.cropRect, scan = redaction.scan
+        return indices.filter { scan[$0].box.intersects(crop) }
     }
 
     /// Mostly (90%) under one blur, pixelate or erase already, or under a text-only one's words.
@@ -86,7 +103,11 @@ extension EditorWindowController {
             if let a { items.append(.init(finding: finding, annotation: a)) }
             out.append(RedactionFinding(finding: finding, annotation: a, alreadyHidden: hidden))
         }
-        if !dryRun { applyRedaction(items) }
+        if !dryRun {
+            // Offered now: an output later leaves what the user un-redacts alone.
+            redaction.offered = Set(inCrop(redaction.scan.indices))
+            applyRedaction(items)
+        }
         return out
     }
 
@@ -117,11 +138,15 @@ extension EditorWindowController {
                 return text
             }
             let found: [(finding: SensitiveFinding, hidden: Bool)]
-            do throws(ScriptError) { found = try await findSensitive(kinds: kinds) } catch {
+            do throws(ScriptError) {
+                let all = try await scanSensitive(kinds: kinds)
+                let shown = inCrop(all.indices)
+                r.offered = Set(shown)
+                found = shown.map { (all[$0], isHidden(all[$0].box)) }
+            } catch {
                 // An output waiting on this doesn't go ahead unchecked.
                 return error == .cancelled ? nil : say("Couldn't check the image for sensitive info", .error)
             }
-            r.scannedBase = baseImage
             let mode = redactionMode()
             let items = found.filter { !$0.hidden }.compactMap { f in redactionAnnotation(f.finding, mode: mode).map { RedactionState.Item(finding: f.finding, annotation: $0) } }
             guard !items.isEmpty else {
@@ -210,17 +235,64 @@ extension EditorWindowController {
 
     // MARK: Before an output
 
-    /// Whether Copy or Save should look for sensitive info first: Settings says so and this image
-    /// hasn't been scanned yet (what the user un-redacted after a scan stays as they left it).
+    /// Whether Copy or Save has to read the image first: Settings says so and this image hasn't
+    /// been scanned for these kinds yet (what the user un-redacted after a scan stays as they left it).
     var redactsBeforeOutput: Bool {
-        preferences.redaction.beforeOutput && redactionStore?.scannedBase !== baseImage
+        guard preferences.redaction.beforeOutput else { return false }
+        guard let r = redactionStore else { return true }
+        return r.scannedBase !== baseImage || r.scannedKinds != preferences.redaction.kinds
     }
 
-    /// Runs `output` after redacting, when Settings asks for that; at once otherwise.
+    /// Runs `output` after redacting, when Settings asks for that; at once otherwise. An image
+    /// already scanned isn't read again, but what a since-widened crop now shows is hidden first.
     func redactingFirst(_ output: @escaping @MainActor () -> Void) {
-        guard redactsBeforeOutput else { output(); return }
+        guard preferences.redaction.beforeOutput else { output(); return }
         guard !isRedacting else { return }
-        redactInteractively(kinds: preferences.redaction.kinds, then: output)
+        guard !redactsBeforeOutput else {
+            redactInteractively(kinds: preferences.redaction.kinds, then: output)
+            return
+        }
+        redactNewlyShown()
+        output()
+    }
+
+    /// For a drag-out, when Settings says to redact first: nil once the image has been read (what a
+    /// since-widened crop shows is hidden now, so the drag's own image is safe); otherwise the
+    /// image as exported after the redaction the drag starts, or nil from the task if it failed.
+    func dragOutContent() -> Task<CGImage?, Never>? {
+        // No kinds chosen: nothing to look for, so the drag goes as it is (as Copy does).
+        guard preferences.redaction.beforeOutput, !preferences.redaction.kinds.isEmpty else { return nil }
+        guard redactsBeforeOutput || isRedacting else {
+            redactNewlyShown()
+            return nil
+        }
+        let running = redactionStore?.task ?? redactInteractively(kinds: preferences.redaction.kinds, then: {})
+        let base = baseImage, kinds = preferences.redaction.kinds
+        return Task { [weak self] in
+            _ = await running?.value
+            // Read for these kinds by now, unless it failed (or was cancelled): then nothing is dropped.
+            guard let self, let r = redactionStore, r.scannedBase === base, r.scannedKinds == kinds else { return nil }
+            redactNewlyShown()
+            return exportImage()
+        }
+    }
+
+    /// Hides the scanned findings the crop shows now that no earlier redaction offered (the crop
+    /// was widened since): one undo step, with the toast's Undo. Returns how many were hidden.
+    @discardableResult
+    func redactNewlyShown() -> Int {
+        guard let r = redactionStore else { return 0 }
+        let fresh = inCrop(r.scan.indices).filter { !r.offered.contains($0) }
+        guard !fresh.isEmpty else { return 0 }
+        r.offered.formUnion(fresh)
+        let mode = redactionMode()
+        let items = fresh.map { r.scan[$0] }.filter { !isHidden($0.box) }
+            .compactMap { f in redactionAnnotation(f, mode: mode).map { RedactionState.Item(finding: f, annotation: $0) } }
+        guard !items.isEmpty else { return 0 }
+        applyRedaction(items)
+        Toast.show(Self.redactedText(items.count), kind: .success,
+                   action: Toast.Action("Undo", spokenHint: "Command-Z also undoes it") { [weak self] in self?.undoRedaction() })
+        return items.count
     }
 }
 

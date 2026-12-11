@@ -77,8 +77,12 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
     private let lock = NSLock()
 
     // Under `lock`.
+    /// The newest frame that may go into the file: never one captured while paused.
     private var latest: CVPixelBuffer?
     private var latestTime = 0.0
+    /// The newest frame captured while paused: it becomes `latest` on resuming (it's what the
+    /// screen shows then), and is dropped if the recording stops while still paused.
+    private var pausedFrame: CVPixelBuffer?
     private var fresh = false
     private var timeline = RecordingTimeline()
     private var overlay = RecordingOverlay()
@@ -92,10 +96,14 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
     private var audioInputs: [Bool: AVAssetWriterInput] = [:]
     private var lastAudioEnd: [Bool: Double] = [:]
     private var lastVideoTime = -1.0
+    /// The last frame written had a click ring or a shortcut pill drawn in.
+    private var lastFrameHadOverlay = false
     private var timer: DispatchSourceTimer?
     private var wroteAudio = false
     /// Frames written so far.
     public private(set) var framesWritten = 0
+    /// Whether the last frame written had an overlay drawn in (read on the writer's queue; for tests).
+    var lastWrittenFrameHadOverlay: Bool { queue.sync { lastFrameHadOverlay } }
 
     /// Told once if the session has to end by itself: nil when `maxSeconds` is reached, a message
     /// when the source or the writer failed. The owner then calls `stop()` (or `cancel()`).
@@ -223,9 +231,16 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
     public func resume() {
         lock.withLock {
             guard state == .paused else { return }
-            timeline.resume(at: clock())
+            let now = clock()
+            timeline.resume(at: now)
             state = .recording
-            // The picture now goes in at the moment of resuming, even if nothing changes after.
+            // What the screen shows now (the newest frame from the pause, if any) goes in at the
+            // moment of resuming, even if nothing changes after.
+            if let pausedFrame {
+                latest = pausedFrame
+                latestTime = now
+                self.pausedFrame = nil
+            }
             fresh = latest != nil
         }
     }
@@ -256,6 +271,8 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
     public func receiveVideo(_ buffer: CVPixelBuffer, at hostTime: Double) {
         lock.withLock {
             guard failureMessage == nil else { return }
+            // Kept aside while paused, so nothing shown during a pause is ever written.
+            guard state != .paused else { pausedFrame = buffer; return }
             latest = buffer
             latestTime = hostTime
             fresh = true
@@ -294,13 +311,16 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
 
     private func tick() {
         let now = clock()
+        let needsCleanFrame = lastFrameHadOverlay
         var maxReached = false
         let job: (buffer: CVPixelBuffer, time: Double, overlay: RecordingOverlay?, frameTime: Double)? = lock.withLock {
             guard state == .recording, let media = timeline.mediaTime(at: now) else { return nil }
             if let max = options.maxSeconds, media >= max { maxReached = true; return nil }
             overlay.prune(at: now)
             let drawn = overlay.isActive(at: now)
-            guard fresh || drawn, let latest else { return nil }
+            // When the last ring or pill has gone on a still screen, one clean frame replaces the
+            // last drawn one, so a faded overlay isn't left frozen on screen.
+            guard fresh || drawn || needsCleanFrame, let latest else { return nil }
             let t = fresh ? (timeline.mediaTime(at: latestTime) ?? media) : media
             return (latest, t, drawn ? overlay : nil, latestTime)
         }
@@ -323,6 +343,7 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
             return false
         }
         lastVideoTime = t
+        lastFrameHadOverlay = frame !== buffer
         framesWritten += 1
         return true
     }
@@ -420,6 +441,7 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
         lock.withLock {
             state = .finished
             latest = nil
+            pausedFrame = nil
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         return RecordingResult(url: url, duration: max(duration, lastVideoTime), bytes: bytes, pixelWidth: geometry.pixelWidth,
@@ -447,7 +469,10 @@ public final class RecordingSession: RecordingSink, @unchecked Sendable {
             timer = nil
             if writer.status == .writing { writer.cancelWriting() }
         }
-        lock.withLock { latest = nil }
+        lock.withLock {
+            latest = nil
+            pausedFrame = nil
+        }
         try? FileManager.default.removeItem(at: url)
     }
 

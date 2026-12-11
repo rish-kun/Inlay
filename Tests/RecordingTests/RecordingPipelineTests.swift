@@ -40,9 +40,14 @@ final class FakeSource: RecordingSource, @unchecked Sendable {
     }
 
     func send() {
-        guard let sink = lock.withLock({ self.sink }) else { return }
         let i = lock.withLock { () -> Int in n += 1; return n }
-        guard let buffer = Self.frame(width: geometry.pixelWidth, height: geometry.pixelHeight, shade: UInt8(truncatingIfNeeded: i * 37)) else { return }
+        send(shade: UInt8(truncatingIfNeeded: i * 37))
+    }
+
+    /// One frame of `shade` (its blue channel; green is the inverse).
+    func send(shade: UInt8) {
+        guard let sink = lock.withLock({ self.sink }) else { return }
+        guard let buffer = Self.frame(width: geometry.pixelWidth, height: geometry.pixelHeight, shade: shade) else { return }
         sink.receiveVideo(buffer, at: recordingHostClock())
     }
 
@@ -73,9 +78,9 @@ final class FakeSource: RecordingSource, @unchecked Sendable {
     }
 }
 
-private let style = RecordingOverlayRenderer.Style(accent: CGColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1))
+let style = RecordingOverlayRenderer.Style(accent: CGColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1))
 
-private func tempURL(_ ext: String) -> URL {
+func tempURL(_ ext: String) -> URL {
     FileManager.default.temporaryDirectory.appending(path: "inlay-rec-\(UUID().uuidString).\(ext)")
 }
 
@@ -197,6 +202,53 @@ private func record(seconds: Double, pauseFor: Double = 0, options: RecordingOpt
         #expect(abs(info.duration - 0.6) < 0.1, "duration \(info.duration)")
         #expect(!info.hasAudio)
     }
+
+    @Test func exportingOverTheRecordingItselfWorks() async throws {
+        // The trim window offers the recording's own folder and name.
+        let r = try await record(seconds: 1.2)
+        defer { try? FileManager.default.removeItem(at: r.url) }
+        try await VideoExporter.export(r.url, to: r.url, start: 0.3, end: 0.9, mute: true)
+        let info = try await VideoExporter.info(r.url)
+        #expect(abs(info.duration - 0.6) < 0.1, "duration \(info.duration)")
+        #expect(leftovers(beside: r.url).isEmpty)
+
+        let gif = r.url.deletingPathExtension().appendingPathExtension("gif")
+        defer { try? FileManager.default.removeItem(at: gif) }
+        try Data("old".utf8).write(to: gif)
+        let g = try await GIFEncoder.encode(video: r.url, to: gif, options: GIFOptions(fps: 10, width: 80))
+        let written = try Data(contentsOf: gif)
+        #expect(g.frames > 0 && written.count == g.bytes && written.count > 3, "the GIF replaced the old file")
+    }
+
+    @Test func aFailedWriteLeavesTheFileItReplacesIntact() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "inlay-atomic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appending(path: "clip.mp4")
+        try Data("the recording".utf8).write(to: out)
+        await #expect(throws: RecordingError.self) {
+            try await AtomicFile.write(to: out) { temp in
+                try Data("half".utf8).write(to: temp)
+                throw RecordingError("forced")
+            }
+        }
+        #expect(try String(contentsOf: out, encoding: .utf8) == "the recording")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["clip.mp4"], "no partial file is left")
+
+        #expect(throws: CocoaError.self) {
+            try AtomicFile.writeNow(to: out) { temp in try FileManager.default.copyItem(at: dir.appending(path: "missing.mp4"), to: temp) }
+        }
+        #expect(try String(contentsOf: out, encoding: .utf8) == "the recording")
+        try await AtomicFile.write(to: out) { temp in try Data("new".utf8).write(to: temp) }
+        #expect(try String(contentsOf: out, encoding: .utf8) == "new")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["clip.mp4"])
+    }
+}
+
+/// Hidden files `AtomicFile` left beside `url`.
+private func leftovers(beside url: URL) -> [String] {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)) ?? []
+    return names.filter { $0.hasPrefix(".") && $0.contains(".inlay-") }
 }
 
 final class Flag: @unchecked Sendable {

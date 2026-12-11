@@ -100,20 +100,17 @@ public enum GuideFiles {
             return Written(url: url, files: [url], pages: pages)
         case .markdown:
             let md = url.appending(path: "guide.md")
+            let files = steps.indices.map { url.appending(path: GuideExporter.imageName($0 + 1)) }
             var isDir: ObjCBool = false
             if fm.fileExists(atPath: url.path, isDirectory: &isDir) {
                 guard isDir.boolValue else { throw .exists(url) }
-                if fm.fileExists(atPath: md.path), !replace { throw .exists(md) }
+                // Every file about to be written is checked first, so nothing is replaced unless asked.
+                if !replace, let taken = ([md] + files).first(where: { fm.fileExists(atPath: $0.path) }) { throw .exists(taken) }
             }
             do {
                 try fm.createDirectory(at: url.appending(path: "images"), withIntermediateDirectories: true)
             } catch { throw .write(error.localizedDescription) }
-            var files: [URL] = []
-            for (i, s) in steps.enumerated() {
-                let f = url.appending(path: GuideExporter.imageName(i + 1))
-                try encode(s.image, to: f, type: .png)
-                files.append(f)
-            }
+            for (s, f) in zip(steps, files) { try encode(s.image, to: f, type: .png) }
             let text = GuideExporter.markdown(title: title, captions: steps.map(\.caption))
             do { try text.write(to: md, atomically: true, encoding: .utf8) } catch { throw .write(error.localizedDescription) }
             return Written(url: url, files: [md] + files)

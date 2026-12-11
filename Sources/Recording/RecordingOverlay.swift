@@ -162,16 +162,20 @@ public enum RecordingOverlayRenderer {
 }
 
 /// The label a key press shows in the recording, or nil for one that would show what was typed.
-/// Only shortcuts (a key with ⌘, ⌃ or ⌥) and keys that type nothing (Return, Esc, Tab, Delete,
-/// the arrows, function keys) are shown: plain letters, digits and symbols never are, so text
-/// typed during a recording (a password, a message) can't end up in the video.
+/// Only shortcuts (a key with ⌘ or ⌃, ⌥ and ⇧ allowed alongside) and keys that type nothing
+/// (Return, Esc, Tab, Delete, the arrows, function keys) are shown: plain letters, digits and
+/// symbols never are, and neither are keys typed with only ⌥ or ⇧ (⌥ types accents and symbols
+/// such as é or ©), so text typed during a recording (a password, a message) can't end up in the
+/// video.
 public enum KeystrokeLabel {
     public static func label(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> String? {
         let mods = modifiers.intersection([.control, .option, .shift, .command])
+        let shortcut = !mods.isDisjoint(with: [.command, .control])
         let special = specialKeys[keyCode]
-        // Space on its own is typing (it would mark every word break), so it shows only in a shortcut.
-        let showsAlone = special != nil && keyCode != 49
-        guard showsAlone || !mods.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        // Space on its own (or with ⌥, which types a non-breaking space) is typing, so it shows
+        // only with ⌘ or ⌃.
+        let showsWithout = special != nil && keyCode != 49
+        guard showsWithout || shortcut else { return nil }
         guard let key = special ?? characters.flatMap(printable) else { return nil }
         var s = ""
         if mods.contains(.control) { s += "⌃" }

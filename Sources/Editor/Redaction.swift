@@ -76,8 +76,19 @@ final class RedactionState {
     /// The undo depth right after the redaction's step: it is still the last change while this holds.
     var depthAfter = 0
     var task: Task<String?, Never>?
-    /// The base image scanned before an output, so Copy then Save scans once.
+    /// The base image last scanned, the kinds looked for, and everything found anywhere in it
+    /// (outside the crop too), so Copy then Save scans once, and a crop widened later still has its
+    /// newly shown findings hidden before an output.
     var scannedBase: CGImage?
+    var scannedKinds: Set<SensitiveKind> = []
+    var scan: [SensitiveFinding] = []
+    /// Indices into `scan` already offered (inside the crop at some redaction): what the user
+    /// un-redacted after that stays as they left it.
+    var offered: Set<Int> = []
+    /// Reads the image: the OCR helper; tests hand in made-up findings.
+    var scanner: @MainActor (CGImage, Set<SensitiveKind>) async -> [SensitiveFinding]? = { image, kinds in
+        await OCRProcess.sensitiveFindings(image, kinds: kinds)
+    }
     let review = SLPopover()
     weak var reviewView: RedactionReviewView?
 }

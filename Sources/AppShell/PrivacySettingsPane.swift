@@ -40,7 +40,7 @@ final class PrivacySettingsPane: NSView {
         for (kind, box) in kinds { box.isOn = on.contains(kind) }
         style.select(Self.styles.firstIndex(of: settings.redactStyle) ?? 0, fromUser: false)
         beforeOutput.isOn = settings.redactBeforeOutput
-        outputNote.text = "Image ▸ Redact Sensitive Info (⇧⌘B) does it any time. Inlay reads the text on this Mac; nothing is sent anywhere."
+        outputNote.text = "Covers the editor, the copy or save right after a capture, and dragging a capture out. Image ▸ Redact Sensitive Info (⇧⌘B) does it any time. Inlay reads the text on this Mac; nothing is sent anywhere."
     }
 
     private func wire() {

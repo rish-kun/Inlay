@@ -127,6 +127,29 @@ private final class SyntheticSource: RecordingSource, @unchecked Sendable {
         #expect(after["recording"] == false)
     }
 
+    @Test func theMenuBarIconShowsWhileAnythingRecordsEvenWhenHidden() async throws {
+        #expect(RecordingController.menuBarIconShows(hiddenInSettings: false, recording: false))
+        #expect(!RecordingController.menuBarIconShows(hiddenInSettings: true, recording: false))
+        #expect(RecordingController.menuBarIconShows(hiddenInSettings: true, recording: true))
+        #expect(RecordingController.menuBarIconShows(hiddenInSettings: false, recording: true))
+        // The app hears when an agent's quiet recording starts and ends, to show and hide the icon.
+        let rig = Rig()
+        defer { rig.tearDown() }
+        rig.settings.hideMenuBarIcon = true
+        var heard: [Bool] = []
+        let recorder = rig.coordinator.recorder
+        recorder.onRecordingChanged = { heard.append(recorder.isRecording) }
+        _ = try await rig.run("record.start", ["display": "main"])
+        #expect(heard == [true])
+        #expect(RecordingController.menuBarIconShows(hiddenInSettings: rig.settings.hideMenuBarIcon, recording: recorder.isRecording))
+        recorder.pause()
+        recorder.resume()
+        #expect(heard == [true], "pausing isn't a change")
+        _ = try await rig.run("record.cancel", ["id": "r1"])
+        #expect(heard == [true, false])
+        #expect(!RecordingController.menuBarIconShows(hiddenInSettings: rig.settings.hideMenuBarIcon, recording: recorder.isRecording))
+    }
+
     @Test func maxSecondsEndsItAndStopCollectsItLater() async throws {
         let rig = Rig()
         defer { rig.tearDown() }

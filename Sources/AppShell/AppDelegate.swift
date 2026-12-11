@@ -83,6 +83,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotkeys.onTrigger = { [weak self] action in self?.hotkeyFired(action) }
         registerHotkeys()
+        coordinator?.recorder.onRecordingChanged = { [weak self] in self?.updateStatusItem() }
         updateStatusItem()
         appliedHotkeys = settings.hotkeys
         appliedHideIcon = settings.hideMenuBarIcon
@@ -206,8 +207,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await coordinator?.perform(kind, triggeredAt: t) }
     }
 
+    /// The menu-bar icon, unless Settings hides it; while anything records it shows regardless
+    /// (taken away again when the recording ends), so a recording is never invisible.
     private func updateStatusItem() {
-        if settings.hideMenuBarIcon {
+        let recording = coordinator?.recorder.isRecording ?? false
+        if !RecordingController.menuBarIconShows(hiddenInSettings: settings.hideMenuBarIcon, recording: recording) {
             statusMenu?.remove()
             statusMenu = nil
         } else if statusMenu == nil {

@@ -168,14 +168,15 @@ public enum GIFEncoder {
         guard reader.startReading() else { throw RecordingError("The video can't be decoded.") }
         defer { reader.cancelReading() }
 
-        try? FileManager.default.removeItem(at: out)
-        guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.gif.identifier as CFString, plan.runs.count, nil) else {
-            throw RecordingError("The GIF file couldn't be made.")
-        }
-        CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-        var index = 0
+        // Written beside `out` and put in its place only once finished, so a failure leaves any
+        // file already there (even the video itself) as it was.
         var written = 0
-        do {
+        try await AtomicFile.write(to: out) { temp in
+            guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, UTType.gif.identifier as CFString, plan.runs.count, nil) else {
+                throw RecordingError("The GIF file couldn't be made.")
+            }
+            CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+            var index = 0
             for (n, run) in plan.runs.enumerated() {
                 // Decoded frames come in presentation order: skip to the one this image shows.
                 var frame: CVPixelBuffer?
@@ -194,9 +195,6 @@ public enum GIFEncoder {
                 try Task.checkCancellation()
             }
             guard CGImageDestinationFinalize(dest) else { throw RecordingError("The GIF couldn't be written.") }
-        } catch {
-            try? FileManager.default.removeItem(at: out)
-            throw error
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0
         return GIFResult(frames: written, bytes: bytes, width: plan.size.width, height: plan.size.height)
@@ -273,12 +271,14 @@ public enum VideoExporter {
         guard let session = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else {
             throw RecordingError("The video can't be exported.")
         }
-        try? FileManager.default.removeItem(at: out)
-        do {
-            try await session.export(to: out, as: .mp4)
-        } catch {
-            try? FileManager.default.removeItem(at: out)
-            throw RecordingError("The video couldn't be exported (\(error.localizedDescription)).")
+        // Exported beside `out` and swapped in only on success: `out` may be the recording
+        // itself (the trim window offers its folder and name), which is read until the end.
+        try await AtomicFile.write(to: out) { temp in
+            do {
+                try await session.export(to: temp, as: .mp4)
+            } catch {
+                throw RecordingError("The video couldn't be exported (\(error.localizedDescription)).")
+            }
         }
     }
 
@@ -289,5 +289,54 @@ public enum VideoExporter {
         let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) ?? .zero
         let audio = try await asset.loadTracks(withMediaType: .audio)
         return (duration, Int(size.width), Int(size.height), !audio.isEmpty)
+    }
+}
+
+/// Writes a file without ever losing the one it replaces: the content goes to a hidden file beside
+/// `out`, which takes `out`'s place in one step only when writing succeeded. A failure (or a
+/// cancelled task) removes the partial file and leaves whatever was at `out` untouched, so `out`
+/// can even be the file being read from.
+public enum AtomicFile {
+    public static func write(to out: URL, _ body: (URL) async throws -> Void) async throws {
+        let temp = temporaryURL(beside: out)
+        do {
+            try await body(temp)
+            try Task.checkCancellation()
+            try replace(out, with: temp)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// `write`, for work that doesn't wait (a plain copy).
+    public static func writeNow(to out: URL, _ body: (URL) throws -> Void) throws {
+        let temp = temporaryURL(beside: out)
+        do {
+            try body(temp)
+            try replace(out, with: temp)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// A hidden, unused name in `out`'s folder, with `out`'s extension (exporters pick the format by it).
+    static func temporaryURL(beside out: URL) -> URL {
+        let ext = out.pathExtension
+        let name = ".\(out.deletingPathExtension().lastPathComponent).inlay-\(UUID().uuidString.prefix(8))"
+        return out.deletingLastPathComponent().appending(path: ext.isEmpty ? name : "\(name).\(ext)")
+    }
+
+    /// Puts `temp` at `out` in one step, replacing what is there.
+    static func replace(_ out: URL, with temp: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: out.path) else { return try fm.moveItem(at: temp, to: out) }
+        do {
+            _ = try fm.replaceItemAt(out, withItemAt: temp)
+        } catch {
+            // Some volumes can't swap files; rename(2) still replaces in one step on the same volume.
+            guard rename(temp.path, out.path) == 0 else { throw error }
+        }
     }
 }

@@ -309,6 +309,35 @@ public final class CaptureCoordinator {
         if !copied { Toast.show("Couldn't copy the image", kind: .error) } else if plan.present == .none, plan.copy, !plan.save { Toast.show("Copied") }
     }
 
+    /// Reads captures for sensitive info before an output (Settings ▸ Privacy); tests fake it.
+    var sensitiveScanner: OutputRedaction.Scanner = OutputRedaction.ocr
+
+    /// With "Redact before Copy or Save" on, a capture's outputs outside the editor (the automatic
+    /// copy and save, the card's Copy, Save and drag-out) share one reading of it; nil when it's off,
+    /// so a capture never waits on it then.
+    func outputRedaction(_ image: CGImage, scale: CGFloat) -> OutputRedaction? {
+        guard settings.redactBeforeOutput else { return nil }
+        return OutputRedaction(image: image, scale: scale, preferences: settings.redaction, scanner: sensitiveScanner)
+    }
+
+    /// The automatic copy and save, redacted first when `redaction` is given. An image that
+    /// couldn't be checked isn't copied or saved (a toast says so) rather than go out unredacted.
+    func runAutomaticOutputs(_ image: CGImage, scale: CGFloat, plan: AfterCapturePlan, png: SharedPNG, redaction: OutputRedaction?) async {
+        let run = runOutputs
+        guard let redaction else { return await run(image, scale, plan, png) }
+        let what = plan.copy && plan.save ? "copied or saved" : plan.copy ? "copied" : "saved"
+        switch await redaction.outcome() {
+        case .unchanged:
+            await run(image, scale, plan, png)
+        case .redacted(let redacted, let count):
+            await run(redacted, scale, plan, SharedPNG(redacted))
+            let done = plan.copy && plan.save ? "copied and saved" : plan.copy ? "copied" : "saved"
+            Toast.show(OutputRedaction.redactedText(count, then: done), kind: .success)
+        case .unreadable:
+            Toast.show(OutputRedaction.unreadableText(what), kind: .error)
+        }
+    }
+
     /// `anchor`: where an area selection ended (global AppKit points); the thumbnail appears there.
     /// `source`: the app it was captured from, for per-app styles (CaptureCoordinator+Styles).
     /// `area`: what was captured, remembered for Capture After (CaptureAreas.swift).
@@ -322,6 +351,7 @@ public final class CaptureCoordinator {
                                             save: settings.afterCaptureSave, areaPresentation: settings.areaPresentation)
         // One PNG encode, made by whichever of history, Copy and Save gets to it first.
         let png = SharedPNG(image)
+        let redaction = outputRedaction(image, scale: scale)
         // Only queues the write: encoding runs on the history's own background queue.
         let historyID = keptHistory?.add(image, scale: scale, png: png, source: source)
         // While a guide is on, the capture is also its next step (PublishSupport.swift).
@@ -332,8 +362,7 @@ public final class CaptureCoordinator {
             // After this turn, so loading the sound never holds up the card's first frame.
             if settings.captureSound { Task { @MainActor in CaptureSound.play() } }
             if plan.copy || plan.save {
-                let run = runOutputs
-                Task { await run(image, scale, plan, png) }
+                Task { await runAutomaticOutputs(image, scale: scale, plan: plan, png: png, redaction: redaction) }
             }
         }
         switch plan.present {
@@ -345,7 +374,7 @@ public final class CaptureCoordinator {
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
                                 stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save,
-                                                     trims: kind.isScrolling, source: source))
+                                                     trims: kind.isScrolling, source: source, redaction: redaction))
         case .none:
             break
         }
@@ -355,12 +384,71 @@ public final class CaptureCoordinator {
     /// before anyone used the capture discards it from Restore Previous; `used` when it was already
     /// copied or saved automatically. Copy, Save, Recognize Text and a drag-out use it.
     /// `trims`: Edit opens the editor ready to trim the capture's ends (a scrolling capture).
+    /// `redaction`: Copy, Save and a drag-out redact first (Settings ▸ Privacy); made here when
+    /// not given and the setting is on.
     func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG? = nil, used: Bool = false,
-                     trims: Bool = false, source: SourceApp? = nil) -> ThumbnailActions {
+                     trims: Bool = false, source: SourceApp? = nil, redaction: OutputRedaction? = nil) -> ThumbnailActions {
         let usedFlag = Flag()
         usedFlag.on = used
         let png = png ?? SharedPNG(image)
-        return ThumbnailActions(
+        if let redaction = redaction ?? outputRedaction(image, scale: scale) {
+            return redactingCardActions(image, scale: scale, png: png, redaction: redaction,
+                                        plain: cardActions(image, scale: scale, historyID: historyID, png: png, used: used, trims: trims,
+                                                           source: source, usedFlag: usedFlag))
+        }
+        return cardActions(image, scale: scale, historyID: historyID, png: png, used: used, trims: trims, source: source, usedFlag: usedFlag)
+    }
+
+    /// `plain`'s Copy, Save and drag-out, each redacting first; nothing goes out when the image
+    /// couldn't be checked.
+    private func redactingCardActions(_ image: CGImage, scale: CGFloat, png: SharedPNG, redaction: OutputRedaction,
+                                      plain: ThumbnailActions) -> ThumbnailActions {
+        var actions = plain
+        let markUsed = plain.dragOut
+        actions.copy = { [pasteboard] in
+            markUsed()
+            Task {
+                switch await redaction.outcome() {
+                case .unchanged: Toast.show(await Output.copy(png, pasteboard: pasteboard) ? "Copied" : "Couldn't copy the image")
+                case .redacted(let out, let count):
+                    let ok = await Output.copy(out, pasteboard: pasteboard)
+                    Toast.show(ok ? OutputRedaction.redactedText(count, then: "copied") : "Couldn't copy the image", kind: ok ? .success : .error)
+                case .unreadable: Toast.show(OutputRedaction.unreadableText("copied"), kind: .error)
+                }
+            }
+        }
+        actions.save = { [weak self] in
+            guard let self else { return }
+            markUsed()
+            let config = outputConfig, pasteboard = pasteboard
+            Task {
+                switch await redaction.outcome() {
+                case .unchanged: await Output.save(image, scale: scale, config: config, png: png, pasteboard: pasteboard)
+                case .redacted(let out, let count):
+                    await Output.save(out, scale: scale, config: config, pasteboard: pasteboard) { message in
+                        Toast.show(message == "Saved" ? OutputRedaction.redactedText(count, then: "saved") : message)
+                    }
+                case .unreadable: Toast.show(OutputRedaction.unreadableText("saved"), kind: .error)
+                }
+            }
+        }
+        actions.dragContent = {
+            Task { @MainActor in
+                switch await redaction.outcome() {
+                case .unchanged: return image
+                case .redacted(let out, _): return out
+                case .unreadable:
+                    Toast.show(OutputRedaction.unreadableText("dropped"), kind: .error)
+                    return nil
+                }
+            }
+        }
+        return actions
+    }
+
+    private func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG, used: Bool,
+                             trims: Bool, source: SourceApp?, usedFlag: Flag) -> ThumbnailActions {
+        ThumbnailActions(
             edit: { [weak self] in
                 guard let self else { return }
                 let editor = openEditor(image, scale: scale, historyID: historyID, source: source)

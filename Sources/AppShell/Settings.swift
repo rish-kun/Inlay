@@ -105,7 +105,7 @@ public final class Settings {
         get { defaults.string(forKey: "redactStyle").flatMap(RedactionStyle.init(rawValue:)) }
         set { set(newValue?.rawValue, "redactStyle") }
     }
-    /// The editor's Copy and Save redact first.
+    /// Copy, Save and drag-out redact first: the editor's, a capture card's, and the automatic ones after a capture.
     public var redactBeforeOutput: Bool { get { bool("redactBeforeOutput", false) } set { set(newValue, "redactBeforeOutput") } }
     public var redaction: RedactionPreferences {
         RedactionPreferences(kinds: redactKinds, style: redactStyle, beforeOutput: redactBeforeOutput)

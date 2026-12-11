@@ -99,6 +99,9 @@ final class MCPStdio {
         let request = Request(id: "m\(sent)", cmd: command.wire, args: args, timeoutMs: Int(timeout * 1000))
         inFlight = id
         defer { inFlight = nil }
+        // A cancel or ping may have come in the same read as this call, queued behind it.
+        takeControlMessages()
+        if cancelled { return .failure(ClientError(.cancelled, "The client cancelled the call.").info) }
         do throws(ClientError) {
             let connection: Connection
             var launched = false
@@ -130,20 +133,26 @@ final class MCPStdio {
     /// Stdin became readable during a call: answer pings, honour a cancellation of this call, and
     /// keep the rest for later. Throwing closes the socket, which cancels the request in the app.
     private func readWhileBusy() throws(ClientError) {
-        let before = pending.count
         readInput()
+        takeControlMessages()
+        if cancelled { throw ClientError(.cancelled, "The client cancelled the call.") }
+        if eof { throw ClientError(.cancelled, "The client went away; the call was cancelled.") }
+    }
+
+    /// While a call is in flight: answers the pings waiting in `pending`, notes a cancellation of
+    /// the call, and drops a request still waiting its turn when it's cancelled (it gets no reply).
+    /// Everything else stays queued, in order.
+    private func takeControlMessages() {
         var kept: [String] = []
-        for line in pending[before...] {
+        for line in pending {
             switch MCPServer.peek(line) {
             case .ping(let id): send(MCPServer.result(id: id, .object([])))
             case .cancel(let requestID) where requestID == inFlight: cancelled = true
-            case .cancel: break   // not in flight (finished or unknown): nothing to do
+            case .cancel(let requestID):
+                if let i = kept.firstIndex(where: { (try? JSON.parse($0))?["id"] == requestID }) { kept.remove(at: i) }
             case .other: kept.append(line)
             }
         }
-        pending.removeSubrange(before...)
-        pending += kept
-        if cancelled { throw ClientError(.cancelled, "The client cancelled the call.") }
-        if eof { throw ClientError(.cancelled, "The client went away; the call was cancelled.") }
+        pending = kept
     }
 }

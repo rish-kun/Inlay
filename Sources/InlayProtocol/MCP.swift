@@ -62,9 +62,9 @@ public enum MCP {
 
     /// One tool, as `tools/list` lists it.
     public static func tool(_ c: Command) -> JSON {
+        // No title: "Doc add" says no more than doc_add, and every byte here goes to the model.
         [
             "name": .string(toolName(c)),
-            "title": .string(title(c)),
             "description": .string(description(c)),
             "inputSchema": inputSchema(c),
             "annotations": annotations(c),
@@ -73,15 +73,11 @@ public enum MCP {
 
     public static var tools: [JSON] { toolCommands.map(tool) }
 
-    /// `capture window` → `Capture window`.
-    static func title(_ c: Command) -> String {
-        guard let first = c.name.first else { return c.name }
-        return first.uppercased() + c.name.dropFirst()
-    }
-
-    /// The summary, the rules a schema can't say (groups, scopes), and the result's fields.
+    /// The summary's first sentence and the rules a schema can't say (groups, scopes). Kept
+    /// short: every tool's description goes to the model with each tools/list, so the long help
+    /// (`inlay describe`) stays out, and so do the result's fields (results describe themselves).
     static func description(_ c: Command) -> String {
-        var s = mcpText(c.summary)
+        var s = mcpText(firstSentence(c.summary))
         let rules = c.groups.compactMap { g -> String? in
             let names = g.names.compactMap { c.arg($0) }.filter { !$0.clientOnly }.map(\.wireName)
             guard names.count > 1 else { return nil }
@@ -96,9 +92,21 @@ public enum MCP {
             return g.scope.map { "\(text) (for \($0.joined(separator: ", ")))" } ?? text
         }
         if !rules.isEmpty { s += " Give " + rules.joined(separator: "; ") + "." }
-        if let by = c.scopedBy { s += " Each argument marked \"For …\" applies only to those values of \(Arg.wireName(by))." }
-        if !c.result.isEmpty { s += " Result: " + c.result.map(\.name).joined(separator: ", ") + "." }
+        if let by = c.scopedBy { s += " Arguments marked \"For …\" apply only to those \(Arg.wireName(by)) values." }
         return s
+    }
+
+    /// `text` up to the end of its first sentence: a full stop outside brackets followed by a
+    /// capital (so "e.g. a window" and "x,y." mid-sentence don't end it).
+    static func firstSentence(_ text: String) -> String {
+        let chars = Array(text)
+        var depth = 0
+        for (i, c) in chars.enumerated() {
+            if c == "(" || c == "[" { depth += 1 } else if c == ")" || c == "]" { depth = max(0, depth - 1) }
+            guard c == ".", depth == 0, i + 2 < chars.count, chars[i + 1] == " ", chars[i + 2].isUppercase else { continue }
+            return String(chars[...i])
+        }
+        return text
     }
 
     /// MCP's hints. Read-only means the app's state is untouched (`mutates` in the table); a file
@@ -106,7 +114,8 @@ public enum MCP {
     /// where the caller says does. Only commands that use the network are open-world.
     static func annotations(_ c: Command) -> JSON {
         let readOnly = !c.mutates && !writesFiles.contains(c.wire)
-        var o: [(key: String, value: JSON)] = [("title", .string(title(c))), ("readOnlyHint", .bool(readOnly))]
+        // No title here: the tool's own says it.
+        var o: [(key: String, value: JSON)] = [("readOnlyHint", .bool(readOnly))]
         // destructiveHint and idempotentHint mean something only for tools that change things, and
         // destructive defaults to true there, so it's always said.
         if !readOnly { o.append(("destructiveHint", .bool(destructive.contains(c.wire)))) }
@@ -147,7 +156,8 @@ public enum MCP {
             p = single(a).object ?? []
         }
         if let d = a.defaultValue { p.append(("default", d)) }
-        p.append(("description", .string(argDescription(a))))
+        let description = argDescription(a)
+        if !description.isEmpty { p.append(("description", .string(description))) }
         return .object(p)
     }
 
@@ -178,7 +188,7 @@ public enum MCP {
             return .object(o)
         case .color:
             return ["anyOf": [["type": "string", "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"],
-                              ["type": "string", "enum": .array((Commands.palette + Commands.highlighterPalette).map { .string($0) })]]]
+                              ["type": "string", "enum": .array(colorNames.map { .string($0) })]]]
         case .path: return ["type": "string"]
         case .docID: return ["type": "string", "pattern": "^(d[0-9]+|last)$"]
         case .annotationID:
@@ -188,25 +198,64 @@ public enum MCP {
         }
     }
 
+    /// The summary's first sentence, with what the schema can't say: the values it's for, its unit,
+    /// what it needs. Ids whose pattern says it all have none of their own.
+    /// The palette names a colour takes, each once (yellow is in both palettes).
+    static let colorNames: [String] = {
+        var seen = Set<String>()
+        return (Commands.palette + Commands.highlighterPalette).filter { seen.insert($0).inserted }
+    }()
+
+    /// For an arg with a fixed set of values: `text` without a list of those values after a colon
+    /// ("A finish: risograph, newsprint, …"), which the schema's enum already gives.
+    static func withoutValueList(_ text: String, values: [String]) -> String {
+        guard values.count > 1, let colon = text.firstIndex(of: ":") else { return text }
+        let head = text[..<colon], tail = text[text.index(after: colon)...]
+        guard values.filter({ tail.contains($0) }).count >= min(3, values.count) else { return text }
+        var kept = String(head)
+        while kept.last == " " { kept.removeLast() }
+        return kept + "."
+    }
+
+    /// `text` without bracketed asides longer than `limit` characters (examples, background), which
+    /// cost more than they tell; short ones (a default, a unit) stay.
+    static func withoutLongAsides(_ text: String, limit: Int = 40) -> String {
+        var out = "", aside = "", depth = 0
+        for c in text {
+            if c == "(" { depth += 1 }
+            if depth > 0 { aside.append(c) } else { out.append(c) }
+            if c == ")", depth > 0 {
+                depth -= 1
+                if depth == 0 {
+                    if aside.count <= limit || aside.lowercased().contains("default") { out += aside } else if out.last == " " { out.removeLast() }
+                    aside = ""
+                }
+            }
+        }
+        return out + aside
+    }
+
     static func argDescription(_ a: Arg) -> String {
-        var s = ""
-        if let scope = a.scope { s += "For \(scope.joined(separator: ", ")). " }
+        var parts: [String] = []
+        if let scope = a.scope { parts.append("For \(scope.joined(separator: ", ")).") }
         if a.name == "base64" {
-            s += "Return the image to you as image content (at most \(JSON.format(Double(maxImageBytes) / 1_000_000)) MB); the file is written too."
-        } else {
-            s += mcpText(a.summary)
+            parts.append("Return the image as image content (at most \(JSON.format(Double(maxImageBytes) / 1_000_000)) MB); the file is written too.")
+        } else if a.name == "export", a.valueOptional {
+            parts.append("Export after the edit: true for the default output directory, or a path (overwritten each step).")
+        } else if ![.docID, .historyID].contains(a.type) {
+            var text = withoutLongAsides(mcpText(firstSentence(a.summary)))
+            if a.type == .enum { text = withoutValueList(text, values: a.values) }
+            parts.append(text)
         }
         switch a.type {
-        case .path: s += " An absolute path (~/ works)."
-        case .point: s += " [x, y]."
-        case .rect: s += " [x, y, width, height]."
-        case .duration: s += " Seconds."
-        case .percent: s += " Percent."
+        case .path: parts.append("Absolute.")
+        case .rect where !a.summary.contains("x,y,w,h"): parts.append("[x, y, width, height].")
+        case .duration: parts.append("Seconds.")
+        case .percent: parts.append("Percent.")
         default: break
         }
-        if let from = a.defaultFrom { s += " Default: from \(from)." }
-        if !a.requires.isEmpty { s += " Needs " + a.requires.map(Arg.wireName).joined(separator: " and ") + "." }
-        return s
+        if !a.requires.isEmpty { parts.append("Needs " + a.requires.map(Arg.wireName).joined(separator: " and ") + ".") }
+        return parts.joined(separator: " ")
     }
 
     /// The table's text speaks the command line (`--max-height`, `--no-shadow`); a tool's caller
