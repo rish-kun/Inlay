@@ -687,70 +687,6 @@ h2 em { display: block; }
   to   { opacity: 1; transform: none; }
 }
 
-/* ---------- A slow strip of modes and shortcuts ---------- */
-
-.marquee {
-  position: relative;
-  margin-top: clamp(64px, 8.4vw, 112px);
-  padding: 15px 0;
-  border-block: 0.5px solid var(--rule);
-}
-.marquee-view { overflow: hidden; }
-/* Shown only while the strip moves: anything that moves by itself can be stopped. */
-.marquee-toggle {
-  position: absolute;
-  right: clamp(10px, 1.6vw, 18px);
-  top: 50%;
-  z-index: 1;
-  translate: 0 -50%;
-  padding: 7px 13px 7px 11px;
-  font-family: var(--sans);
-  box-shadow: var(--pill-shadow);
-  cursor: pointer;
-}
-.marquee-toggle[hidden] { display: none; }
-.marquee-track {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px 0;
-  padding-inline: 20px;
-}
-.marquee-track li {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding-right: 26px;
-  color: var(--body);
-  font-size: 0.875rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.marquee-track li::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin-right: 18px;
-  border-radius: 2px;
-  background: var(--ink);
-  opacity: 0.2;
-}
-/* The strip fades out on the left, and on the right before it reaches the control. */
-.marquee.is-live .marquee-view {
-  --fade: linear-gradient(90deg, transparent, #000 10%, #000 calc(100% - 190px), transparent calc(100% - 104px));
-  -webkit-mask-image: var(--fade);
-  mask-image: var(--fade);
-}
-.marquee.is-live .marquee-track {
-  flex-wrap: nowrap;
-  justify-content: flex-start;
-  width: max-content;
-  padding-inline: 0;
-  animation: marquee var(--marquee-s, 70s) linear infinite;
-}
-.marquee.is-live:hover .marquee-track, .marquee.is-off .marquee-track, .marquee.is-paused .marquee-track { animation-play-state: paused; }
-@keyframes marquee { to { transform: translateX(var(--marquee-x, -50%)); } }
-
 /* ---------- Backdrops: soft gradients, the way the app frames a capture ---------- */
 
 .bd {
@@ -801,7 +737,6 @@ h2 em { display: block; }
 .lede { margin-top: 18px; }
 .actions { margin-top: 22px; }
 .stage { max-width: 940px; margin-top: clamp(34px, 4.2vw, 52px); }
-.marquee { margin-top: clamp(36px, 4.4vw, 52px); }
 
 .vh {
   position: absolute;
@@ -1879,16 +1814,9 @@ h3.pill { font-size: 0.8125rem; }
   .tab { padding: 7px 10px; }
   .tab::before { display: none; }
   .sessions { padding: 8px; }
-  .marquee-toggle { padding: 12px; right: 8px; }
-  .marquee-toggle span { display: none; }
-  .marquee.is-live .marquee-view { --fade: linear-gradient(90deg, transparent, #000 8%, #000 calc(100% - 96px), transparent calc(100% - 52px)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Should the preference change before main.js has put the strip back, it still reads whole. */
-  .marquee.is-live .marquee-view { -webkit-mask-image: none; mask-image: none; }
-  .marquee.is-live .marquee-track { flex-wrap: wrap; justify-content: center; width: auto; padding-inline: 20px; }
-  .marquee-track [aria-hidden="true"], .marquee-toggle { display: none; }
   html { scroll-behavior: auto; }
   *, *::before, *::after {
     animation: none !important;
@@ -1897,6 +1825,6 @@ h3.pill { font-size: 0.8125rem; }
 }
 
 @media print {
-  .bar, .marquee, .frag, .stage-toggle, .marquee-toggle { display: none; }
+  .bar, .frag, .stage-toggle { display: none; }
   .motion [data-reveal] { opacity: 1; transform: none; }
 }
