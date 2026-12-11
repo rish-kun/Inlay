@@ -28,7 +28,8 @@ cpu_total=0
 for _ in 1 2 3 4 5; do cpu_total=$(awk "BEGIN{print $cpu_total + $(ps -o %cpu= -p "$pid")}"); sleep 1; done
 report "idle CPU (avg of 5)" "$(awk "BEGIN{print $cpu_total/5}")" 0.1 %
 
-report "bundle size" "$(du -sk "$APP" | cut -f1)" 5632 KB
+# Under 10 MB (the owner's limit since round 16 added layouts, effects, device frames and backgrounds).
+report "bundle size" "$(du -sk "$APP" | cut -f1)" 10240 KB
 
 logs=$(log show --last 10m --predicate 'subsystem == "dev.snapline.Snapline" AND category == "perf"' --style compact 2>/dev/null)
 for metric in overlay-latency-ms:100 editor-open-ms:200; do
