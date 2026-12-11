@@ -12,14 +12,23 @@ final class LayoutSidebar: NSView {
     var onChange: ((LayoutOptions, _ final: Bool) -> Void)?
     var onCreate: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Devices mode was picked or left, or its scene or perspective changed.
+    var onDevices: ((LayoutDeviceOptions) -> Void)?
+    /// The selected image's device changed; `final` is false while its tilt is being dragged.
+    var onDeviceChoice: ((LayoutDeviceChoice, _ final: Bool) -> Void)?
 
     static let width: CGFloat = 272
     static let inset: CGFloat = 20
     /// The kinds in the picker, in its order. Another mode is one more entry here and in `choices`.
     static let kinds: [LayoutKind] = [.grid, .masonry, .row, .column, .stack]
+    /// The picker's last tile, after the kinds: the images shown on devices (`LayoutDevicesPanel`).
+    static var devicesIndex: Int { kinds.count }
 
     private(set) var options: LayoutOptions
+    private(set) var devices: LayoutDeviceOptions
     let picker: LayoutKindPicker
+    /// Stands in for the tile options (Columns to Tilt) in Devices mode.
+    let devicesPanel = LayoutDevicesPanel()
     let columns = SLDropdown(options: ["Auto", "1", "2", "3", "4", "5", "6", "7", "8"])
     let gap = SLSlider(range: 0...120)
     let padding = SLSlider(range: 0...200)
@@ -46,13 +55,23 @@ final class LayoutSidebar: NSView {
         (SLLabel("Aspect", style: .small), aspect, nil),
     ]
 
-    init(options: LayoutOptions) {
+    init(options: LayoutOptions, devices: LayoutDeviceOptions = LayoutDeviceOptions()) {
         self.options = options
-        picker = LayoutKindPicker(choices: Self.kinds.map { .init(title: $0.title, glyph: LayoutKindPicker.glyph(for: $0)) },
-                                  selected: Self.kinds.firstIndex(of: options.kind) ?? 0)
+        self.devices = devices
+        picker = LayoutKindPicker(choices: Self.kinds.map { .init(title: $0.title, glyph: LayoutKindPicker.glyph(for: $0)) }
+                                  + [.init(title: "Devices", glyph: LayoutKindPicker.devicesGlyph())],
+                                  selected: devices.on ? Self.devicesIndex : Self.kinds.firstIndex(of: options.kind) ?? 0)
         super.init(frame: .zero)
         for v in [layoutLabel, backgroundLabel] { v.color = SLTheme.info }
-        picker.onChange = { [weak self] i in self?.change { $0.kind = Self.kinds[i] } }
+        picker.onChange = { [weak self] i in self?.pick(i) }
+        devicesPanel.onDevices = { [weak self] d, _ in
+            guard let self else { return }
+            self.devices.preset = d.preset
+            self.devices.perspective = d.perspective
+            onDevices?(self.devices)
+        }
+        devicesPanel.onShadow = { [weak self] v, final in self?.change(final: final) { $0.shadow = v } }
+        devicesPanel.onChoice = { [weak self] c, final in self?.onDeviceChoice?(c, final) }
         columns.onChange = { [weak self] i in self?.change { $0.columns = i == 0 ? nil : i } }
         bind(gap, \.gap)
         bind(padding, \.padding)
@@ -68,7 +87,7 @@ final class LayoutSidebar: NSView {
             return s
         }
         readout.alignment = .left
-        let views: [NSView] = [layoutLabel, picker, backgroundLabel, readout, cancel, create] + swatches
+        let views: [NSView] = [layoutLabel, picker, devicesPanel, backgroundLabel, readout, cancel, create] + swatches
             + rows.flatMap { [$0.label, $0.control] + ($0.value.map { [$0] } ?? []) }
         views.forEach(addSubview)
         for r in rows { r.value?.color = SLTheme.label }
@@ -83,6 +102,24 @@ final class LayoutSidebar: NSView {
         slider.onChange = { [weak self] v, final in self?.change(final: final) { $0[keyPath: key] = CGFloat(v.rounded()) } }
     }
 
+    /// A tile in the picker: a layout kind, or Devices. The kind is kept while in Devices, so
+    /// coming back finds the layout as it was.
+    private func pick(_ i: Int) {
+        let on = i == Self.devicesIndex
+        if on != devices.on {
+            devices.on = on
+            configure(options)
+            onDevices?(devices)
+        }
+        if !on { change { $0.kind = Self.kinds[i] } }
+    }
+
+    /// Shows `d` in the controls.
+    func configureDevices(_ d: LayoutDeviceOptions) {
+        devices = d
+        configure(options)
+    }
+
     private func change(final: Bool = true, _ edit: (inout LayoutOptions) -> Void) {
         edit(&options)
         configure(options)
@@ -92,7 +129,10 @@ final class LayoutSidebar: NSView {
     /// Shows `o` in the controls.
     func configure(_ o: LayoutOptions) {
         options = o
-        picker.select(Self.kinds.firstIndex(of: o.kind) ?? 0, fromUser: false)
+        picker.select(devices.on ? Self.devicesIndex : Self.kinds.firstIndex(of: o.kind) ?? 0, fromUser: false)
+        devicesPanel.configure(devices: devices, shadow: o.shadow)
+        devicesPanel.isHidden = !devices.on
+        for r in rows where r.control !== aspect { ([r.label, r.control] + (r.value.map { [$0] } ?? [])).forEach { $0.isHidden = devices.on } }
         columns.select(o.columns.map { min($0, 8) } ?? 0, fromUser: false)
         gap.value = Double(o.gap)
         padding.value = Double(o.padding)
@@ -139,7 +179,11 @@ final class LayoutSidebar: NSView {
         put(picker, LayoutKindPicker.height(rows: picker.rows))
         y += picker.frame.height + 18
         let labelW: CGFloat = 62, valueW: CGFloat = 36
-        for r in rows {
+        if devices.on {
+            put(devicesPanel, LayoutDevicesPanel.height)
+            y += LayoutDevicesPanel.height
+        }
+        for r in rows where !devices.on {
             if r.control === aspect { continue }
             put(r.label, 16, width: labelW)
             r.label.frame.origin.y = y + 6
@@ -168,6 +212,7 @@ final class LayoutSidebar: NSView {
         a.label.frame.origin.y = y + 6
         put(a.control, 26, x: x0 + labelW, width: min(150, w - labelW))
         a.control.frame.origin.y = y + 1
+        contentBottom = a.control.frame.maxY
 
         // The footer: the size, then Cancel and Create, at the bottom.
         let buttons = bounds.height - Self.inset - 28
@@ -179,6 +224,13 @@ final class LayoutSidebar: NSView {
 
     /// The least height that shows every option and the footer.
     static let minHeight: CGFloat = 640
+    /// The options' bottom edge, from the last layout.
+    private(set) var contentBottom: CGFloat = 0
+    /// The least height that shows the options showing now (Devices has more) and the footer.
+    var requiredHeight: CGFloat {
+        layoutSubtreeIfNeeded()
+        return max(Self.minHeight, contentBottom + 84)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         // A hairline between the preview and the options.

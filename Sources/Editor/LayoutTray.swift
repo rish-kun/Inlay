@@ -18,6 +18,12 @@ final class LayoutTray: NSView {
     var onRemove: ((UUID) -> Void)?
     /// The Add tile was pressed; it's passed as the anchor for what it opens.
     var onAdd: ((NSView) -> Void)?
+    /// An image was clicked while the tray is `selectable`.
+    var onSelect: ((UUID) -> Void)?
+    /// In Devices mode a click picks the image whose device the sidebar edits; it's ringed in the
+    /// accent colour, as the chosen layout tile is.
+    var selectable = false { didSet { if selectable != oldValue { updateColors() } } }
+    var selectedID: UUID? { didSet { if selectedID != oldValue { updateColors() } } }
 
     static let height: CGFloat = 64
     static let spacing: CGFloat = 10
@@ -137,8 +143,15 @@ final class LayoutTray: NSView {
     }
 
     private func updateColors() {
-        let edge = SLTheme.cgColor(SLTheme.surfaceHairline, in: self)
-        for l in layers.values { l.sublayers?.first?.borderColor = edge }
+        let edge = SLTheme.cgColor(SLTheme.surfaceHairline, in: self), accent = SLTheme.cgColor(SLTheme.accent, in: self)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (id, l) in layers {
+            let ringed = selectable && id == selectedID
+            l.sublayers?.first?.borderColor = ringed ? accent : edge
+            l.sublayers?.first?.borderWidth = ringed ? 2 : 1
+        }
+        CATransaction.commit()
         badge.contents = Self.badgeImage(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
@@ -247,6 +260,7 @@ final class LayoutTray: NSView {
             l.transform = CATransform3DIdentity
             CATransaction.commit()
         }
+        if !d.moved, selectable { onSelect?(d.id) }
         if d.moved, d.order != items.map(\.id) {
             items = d.order.compactMap { id in items.first { $0.id == id } }
             place(animated: true)

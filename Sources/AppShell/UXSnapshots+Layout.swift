@@ -2,10 +2,12 @@
 import AppKit
 import Annotations
 import Editor
+import Imaging
 import Layouts
 
 /// Layouts' part of `make uxshots` (`ONLY=layout` takes just these): the layout window in the light
-/// and dark appearances (masonry on a gradient, a stack, a transparent grid, the empty window and
+/// and dark appearances (masonry on a gradient, a stack, a transparent grid, Devices mode with a
+/// laptop and phone, then a staircase of phones with the second selected, the empty window and
 /// its Add popover), the Combine… pill beside a fanned-out card stack, and a finished collage of
 /// five drawn posts (`sample-collage.png`). Everything is drawn mock content.
 extension AppDelegate {
@@ -54,6 +56,27 @@ extension AppDelegate {
             c.setOptionsForSelfTest(LayoutOptions(kind: .grid, gap: 20, padding: 32, cornerRadius: 10, shadow: 0.25, background: .transparent))
             await shoot(c, "\(mode)-grid-transparent")
             c.windowForSelfTest.close()
+            try? await Task.sleep(for: .milliseconds(200))
+
+            // Devices: a desktop app and a phone app, Auto choosing a laptop and a phone; then three
+            // phone screens as a staircase, the middle one dark and selected.
+            let wide = LayoutImage(image: Self.mockUI(width: 1512, height: 982), scale: 2)
+            let tall = LayoutImage(image: Self.mockPhone(width: 1179, height: 2556), scale: 3)
+            let d = LayoutWindowController.show(images: [wide, tall], sources: sources) { _, _ in }
+            d.windowForSelfTest.appearance = NSAppearance(named: appearance)
+            d.setOptionsForSelfTest(LayoutOptions(shadow: 0.6, background: .fill(Backdrop.gradientPresets[mode == "dark" ? 10 : 5]), aspect: .free))
+            d.setDevicesForSelfTest(true, select: 1)
+            await shoot(d, "\(mode)-devices")
+            d.windowForSelfTest.close()
+            try? await Task.sleep(for: .milliseconds(200))
+            let p = LayoutWindowController.show(images: [tall, tall, tall], sources: sources) { _, _ in }
+            p.windowForSelfTest.appearance = NSAppearance(named: appearance)
+            p.setOptionsForSelfTest(LayoutOptions(shadow: 0.5, background: .fill(Backdrop.gradientPresets[mode == "dark" ? 4 : 2]), aspect: .fourThree))
+            p.setDevicesForSelfTest(true, preset: .staircase, devices: [(nil, .silver, 0), (nil, .black, 0), (nil, .silver, 0)], select: 1)
+            await shoot(p, "\(mode)-devices-staircase")
+            // Back to Grid for the windows after this one (the mode is remembered for the session).
+            p.setDevicesForSelfTest(false)
+            p.windowForSelfTest.close()
             try? await Task.sleep(for: .milliseconds(200))
 
             let empty = LayoutWindowController.show(images: [], sources: sources) { _, _ in }

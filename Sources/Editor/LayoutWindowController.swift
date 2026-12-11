@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import Imaging
 import Layouts
 import SnaplineUI
 import UniformTypeIdentifiers
@@ -24,6 +25,8 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
     public private(set) static var current: LayoutWindowController?
     /// The options the last layout window ended with, for the next one this session.
     private static var lastOptions: LayoutOptions?
+    /// Likewise Devices mode and its scene, so a window opened for more mockups starts in it.
+    private static var lastDevices = LayoutDeviceOptions()
 
     struct Item {
         let id = UUID()
@@ -31,6 +34,8 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         /// A light copy for the live preview.
         let proxy: LayoutImage
         let thumbnail: CGImage
+        /// Its device in Devices mode.
+        var device = LayoutDeviceChoice()
     }
 
     let window: NSWindow
@@ -44,6 +49,13 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
     private let onCreate: (CGImage, CGFloat) -> Void
     private(set) var items: [Item] = []
     private var options: LayoutOptions
+    private(set) var devices: LayoutDeviceOptions
+    /// The image whose device the sidebar shows, in Devices mode.
+    private(set) var selectedID: UUID?
+    /// Recent Devices previews by what they show, so stepping back through choices (or a resize
+    /// back) shows the picture at once instead of drawing it again.
+    private var deviceCache: [DevicePreviewKey: CGImage] = [:]
+    private var deviceCacheOrder: [DevicePreviewKey] = []
     private let addPopover = SLPopover()
     // One preview render at a time; a change while one runs asks for another after it.
     private var rendering = false
@@ -69,8 +81,10 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         var o = Self.lastOptions ?? LayoutOptions()
         if Self.lastOptions == nil, let fill = sources.defaultFill, !fill.isPicture { o.background = .fill(fill) }
         options = o
-        sidebar = LayoutSidebar(options: o)
-        window = LayoutWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+        devices = Self.lastDevices
+        sidebar = LayoutSidebar(options: o, devices: devices)
+        // Tall enough for Devices mode's options too, so switching to it doesn't have to grow the window.
+        window = LayoutWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 760),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         window.title = "New Layout"
@@ -97,12 +111,17 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         sidebar.onChange = { [weak self] o, _ in self?.optionsChanged(o) }
         sidebar.onCreate = { [weak self] in self?.create() }
         sidebar.onCancel = { [weak self] in self?.window.performClose(nil) }
+        sidebar.onDevices = { [weak self] d in self?.devicesChanged(d) }
+        sidebar.onDeviceChoice = { [weak self] c, _ in self?.deviceChoiceChanged(c) }
+        tray.onSelect = { [weak self] id in self?.select(id) }
+        tray.selectable = devices.on
         tray.onReorder = { [weak self] order in self?.reorder(order) }
         tray.onRemove = { [weak self] id in self?.remove(id) }
         tray.onAdd = { [weak self] anchor in self?.showAdd(from: anchor) }
         preview.onAdd = { [weak self] anchor in self?.showAdd(from: anchor) }
         window.center()
         layoutViews()
+        window.minSize.height = sidebar.requiredHeight
         refresh()
     }
 
@@ -122,12 +141,30 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         itemsChanged()
     }
 
+    /// The image whose device the sidebar edits.
+    func select(_ id: UUID?) {
+        selectedID = id
+        tray.selectedID = id
+        showSelection()
+    }
+
+    private func showSelection() {
+        let i = items.firstIndex { $0.id == selectedID }
+        let auto = i.map { LayoutDevices.suggestedKind(CGSize(width: items[$0].image.image.width, height: items[$0].image.image.height)) }
+        sidebar.devicesPanel.showImage(index: i, count: items.count, choice: i.map { items[$0].device } ?? LayoutDeviceChoice(), auto: auto)
+    }
+
     private func reorder(_ order: [UUID]) {
         items = order.compactMap { id in items.first { $0.id == id } }
+        showSelection()
         refresh()
     }
 
     private func itemsChanged() {
+        // Devices mode always has an image selected while there are any, so its device shows.
+        if !items.contains(where: { $0.id == selectedID }) { selectedID = items.first?.id }
+        tray.selectedID = selectedID
+        showSelection()
         tray.setItems(items.map { LayoutTray.Item(id: $0.id, thumbnail: $0.thumbnail, aspect: CGFloat($0.image.image.width) / CGFloat(max($0.image.image.height, 1))) })
         layoutViews()
         refresh()
@@ -153,11 +190,49 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         refresh()
     }
 
+    private func devicesChanged(_ d: LayoutDeviceOptions) {
+        devices = d
+        Self.lastDevices = d
+        tray.selectable = d.on
+        // Devices mode has more options; make room for them if the window was made shorter. (The
+        // content runs under the titlebar, so the frame's height is the sidebar's.)
+        let need = sidebar.requiredHeight
+        window.minSize.height = need
+        if window.frame.height < need {
+            var f = window.frame
+            let grow = need - f.height
+            f.origin.y -= grow
+            f.size.height += grow
+            window.setFrame(f, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        refresh()
+    }
+
+    private func deviceChoiceChanged(_ c: LayoutDeviceChoice) {
+        guard let i = items.firstIndex(where: { $0.id == selectedID }) else { return }
+        items[i].device = c
+        showSelection()
+        refresh()
+    }
+
+    /// The Devices scene for the images as they are (`proxies` for the preview's light copies).
+    func deviceScene(proxies: Bool = false) -> DeviceScene {
+        LayoutDevices.scene(items.map { proxies ? $0.proxy : $0.image }, choices: items.map(\.device), devices: devices, options: options)
+    }
+
     /// The full picture's size, and a new preview drawn (soon, off the main thread).
     private func refresh() {
         let originals = items.map(\.image)
         if originals.isEmpty {
             sidebar.setReadout("")
+            sidebar.devicesPanel.setScene(resolved: nil)
+        } else if devices.on {
+            let scene = deviceScene(), canvas = scene.layout().canvas, scale = LayoutDevices.scale(originals)
+            let k = scale.rounded() == scale ? "\(Int(scale))x" : String(format: "%.2fx", scale)
+            let shown = min(items.count, LayoutDevices.maxImages)
+            let count = items.count > shown ? "the first \(shown) of \(items.count) images" : "\(shown) device\(shown == 1 ? "" : "s")"
+            sidebar.setReadout("\(Int(canvas.width)) × \(Int(canvas.height)) px · \(k) · \(count)")
+            sidebar.devicesPanel.setScene(resolved: DeviceScene.resolved(scene.preset, kinds: scene.shots.map(\.device.kind)))
         } else {
             let plan = LayoutEngine.plan(sizes: originals.map { CGSize(width: $0.image.width, height: $0.image.height) },
                                          scales: originals.map(\.scale), options: options)
@@ -174,9 +249,10 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         guard dirty, !rendering else { return }
         dirty = false
         guard !items.isEmpty else { preview.show(nil, transparent: false); return }
+        let fit = max(preview.bounds.width, preview.bounds.height) * (window.backingScaleFactor)
+        if devices.on { renderDevicePreview(fit: max(fit, 400)); return }
         rendering = true
         let proxies = items.map(\.proxy), o = options
-        let fit = max(preview.bounds.width, preview.bounds.height) * (window.backingScaleFactor)
         Task.detached(priority: .userInitiated) {
             let r = LayoutRenderer.render(proxies, options: o, fit: max(fit, 400))
             await MainActor.run { [weak self] in
@@ -188,6 +264,40 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The Devices preview: drawn from the light copies at the preview's size, or taken from the
+    /// cache when the same picture was drawn a moment ago.
+    private func renderDevicePreview(fit: CGFloat) {
+        let transparent = if case .transparent = options.background { true } else { false }
+        // The fit in steps, so a resize redraws only when the size has really changed.
+        let key = DevicePreviewKey(ids: items.map(\.id), choices: items.map(\.device), devices: devices, options: options,
+                                   fit: Int((fit / 64).rounded(.up)) * 64)
+        if let hit = deviceCache[key] {
+            preview.show(hit, transparent: transparent)
+            return
+        }
+        rendering = true
+        let scene = deviceScene(proxies: true), fit = CGFloat(key.fit)
+        Task.detached(priority: .userInitiated) {
+            let image = LayoutDevices.preview(scene, fit: fit)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                rendering = false
+                if let image { remember(image, for: key) }
+                // A newer change is drawn next; this one still shows meanwhile, so the preview never blanks.
+                preview.show(image, transparent: transparent)
+                renderPreview()
+            }
+        }
+    }
+
+    private func remember(_ image: CGImage, for key: DevicePreviewKey) {
+        deviceCache[key] = image
+        deviceCacheOrder.removeAll { $0 == key }
+        deviceCacheOrder.append(key)
+        // A dozen previews (a few megabytes each at most) cover stepping back and forth.
+        while deviceCacheOrder.count > 12 { deviceCache[deviceCacheOrder.removeFirst()] = nil }
+    }
+
     // MARK: Create
 
     func create() {
@@ -195,6 +305,7 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         creating = true
         sidebar.setCreate(enabled: true, busy: true)
         let originals = items.map(\.image), o = options
+        if devices.on { createDevices(); return }
         Task.detached(priority: .userInitiated) {
             let r = LayoutRenderer.render(originals, options: o)
             await MainActor.run { [weak self] in
@@ -207,6 +318,26 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
                 }
                 window.orderOut(nil)
                 onCreate(r.image, r.plan.scale)
+                window.close()
+            }
+        }
+    }
+
+    /// Devices mode's Create: the scene drawn at full size from the originals.
+    private func createDevices() {
+        let scene = deviceScene(), scale = LayoutDevices.scale(items.map(\.image))
+        Task.detached(priority: .userInitiated) {
+            let image = scene.render()?.image
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                creating = false
+                guard let image else {
+                    sidebar.setCreate(enabled: true)
+                    Toast.show("Couldn't make the mockup", kind: .error)
+                    return
+                }
+                window.orderOut(nil)
+                onCreate(image, scale)
                 window.close()
             }
         }
@@ -277,6 +408,16 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         sidebar.configure(o)
         optionsChanged(o)
     }
+    /// Self-test: Devices mode (or not) with `preset`, and each image's device in order (kind
+    /// nil: Auto; finish black: Dark).
+    public func setDevicesForSelfTest(_ on: Bool, preset: DeviceScene.Preset = .auto, perspective: DeviceScene.Perspective = .none,
+                                      devices: [(DeviceFrame.Kind?, DeviceFrame.Finish, CGFloat)] = [], select: Int = 0) {
+        for (i, d) in devices.enumerated() where items.indices.contains(i) { items[i].device = LayoutDeviceChoice(kind: d.0, finish: d.1, tilt: d.2) }
+        let d = LayoutDeviceOptions(on: on, preset: preset, perspective: perspective)
+        sidebar.configureDevices(d)
+        self.select(items.indices.contains(select) ? items[select].id : nil)
+        devicesChanged(d)
+    }
     /// Self-test: waits for the preview to be drawn.
     public func settleForSelfTest() async {
         for _ in 0..<100 where rendering || dirty { try? await Task.sleep(for: .milliseconds(30)) }
@@ -286,6 +427,15 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
     /// Self-test: the Add popover open over the tray's Add tile, with these recents.
     public func showAddForSelfTest() { showAdd(from: tray.subviews.first { $0 is LayoutAddTile } ?? tray) }
     #endif
+}
+
+/// What a Devices preview shows: the images in order, their devices, the scene and the shared options.
+struct DevicePreviewKey: Hashable {
+    let ids: [UUID]
+    let choices: [LayoutDeviceChoice]
+    let devices: LayoutDeviceOptions
+    let options: LayoutOptions
+    let fit: Int
 }
 
 /// Return makes the layout; Esc closes the window.
