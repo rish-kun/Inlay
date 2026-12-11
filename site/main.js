@@ -632,14 +632,14 @@
       from.classList.add('is-out');
       to.classList.remove('is-out');
       to.classList.add('is-on');
-      setTimeout(function () { from.classList.remove('is-out'); }, 600);
+      setTimeout(function () { from.classList.remove('is-out'); }, 450);
       if (at === 0 && ++turns >= TURNS) stop();
     }
     function stop() { clearInterval(timer); timer = 0; }
     function start() {
       stop();
       if (calmQuery.matches || turns >= TURNS) return;
-      timer = setInterval(step, 2200);
+      timer = setInterval(step, 1400);
     }
     function rest() { // back to the first name, at once
       stop();

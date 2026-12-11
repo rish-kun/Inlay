@@ -725,11 +725,11 @@ h2 em { display: block; }
   white-space: nowrap;
   opacity: 0;
   transform: translateY(70%);
-  transition: transform 0.5s var(--ease), opacity 0.3s ease;
+  transition: transform 0.4s var(--ease), opacity 0.25s ease;
 }
 .rot-item.is-on { opacity: 1; transform: none; }
 .rot-item.is-out { opacity: 0; transform: translateY(-70%); }
-/* A plain monogram stands in for each agent; no one else's logo is used. */
+/* Each agent's tile: its logo where it has one, a monogram otherwise. */
 .mono {
   display: grid;
   place-items: center;
@@ -744,6 +744,7 @@ h2 em { display: block; }
   letter-spacing: -0.03em;
 }
 .ink .mono { color: #232321; }
+.logo svg { display: block; fill: currentColor; }
 
 /* ---------- Shared pieces: screenshots, line icons, tabs ---------- */
 
