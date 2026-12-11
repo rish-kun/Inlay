@@ -89,26 +89,26 @@ import Testing
     guard let button = menu.item.button, let action = button.action else { Issue.record("no status item button"); return }
     func click() { NSApp.sendAction(action, to: button.target, from: button) }
     func content() -> NSView? { menu.popover.window?.contentView?.subviews.first }
-    // On: Restore Previous (row 14), then Clear Capture History… (15), which asks in the same popover.
-    click()
-    (content() as? SLMenuPanel)?.activate(row: 14)
-    #expect(restored == 1 && !menu.popover.isShown)
+    // On: Restore Previous (row 15), then Clear Capture History… (16), which asks in the same popover.
     click()
     (content() as? SLMenuPanel)?.activate(row: 15)
+    #expect(restored == 1 && !menu.popover.isShown)
+    click()
+    (content() as? SLMenuPanel)?.activate(row: 16)
     let confirm = content() as? ClearHistoryConfirmation
     #expect(confirm != nil && menu.popover.isShown && cleared == 0)
     confirm?.cancel.performPress()
     #expect(!menu.popover.isShown && cleared == 0)
     click()
-    (content() as? SLMenuPanel)?.activate(row: 15)
+    (content() as? SLMenuPanel)?.activate(row: 16)
     (content() as? ClearHistoryConfirmation)?.clear.performPress()
     #expect(!menu.popover.isShown && cleared == 1)
-    // Off: both rows are gone (14 is the separator, 15 Settings…).
+    // Off: both rows are gone (15 is the separator, 16 Settings…).
     settings.keepCaptureHistory = false
     click()
-    (content() as? SLMenuPanel)?.activate(row: 14)
-    #expect(menu.popover.isShown && restored == 1)
     (content() as? SLMenuPanel)?.activate(row: 15)
+    #expect(menu.popover.isShown && restored == 1)
+    (content() as? SLMenuPanel)?.activate(row: 16)
     #expect(shown == 1 && restored == 1 && cleared == 1)
 }
 

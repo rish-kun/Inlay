@@ -106,6 +106,7 @@ enum DocHandlers {
         case .resize: "resize"
         case .rotate: "rotate"
         case .reorder: "reorder"
+        case .effects: "effects"
         }
     }
 
@@ -261,6 +262,7 @@ enum DocHandlers {
             ("crop", CLIAnnotationCodec.rect(d.cropRect)), ("canvas", CLIAnnotationCodec.rect(d.canvasRect)),
             ("output_scale", CLIAnnotationCodec.num(d.outputScale)), ("output_size", CLIAnnotationCodec.size(d.outputSize)),
             ("spotlight_darkness", JSON(d.spotlightDarkness)), ("backdrop", CLIAnnotationCodec.json(d.backdrop)),
+            ("effects", EffectHandlers.json(d.effects)),
             ("extended_canvas", .string(e.scriptExtendedCanvas == .transparent ? "transparent" : "image-background")),
             ("annotations", JSON(d.annotations.count)), ("selected", e.scriptSelectedID.map { .string(doc.annotationID($0)) } ?? .null),
             ("shown", .bool(doc.isShown)), ("can_undo", .bool(d.canUndo)), ("can_redo", .bool(d.canRedo)),
@@ -304,7 +306,10 @@ enum DocHandlers {
             let rect = try a.rect("rect"), at = try a.point("at")
             added = e.scriptInsertImage(image, sourceScale: scale, rect: rect, center: at, select: select)
         } else {
-            let made = try CLIAnnotationCodec.make(type: type, a, scale: e.scriptScale, nextCounter: e.editorDocument.nextCounterNumber)
+            let made = try CLIAnnotationCodec.make(type: type, a, scale: e.scriptScale, nextCounter: e.editorDocument.nextCounterNumber,
+                                                   canvas: e.editorDocument.canvasRect,
+                                                   map: type == "magnifier" && a.has("source") && !a.has("at") ? e.calloutMap : nil,
+                                                   image: type == "magnifier" ? e.baseImage : nil)
             do throws(ScriptError) { added = try await e.scriptAdd(made, select: select) } catch { throw DocHandlers.error(error) }
         }
         if let key { doc.keys[key] = added.id }

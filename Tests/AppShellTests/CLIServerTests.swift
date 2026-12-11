@@ -21,7 +21,9 @@ private func exchange(_ path: String, _ lines: [String], closeEarly: Bool = fals
         guard ok == 0 else { return ["connect failed \(errno)"] }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var tv = timeval(tv_sec: 5, tv_usec: 0)
+        // Generous: the handlers run on the main actor, which other suites' rendering tests can
+        // hold for several seconds when the whole AppShell run shares one process.
+        var tv = timeval(tv_sec: 30, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         let out = lines.map { $0 + "\n" }.joined()
         _ = out.withCString { write(fd, $0, strlen($0)) }
@@ -111,7 +113,7 @@ struct CLIServerTests {
         let server = try makeServer(handlers: CLIHandlers.merged().handlers)
         defer { server.stop() }
         let replies = await exchange(server.path, [line("status", id: "s1"), line("displays.list", id: "s2")])
-        #expect(replies.count == 2)
+        try #require(replies.count == 2, "replies: \(replies)")
         let status = try #require(reply(replies[0]))
         #expect(status.id == "s1" && status.ok)
         #expect(status.result?["protocol"]?.int == protocolVersion)

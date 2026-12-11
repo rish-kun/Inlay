@@ -17,8 +17,10 @@ public enum Shape: Codable, Hashable, Sendable {
     case counter(center: CGPoint, number: Int)
     /// A hole in the document-wide spotlight dim; all spotlights share one dim.
     case spotlight(CGRect, oval: Bool)
-    /// A round lens showing the image under it magnified `zoom`× about its centre.
-    case magnifier(center: CGPoint, radius: CGFloat, zoom: CGFloat)
+    /// A round lens showing the image under it magnified `zoom`× about its centre. With a
+    /// `callout`, the lens sits at `center` and shows a detail elsewhere (see `MagnifierCallout`);
+    /// without one (every magnifier kept before callouts existed) it is the in-place pixel loupe.
+    case magnifier(center: CGPoint, radius: CGFloat, zoom: CGFloat, callout: MagnifierCallout? = nil)
     /// A pasted image or added capture, drawn into `rect`; the pixels live in `ImageAssets`.
     case image(asset: UUID, rect: CGRect)
     /// Blur, pixelate or erase what's under `rect`. Text-only modes act on `regions`
@@ -33,7 +35,7 @@ extension Shape {
     public var box: CGRect? {
         switch self {
         case .rect(let r), .oval(let r), .highlight(let r), .spotlight(let r, _), .image(_, let r), .conceal(let r, _, _): r
-        case .magnifier(let c, let radius, _): CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius)
+        case .magnifier(let c, let radius, _, let callout): MagnifierCallout.lensRect(center: c, radius: radius, callout: callout)
         default: nil
         }
     }
@@ -47,7 +49,10 @@ extension Shape {
         case .spotlight(_, let oval): .spotlight(r, oval: oval)
         case .image(let asset, _): .image(asset: asset, rect: r)
         case .conceal(_, let mode, let regions): .conceal(r, mode: mode, regions: regions)
-        case .magnifier(_, _, let zoom): .magnifier(center: CGPoint(x: r.midX, y: r.midY), radius: min(r.width, r.height) / 2, zoom: zoom)
+        case .magnifier(let c, let radius, let zoom, let callout):
+            if let callout { callout.withLens(r, center: c, radius: radius, zoom: zoom) } else {
+                .magnifier(center: CGPoint(x: r.midX, y: r.midY), radius: min(r.width, r.height) / 2, zoom: zoom)
+            }
         default: self
         }
     }
@@ -102,6 +107,8 @@ public enum EditOp: Equatable, Sendable {
     case spotlightDarkness(old: Int, new: Int)
     /// The backdrop frame (nil: none).
     case backdrop(old: Backdrop?, new: Backdrop?)
+    /// The effects stack over the screenshot (`ImageEffect`), the whole list each time.
+    case effects(old: [ImageEffect], new: [ImageEffect])
     /// Export scale (Shottr's resize presets: 25%…400%).
     case resize(old: CGFloat, new: CGFloat)
     /// A quarter turn of the image, its crop and every annotation (Image ▸ Rotate). The base

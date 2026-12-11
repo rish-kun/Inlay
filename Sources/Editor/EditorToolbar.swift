@@ -26,7 +26,7 @@ final class EditorToolbar {
     nonisolated static let entries: [ToolbarEntry] = [
         .tool(.crop), .tool(.arrow), .tool(.text), .tool(.ruler), .tool(.rectangle), .tool(.highlighter), .tool(.spotlight),
         .tool(.freehand), .tool(.blur), .tool(.line), .tool(.backdrop), .tool(.counter),
-        .tool(.oval), .tool(.magnifier), .addCapture, .pasteImage,
+        .tool(.oval), .tool(.magnifier), .tool(.effects), .addCapture, .pasteImage,
     ]
     /// How many entries the bar shows before any readout gives way: one more than Shottr's
     /// eight, so a window hugging Shottr's reference capture (843 pt) still fits every readout.
@@ -384,6 +384,7 @@ extension Tool {
         case .ruler: .ruler
         case .rectangle: .rectangle
         case .backdrop: .backdrop
+        case .effects: .effects
         case .freehand: .freehand
         case .magnifier: .magnifier
         case .blur: .blur

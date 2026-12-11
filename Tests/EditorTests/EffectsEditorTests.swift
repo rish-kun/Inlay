@@ -1,0 +1,70 @@
+import AppKit
+import Annotations
+import Testing
+import TestSupport
+@testable import Editor
+
+// The Effects tool in a real editor: the canvas shows what an export draws, renders happen off the
+// main thread and land on the canvas, and the bar edits the document as one undo step.
+
+@MainActor private func makeEditor() -> EditorWindowController {
+    _ = NSApplication.shared
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    // A stripe, so a blur has an edge to smear.
+    let ctx = CGContext(data: nil, width: 160, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 100))
+    ctx.setFillColor(CGColor(srgbRed: 0.1, green: 0.3, blue: 0.9, alpha: 1)); ctx.fill(CGRect(x: 60, y: 0, width: 30, height: 100))
+    return EditorWindowController(image: ctx.makeImage()!, scale: 1, escCopies: true, actions: EditorActions(copy: { _ in nil }, save: noop, saveAs: noop, pin: noop))
+}
+
+private func bytes(_ image: CGImage) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let ctx = CGContext(data: &out, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return out
+}
+
+@MainActor private func settle(_ e: EditorWindowController) async {
+    for _ in 0..<400 where e.builtEffectsPipeline?.isBusy == true { try? await Task.sleep(for: .milliseconds(5)) }
+}
+
+@Test @MainActor func theCanvasShowsExactlyWhatTheExportDrawsAtFullSize() async throws {
+    let e = makeEditor()
+    var blur = ImageEffect(.motionBlur)
+    blur.set(.amount, 12)
+    e.scriptSetEffects([blur, ImageEffect(.grain)])
+    await settle(e)
+    let shown = try #require(e.canvas.shownPicture)
+    #expect(shown.width == 160 && shown.height == 100)
+    let exported = Exporter.picture(base: e.baseImage, document: e.editorDocument, scale: 1)
+    #expect(bytes(shown) == bytes(exported))
+    // The export reuses the canvas's render rather than making it again.
+    #expect(e.effectsPicture === shown)
+    // Undo takes the canvas back to the plain image at once.
+    e.editorUndo(nil)
+    await settle(e)
+    #expect(e.canvas.shownPicture == nil && e.editorDocument.effects.isEmpty)
+}
+
+@Test @MainActor func theBarAddsEditsAndClearsEffectsAsUndoSteps() async {
+    let e = makeEditor()
+    e.currentTool = .effects
+    let bar = e.effectsBar
+    #expect(bar.fit(maxWidth: 600).height == BackdropBar.height(rows: 1))   // empty: Add Effect and a hint
+    bar.add(.dither)
+    #expect(e.editorDocument.effects.map(\.kind) == [.dither] && bar.chips.count == 1)
+    #expect(bar.fit(maxWidth: 600).height == BackdropBar.height(rows: 2))   // the stack, then the dither's controls
+    // A drag previews without an undo step; its release makes one.
+    let steps = e.editorDocument.canUndo
+    bar.sliders[0].setValueFromUser(4, final: false)
+    #expect(e.editorDocument.effects[0].size == 1 && steps == e.editorDocument.canUndo)
+    bar.sliders[0].setValueFromUser(4, final: true)
+    #expect(e.editorDocument.effects[0].size == 4)
+    bar.clear.performPress()
+    #expect(e.editorDocument.effects.isEmpty)
+    e.editorUndo(nil)
+    #expect(e.editorDocument.effects.first?.size == 4)
+    await settle(e)
+}

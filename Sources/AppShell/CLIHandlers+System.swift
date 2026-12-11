@@ -170,6 +170,7 @@ enum CLISettings {
         case "hide-menu-bar-icon": .bool(s.hideMenuBarIcon)
         case "launch-at-login": .bool(s.launchAtLogin)
         case "notify-on-command-line-capture": .bool(s.notifyOnCommandLineCapture)
+        case "keep-agent-skill": .bool(s.keepAgentSkill)
         default: .null
         }
     }
@@ -228,6 +229,7 @@ enum CLISettings {
             guard LoginItem.set(v.bool!) else { throw .internal("macOS refused to change the login item.") }
             s.launchAtLogin = v.bool!
         case "notify-on-command-line-capture": s.notifyOnCommandLineCapture = v.bool!
+        case "keep-agent-skill": s.keepAgentSkill = v.bool!
         default:
             throw .usage("Unknown setting \(key).", hint: "inlay settings list")
         }

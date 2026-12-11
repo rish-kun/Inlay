@@ -37,6 +37,18 @@ final class OptionsBar: NSView, OptionsPanelContent {
     let rulerUnits = SLSegmentedBar(items: [.init(icon: .unitsPx, toolTip: "Pixels (P) · 1, 2: direction · arrows: move · click: imprint"),
                                             .init(icon: .unitsPt, toolTip: "Points (P) · 1, 2: direction · arrows: move · click: imprint")],
                                     mode: .selectOne)
+    /// The magnifier's kind, named when the panel has room: a callout beside its detail, a lift
+    /// raising it in place, or Shottr's in-place loupe.
+    let magnifierMode = SLSegmentedBar(items: [.init(icon: .connectorLines, toolTip: "Callout: drag over a detail to show it enlarged beside it", title: "Callout"),
+                                               .init(icon: .lensRounded, toolTip: "Lift: drag over a card to raise it off the page", title: "Lift"),
+                                               .init(icon: .magnifier, toolTip: "Loupe: drag out from a point to magnify it in place", title: "Loupe")],
+                                       mode: .selectOne)
+    let lensShape = SLSegmentedBar(items: [.init(icon: .lensCircle, toolTip: "Round lens"), .init(icon: .lensRounded, toolTip: "Rounded rectangle lens")],
+                                   mode: .selectOne)
+    let lensConnector = SLSegmentedBar(items: [.init(icon: .connectorNone, toolTip: "No connector"), .init(icon: .connectorLines, toolTip: "Connector lines"),
+                                               .init(icon: .connectorCone, toolTip: "Connector cone")], mode: .selectOne)
+    let lensFinish = SLSegmentedBar(items: [.init(icon: .finishRing, toolTip: "Ring in the colour"), .init(icon: .finishGlass, toolTip: "Glass loupe")],
+                                    mode: .selectOne)
     /// The ruler's units changed (true: points).
     var onRulerUnits: ((Bool) -> Void)?
     /// The swatch palette for the current tool (the highlighter has its own).
@@ -45,7 +57,10 @@ final class OptionsBar: NSView, OptionsPanelContent {
     /// The "…" segment's pixelate menu.
     let concealMenu = SLPopover()
     /// The controls in their order on the rows. Blur's strength slider comes before its modes, as in Shottr.
-    private var controls: [NSView] { [colorSwatch, sizeSlider, concealMode, arrowKind, lineStyle, fill, textStyle, spotlightShape, rulerUnits] }
+    private var controls: [NSView] {
+        [colorSwatch, sizeSlider, concealMode, magnifierMode, lensShape, lensConnector, lensFinish, arrowKind, lineStyle, fill, textStyle,
+         spotlightShape, rulerUnits]
+    }
     /// Each shown control's frame, from the last `fit`.
     private var frames: [(NSView, CGRect)] = []
     /// The tool whose options show.
@@ -103,7 +118,15 @@ final class OptionsBar: NSView, OptionsPanelContent {
         }
         concealMode.titleFont = .systemFont(ofSize: 11)
         concealMode.titlePadding = 6
-        for bar in [lineStyle, arrowKind, fill, textStyle, spotlightShape, concealMode, rulerUnits] { bar.barHeight = Self.rowHeight }
+        for bar in [lineStyle, arrowKind, fill, textStyle, spotlightShape, concealMode, rulerUnits, magnifierMode, lensShape, lensConnector, lensFinish] {
+            bar.barHeight = Self.rowHeight
+        }
+        magnifierMode.titleFont = .systemFont(ofSize: 11)
+        magnifierMode.titlePadding = 8
+        magnifierMode.onChange = { [weak self] i in self?.changeMagnifier { $0.mode = MagnifierOptions.Mode.allCases[i] } }
+        lensShape.onChange = { [weak self] i in self?.changeMagnifier { $0.lens = MagnifierCallout.Lens.allCases[i] } }
+        lensConnector.onChange = { [weak self] i in self?.changeMagnifier { $0.connector = MagnifierCallout.Connector.allCases[i] } }
+        lensFinish.onChange = { [weak self] i in self?.changeMagnifier { $0.glass = i == 1 } }
         spotlightShape.items = [.init(icon: .shapeRect, toolTip: "Rectangle · 1–9: darkness"), .init(icon: .shapeOval, toolTip: "Oval · 1–9: darkness")]
         rulerUnits.onChange = { [weak self] i in self?.onRulerUnits?(i == 1) }
         spotlightShape.onChange = { [weak self] i in
@@ -139,20 +162,23 @@ final class OptionsBar: NSView, OptionsPanelContent {
         sizeSlider.preferredWidth = tool == .blur ? Self.blurSliderWidth : Self.sizeSliderWidth
         sizeSlider.showsTicks = tool != .blur
         sizeSlider.toolTip = tool == .blur ? "Strength" : tool == .magnifier ? "Zoom" : "Size"
+        showMagnifier(style.magnifier, tool: tool)
         spotlightShape.isHidden = tool != .spotlight
         rulerUnits.isHidden = tool != .ruler
         spotlightShape.selectedIndex = style.spotlightOval ? 1 : 0
         palette = tool == .highlighter ? RGBAColor.highlighterPalette : RGBAColor.palette
-        colorSwatch.isHidden = !tool.showsColor
+        // A lift has no ring or connector, so nothing to colour.
+        colorSwatch.isHidden = !tool.showsColor || (tool == .magnifier && style.magnifier.mode == .lift)
         sizeSlider.isHidden = !tool.showsSize
     }
 
     /// Lays the shown controls out left to right, wrapping onto evened-out rows within `maxWidth`.
-    /// Blur's modes read as words when they fit on one row with the rest, else as icons.
+    /// Blur's modes and the magnifier's kinds read as words when they fit on one row with the
+    /// rest, else as icons.
     func fit(maxWidth: CGFloat) -> CGSize {
-        if !concealMode.isHidden {
-            concealMode.showsTitles = true
-            if Self.rowWidth(shown.map(width(of:))) > maxWidth { concealMode.showsTitles = false }
+        for bar in [concealMode, magnifierMode] where !bar.isHidden {
+            bar.showsTitles = true
+            if Self.rowWidth(shown.map(width(of:))) > maxWidth { bar.showsTitles = false }
         }
         let views = shown, widths = views.map(width(of:))
         let rowOf = RowFlow.balanced(widths, spacing: Self.spacing, available: maxWidth)
@@ -189,6 +215,29 @@ final class OptionsBar: NSView, OptionsPanelContent {
         style = s
         colorSwatch.color = NSColor(cgColor: s.color.cgColor) ?? .red
         onStyleChange?(s)
+    }
+
+    /// The magnifier's options: its kind always, a callout's lens only for callouts.
+    private func showMagnifier(_ o: MagnifierOptions, tool: Tool) {
+        let isMagnifier = tool == .magnifier, callout = isMagnifier && o.mode == .callout
+        magnifierMode.isHidden = !isMagnifier
+        magnifierMode.selectedIndex = MagnifierOptions.Mode.allCases.firstIndex(of: o.mode) ?? 0
+        for bar in [lensShape, lensConnector, lensFinish] { bar.isHidden = !callout }
+        lensShape.selectedIndex = MagnifierCallout.Lens.allCases.firstIndex(of: o.lens) ?? 0
+        lensConnector.selectedIndex = MagnifierCallout.Connector.allCases.firstIndex(of: o.connector) ?? 0
+        lensFinish.selectedIndex = o.glass ? 1 : 0
+    }
+
+    /// A magnifier option changed; a new kind shows or hides the lens's options, so the panel refits.
+    private func changeMagnifier(_ change: (inout MagnifierOptions) -> Void) {
+        var s = style
+        change(&s.magnifier)
+        let resized = s.magnifier.mode != style.magnifier.mode
+        changed(s)
+        if resized {
+            configure(tool: tool, style: s)
+            onResize?()
+        }
     }
 
     /// The mode segments for `mode`, its segment selected.

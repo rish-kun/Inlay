@@ -4,7 +4,7 @@ import Annotations
 /// tool, Select & Crop: drag on empty space to crop, drag a shape to move it. Add Capture
 /// and Paste Image are toolbar actions, not tools (see `ToolbarEntry`).
 public enum Tool: CaseIterable, Sendable {
-    case crop, arrow, text, ruler, rectangle, backdrop, freehand, magnifier, blur, highlighter, spotlight, counter, oval, line
+    case crop, arrow, text, ruler, rectangle, backdrop, effects, freehand, magnifier, blur, highlighter, spotlight, counter, oval, line
 
     /// The single-letter shortcut; the ruler has none (it uses 1 and 2).
     public var key: Character? {
@@ -15,6 +15,7 @@ public enum Tool: CaseIterable, Sendable {
         case .ruler: nil
         case .rectangle: "R"
         case .backdrop: "K"
+        case .effects: "E"
         case .freehand: "D"
         case .magnifier: "M"
         case .blur: "B"
@@ -34,6 +35,7 @@ public enum Tool: CaseIterable, Sendable {
         case .ruler: "Ruler"
         case .rectangle: "Rectangle"
         case .backdrop: "Backdrop"
+        case .effects: "Effects"
         case .freehand: "Freehand Drawing"
         case .magnifier: "Magnifier"
         case .blur: "Blur/Erase"
@@ -56,8 +58,8 @@ public enum Tool: CaseIterable, Sendable {
     public var showsLineStyle: Bool { [.arrow, .rectangle, .oval, .line, .freehand].contains(self) }
     public var showsFill: Bool { self == .rectangle || self == .oval }
     /// Tools whose colour and size sliders apply.
-    public var showsColor: Bool { ![.crop, .spotlight, .backdrop, .blur].contains(self) }
-    public var showsSize: Bool { ![.crop, .spotlight, .backdrop, .highlighter, .ruler].contains(self) }
+    public var showsColor: Bool { ![.crop, .spotlight, .backdrop, .effects, .blur].contains(self) }
+    public var showsSize: Bool { ![.crop, .spotlight, .backdrop, .effects, .highlighter, .ruler].contains(self) }
     /// Whether the options panel shows for this tool with nothing selected.
     public var showsOptions: Bool { self != .crop }
 }

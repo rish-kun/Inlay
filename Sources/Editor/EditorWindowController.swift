@@ -98,6 +98,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public private(set) var baseImage: CGImage
     /// Rotate or Rasterize replaced the image the editor opened with.
     public private(set) var baseImageChanged = false
+    /// Where the base image is busy, for placing callout lenses (built on the first callout; see `calloutMap`).
+    var calloutMapCache: (image: ObjectIdentifier, map: DetailMap)?
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
@@ -113,6 +115,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private(set) var builtOptionsPanel: OptionsPanel?
     private(set) var builtOptionsBar: OptionsBar?
     private var builtBackdropBar: BackdropBar?
+    /// The Effects tool's options and the renderer behind the canvas's effected picture
+    /// (`EditorWindowController+Effects`), built the first time there are effects to show.
+    var builtEffectsBar: EffectsBar?
+    var builtEffectsPipeline: EffectsPipeline?
     /// Whether the options panel is folded: one choice for every editor, for the app's session
     /// (each editor takes it up when it becomes key or changes tool).
     static var optionsPanelCollapsed = false
@@ -330,16 +336,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Backdrop tool shows its own while there is a backdrop.
     private func updateOptionsBarVisibility() {
         let backdropMode = currentTool == .backdrop && editorDocument.backdrop != nil
-        let show = !backdropMode && (currentTool.showsOptions || selectedID != nil)
-        let content: OptionsPanelContent? = backdropMode ? backdropBar : show ? optionsBar : nil
+        let effectsMode = currentTool == .effects
+        let show = !backdropMode && !effectsMode && (currentTool.showsOptions || selectedID != nil)
+        let content: OptionsPanelContent? = backdropMode ? backdropBar : effectsMode ? effectsBar : show ? optionsBar : nil
         if let content {
             optionsPanel.syncFolded(Self.optionsPanelCollapsed)
-            optionsPanel.show(content, icon: backdropMode ? Tool.backdrop.icon : optionsBar.tool.icon)
+            optionsPanel.show(content, icon: backdropMode ? Tool.backdrop.icon : effectsMode ? Tool.effects.icon : optionsBar.tool.icon)
             optionsPanel.isHidden = false
             placeOptionsPanel()
         } else {
             builtOptionsBar?.isHidden = true
             builtBackdropBar?.isHidden = true
+            builtEffectsBar?.isHidden = true
             builtOptionsPanel?.isHidden = true
             setTopReserve(0)
         }
@@ -353,7 +361,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     func placeOptionsPanel() {
         guard let p = builtOptionsPanel, !p.isHidden else { return }
         let canvas = scrollView.frame
-        let backdrop = p.content === builtBackdropBar
+        // The Effects' panel keeps the image clear too: the point of it is watching the picture change.
+        let backdrop = p.content === builtBackdropBar || (p.content != nil && p.content === builtEffectsBar)
         p.place(in: canvas, imageHeight: min(self.canvas.bounds.height * scrollView.magnification, canvas.height), floats: !backdrop)
         setTopReserve(backdrop && !p.collapsed && canvas.height > 0 ? canvas.maxY - p.frame.minY + OptionsPanel.inset : 0)
     }
@@ -694,6 +703,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         defer { imageAnchor = nil }
         refreshBackdropBalance()
         keepingImagePlace { canvas.sync(with: editorDocument) }
+        refreshEffects()
         if let b = editorDocument.backdrop {
             builtBackdropBar?.configure(b)
             loadPictureIfNeeded(for: b)
@@ -737,7 +747,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         finishTextEditing()
         guard pictureReadyForExport(), case .ready(let wallpaper) = exportPicture() else { return nil }
         return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: wallpaper,
-                               extended: preferences.extendedCanvas, edges: edgeFill)
+                               extended: preferences.extendedCanvas, edges: edgeFill, effected: effectsPicture)
     }
 
     /// The image background past the crop, as the canvas shows it (nil when transparent).
@@ -827,6 +837,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             hadPendingCrop = pendingCrop != nil
             if currentTool == .crop { setPendingCrop(nil) }
             let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber, scale: scale)
+            g.placementBounds = editorDocument.canvasRect
+            if currentTool == .magnifier { g.placementMap = calloutMap }
             // ⌥-dragging an annotation drags out a copy of it.
             _ = g.mouseDown(p, shift: shift, hit: hit, duplicate: option)
             gesture = g
@@ -849,7 +861,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     canvas.setSpotlights(editorDocument.annotations.map { $0.id == a.id ? a : $0 }, darkness: editorDocument.spotlightDarkness)
                 }
                 canvas.setSelection(AnnotationGeometry.bounds(a, scale: scale))
-                canvas.setHandles(AnnotationEditing.handles(for: a).map(\.1))
+                canvas.setHandles(Self.shownHandles(a))
             case .cropPreview(let r): canvas.setCropOverlay(r.intersection(editorDocument.canvasRect))
             case .none: break
             }
@@ -875,6 +887,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
                 op = .add(a)
             }
+            // A lift raises a card: its detail snaps to the card's edges, as a rectangle would, and the
+            // lifted card keeps the card's own corners.
+            if case .add(var a)? = op, case .magnifier(_, let r, let z, let k?) = a.shape, k.look == .lift {
+                let drawn = k.sourceRect(radius: r, zoom: z)
+                let detail = snaps ? EdgeSnapper.snap(drawn, in: baseImage, radius: snapRadius) : drawn
+                a.shape = MagnifierCallout.shape(detail: detail, zoom: z, lens: k.lens, connector: .none, look: .lift, smooth: k.smooth,
+                                                 canvas: editorDocument.canvasRect, scale: scale, base: baseImage)
+                op = .add(a)
+            }
             // Blurs and highlights show the image's pixels: kept to the image (none past it).
             if case .add(let a)? = op { op = AnnotationGeometry.clampedToImage(a, imageRect: imageBounds).map { .add($0) } }
             if let op { commit(op) } else { keepingImagePlace { canvas.sync(with: editorDocument) }; refreshSelection() }
@@ -890,9 +911,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             } else {
                 suppressRestyle = true
                 currentStyle = a.style
+                // A magnifier's kind lives in its shape: the options show what it is.
+                currentStyle.magnifier = a.style.magnifier.matching(a.shape)
                 suppressRestyle = false
             }
-            optionsBar.configure(tool: tool, style: a.style)
+            optionsBar.configure(tool: tool, style: tool == .highlighter ? a.style : currentStyle)
         }
         refreshSelection()
     }
@@ -903,12 +926,26 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return AnnotationEditing.handles(for: a)
             .map { ($0.0, hypot($0.1.x - p.x, $0.1.y - p.y)) }
             .filter { $0.1 <= tolerance }
-            .min { $0.1 < $1.1 }?.0
+            .min { $0.1 < $1.1 }?.0 ?? calloutDetail(of: a, at: p)
+    }
+
+    /// `.source` when `p` is inside the selected callout's detail (not under its lens): a drag
+    /// there moves what the lens shows.
+    private func calloutDetail(of a: Annotation, at p: CGPoint) -> Handle? {
+        guard case .magnifier(let c, let r, let z, let k?) = a.shape, k.look != .lift,
+              k.sourceRect(radius: r, zoom: z).contains(p),
+              !MagnifierCallout.lensRect(center: c, radius: r, callout: k).contains(p) else { return nil }
+        return .source
+    }
+
+    /// The selection's handle dots: a callout's detail moves by a drag inside it and has none of its own.
+    static func shownHandles(_ a: Annotation) -> [CGPoint] {
+        AnnotationEditing.handles(for: a).filter { $0.0 != .source }.map(\.1)
     }
 
     private func refreshSelection() {
         canvas.setSelection(selected.map { AnnotationGeometry.bounds($0, scale: scale) })
-        canvas.setHandles(selected.map { AnnotationEditing.handles(for: $0).map(\.1) } ?? [])
+        canvas.setHandles(selected.map(Self.shownHandles) ?? [])
         updateOptionsBarVisibility()
     }
 
@@ -919,6 +956,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         // A blur's mode lives in its shape too; switching to a text mode re-detects words.
         if case .conceal(let r, let mode, let regions) = a.shape, mode != currentStyle.conceal {
             b.shape = .conceal(r, mode: currentStyle.conceal, regions: mode.isTextOnly == currentStyle.conceal.isTextOnly ? regions : [])
+        }
+        // So does a magnifier's kind, lens and zoom.
+        if case .magnifier = a.shape {
+            b.shape = Self.restyledMagnifier(a.shape, from: a.style, to: currentStyle, canvas: editorDocument.canvasRect, scale: scale, map: calloutMap,
+                                             base: baseImage)
         }
         commit(.update(old: a, new: b))
     }
@@ -1058,6 +1100,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func hover(_ p: CGPoint) {
         if let sel = selected, handle(of: sel, at: p) == nil,
            AnnotationGeometry.hitTest(sel, p, tolerance: 4 * scale, scale: scale) {
+            canvas.hoverCursor = .openHand
+        } else if let sel = selected, calloutDetail(of: sel, at: p) != nil {
             canvas.hoverCursor = .openHand
         } else if currentTool == .crop, let r = pendingCrop, case let edges = cropEdges(of: r, at: p), !edges.isEmpty {
             canvas.hoverCursor = edges.cursor
@@ -1269,7 +1313,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         // Everything on the canvas is kept, as it shows: past the image and the crop, the new image
         // has the image background (or is transparent). The backdrop and output scale stay settings, not pixels.
         guard let flat = Exporter.rasterize(base: baseImage, document: editorDocument, scale: scale, assets: assets,
-                                            extended: preferences.extendedCanvas, edges: edgeFill) else { return false }
+                                            extended: preferences.extendedCanvas, edges: edgeFill, effected: effectsPicture) else { return false }
         select(nil)
         editorDocument = editorDocument.rasterized()
         concealKeys = [:]
@@ -1379,6 +1423,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 return p != nil
             }()
         case #selector(rasterize(_:)): !editorDocument.annotations.isEmpty
+        case #selector(clearEffects(_:)): !editorDocument.effects.isEmpty
         case #selector(resizeImage(_:)):
             {
                 let k = item.tag == 33 ? 1.0 / 3 : CGFloat(item.tag) / 100

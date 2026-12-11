@@ -284,7 +284,7 @@ extension EditorWindowController {
             }
         }
         return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: wallpaper,
-                               extended: preferences.extendedCanvas, edges: edgeFill)
+                               extended: preferences.extendedCanvas, edges: edgeFill, effected: effectsPicture)
     }
 
     /// Puts the image on the clipboard as Copy does, without closing the editor. The task is

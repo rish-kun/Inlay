@@ -108,6 +108,9 @@ enum CLIAnnotationCodec {
     static let concealNames = ["blur", "blur-text", "pixelate", "pixelate-text", "erase", "erase-text"]
     static let concealCases: [ConcealMode] = [.blur, .blurText, .pixelate, .pixelateText, .erase, .eraseText]
     static let aspectCases = Backdrop.Aspect.allCases
+    static let lensNames = MagnifierCallout.Lens.allCases.map(\.rawValue)
+    static let connectorNames = MagnifierCallout.Connector.allCases.map(\.rawValue)
+    static let lookNames = MagnifierCallout.Look.allCases.map(\.rawValue)
     static let gradientKinds = Backdrop.GradientKind.allCases.map(\.rawValue)
 
     static func name<T: Equatable>(_ value: T, _ cases: [T], _ names: [String]) -> String {
@@ -196,8 +199,12 @@ enum CLIAnnotationCodec {
         case .conceal(let r, let mode, let regions):
             o += [("rect", rect(r)), ("mode", .string(name(mode, concealCases, concealNames))), ("size", size)]
             if mode.isTextOnly { o.append(("words", JSON(regions.count))) }
-        case .magnifier(let c, let radius, let zoom):
+        case .magnifier(let c, let radius, let zoom, nil):
             o += [("at", point(c)), ("radius", num(radius)), ("zoom", num(zoom)), ("color", color), ("size", size)]
+        case .magnifier(let c, let radius, let zoom, let k?):
+            o += [("at", point(c)), ("radius", num(radius)), ("zoom", num(zoom)), ("source", rect(k.sourceRect(radius: radius, zoom: zoom))),
+                  ("shape", .string(k.lens.rawValue)), ("connector", .string(k.connector.rawValue)), ("look", .string(k.look.rawValue)),
+                  ("smooth", .bool(k.smooth)), ("color", color), ("size", size)]
         case .ruler(let f, let t, let label):
             o += [("from", point(f)), ("to", point(t)), ("label", .string(label)), ("color", color)]
         case .freehand(let pts):
@@ -242,7 +249,10 @@ enum CLIAnnotationCodec {
 
     /// The annotation `doc add` makes (not `image`, which needs its picture). Defaults are
     /// `AnnotationStyle.default` (yellow for highlights), so agent runs reproduce.
-    static func make(type: String, _ a: DocArgs, scale: CGFloat, nextCounter: Int) throws(CLIError) -> Annotation {
+    /// `canvas` is where a callout's lens may go when `--at` doesn't say (the document's canvas).
+    /// `image` (the document's) lets a lift keep its card's corners.
+    static func make(type: String, _ a: DocArgs, scale: CGFloat, nextCounter: Int, canvas: CGRect = .null, map: DetailMap? = nil,
+                     image: CGImage? = nil) throws(CLIError) -> Annotation {
         func need<T>(_ v: T?, _ flag: String) throws(CLIError) -> T {
             guard let v else { throw .usage("\(type) needs --\(flag)") }
             return v
@@ -271,8 +281,7 @@ enum CLIAnnotationCodec {
         case "spotlight": shape = .spotlight(try need(a.rect("rect"), "rect"), oval: style.spotlightOval)
         case "blur": shape = .conceal(try need(a.rect("rect"), "rect").integral, mode: style.conceal, regions: [])
         case "magnifier":
-            let zoom = try a.double("zoom").map { CGFloat($0) } ?? style.magnifierZoom
-            shape = .magnifier(center: try need(a.point("at"), "at"), radius: CGFloat(try need(a.double("radius"), "radius")), zoom: zoom)
+            shape = try magnifier(a, style: style, scale: scale, canvas: canvas, map: map, image: image)
         case "ruler":
             let f = try need(a.point("from"), "from"), t = try need(a.point("to"), "to")
             let inPoints = try a.string("units") == "pt"
@@ -322,7 +331,9 @@ enum CLIAnnotationCodec {
             let nm = args.has("mode") ? s.conceal : mode
             out.shape = .conceal(nr, mode: nm, regions: nr == r && nm.isTextOnly == mode.isTextOnly ? regions : [])
             out.style.conceal = nm
-        case .magnifier(let c, let radius, let zoom):
+        case .magnifier(let c, let radius, let zoom, let k) where k != nil || calloutFlags.contains(where: args.has):
+            out.shape = try updatedCallout(center: c, radius: radius, zoom: zoom, callout: k, args, style: s)
+        case .magnifier(let c, let radius, let zoom, _):
             var z = zoom
             if let v = try args.double("zoom") { z = CGFloat(v) } else if args.has("size") { z = s.magnifierZoom }
             out.shape = .magnifier(center: try args.point("at") ?? c, radius: try args.double("radius").map { CGFloat($0) } ?? radius, zoom: z)
@@ -346,6 +357,81 @@ enum CLIAnnotationCodec {
             out.shape = .image(asset: asset, rect: try args.rect("rect") ?? r)
         }
         return out
+    }
+
+    // MARK: Zoom callouts
+
+    /// Flags that make (or keep) a magnifier a callout.
+    static let calloutFlags = ["source", "shape", "connector", "look", "smooth"]
+
+    /// The lens's half-height that just takes in `detail`: a circle around it, or its own height.
+    private static func half(_ detail: CGRect, _ lens: MagnifierCallout.Lens) -> CGFloat {
+        lens == .circle ? hypot(detail.width, detail.height) / 2 : detail.height / 2
+    }
+
+    /// `doc add magnifier`. With `--source`, a callout of that detail: its lens beside it (or at
+    /// `--at`), sized from the zoom, or the zoom from `--radius`. A box found by OCR hugs its
+    /// glyphs, so a lens sized from it gets a little room around them. Without `--source`, the
+    /// in-place loupe as before, or with callout flags, a smooth lens in place.
+    private static func magnifier(_ a: DocArgs, style: AnnotationStyle, scale: CGFloat, canvas: CGRect, map: DetailMap?,
+                                  image: CGImage?) throws(CLIError) -> Shape {
+        let at = try a.point("at"), radius = try a.double("radius").map { CGFloat($0) }
+        let look = try a.choice("look", lookNames, MagnifierCallout.Look.allCases)
+        let lensArg = try a.choice("shape", lensNames, MagnifierCallout.Lens.allCases)
+        let connector = try a.choice("connector", connectorNames, MagnifierCallout.Connector.allCases)
+        let smooth: Bool? = try a.flag("pixel") ? false : try a.bool("smooth")
+        let lift = look == .lift
+        var zoom = try a.double("zoom").map { CGFloat($0) } ?? (lift ? style.liftZoom : style.magnifierZoom)
+        guard let detail = try a.rect("source") else {
+            guard let at else { throw .usage("magnifier needs --at or --source") }
+            guard let radius else { throw .usage("magnifier needs --radius with --at (or --source)") }
+            guard look != nil || lensArg != nil || connector != nil || smooth == true else {
+                return .magnifier(center: at, radius: radius, zoom: zoom)
+            }
+            let k = MagnifierCallout(source: at, lens: lensArg ?? (lift ? .rounded : .circle), smooth: smooth ?? true,
+                                     connector: lift ? .none : connector ?? .lines, look: look ?? .ring)
+            return .magnifier(center: at, radius: radius, zoom: MagnifierCallout.clampZoom(zoom), callout: k)
+        }
+        let lens = lensArg ?? (lift || detail.width >= 2 * detail.height || detail.height >= 2 * detail.width ? .rounded : .circle)
+        let pad = radius == nil && !lift ? min(max(min(detail.width, detail.height) * 0.25, 2), 12 * scale) : 0
+        let box = detail.insetBy(dx: -pad, dy: -pad)
+        if let radius, !a.has("zoom") { zoom = radius / max(half(box, lens), 0.5) }
+        zoom = MagnifierCallout.clampZoom(zoom)
+        let r = radius ?? max(half(box, lens) * zoom, 2)
+        let k = MagnifierCallout(source: CGPoint(x: box.midX, y: box.midY), lens: lens, aspect: box.width / box.height,
+                                 smooth: smooth ?? true, connector: lift ? .none : connector ?? .lines, look: look ?? .ring,
+                                 corner: lift ? image.flatMap { MagnifierCallout.measuredCorner(of: box, in: $0) } : nil)
+        // Without a canvas (no document yet), anywhere around the detail will do.
+        let room = canvas.isNull ? box.insetBy(dx: -box.width * 4 - r * 4, dy: -box.height * 4 - r * 4) : canvas
+        let center = at ?? (lift ? k.source : MagnifierCallout.place(lens: MagnifierCallout.lensRect(center: .zero, radius: r, callout: k).size,
+                                                                    beside: k.sourceRect(radius: r, zoom: zoom), in: room, scale: scale,
+                                                                    map: map))
+        return .magnifier(center: center, radius: r, zoom: zoom, callout: k)
+    }
+
+    /// `doc update` of a callout (or a loupe given callout flags, which becomes one in place).
+    /// A new `--source` keeps the zoom and refits the lens to it, unless `--radius` or the zoom
+    /// says otherwise; a lift stays on its detail.
+    private static func updatedCallout(center c: CGPoint, radius: CGFloat, zoom: CGFloat, callout: MagnifierCallout?, _ args: DocArgs,
+                                       style s: AnnotationStyle) throws(CLIError) -> Shape {
+        var k = callout ?? MagnifierCallout(source: c)
+        if let v = try args.choice("look", lookNames, MagnifierCallout.Look.allCases) { k.look = v }
+        if let v = try args.choice("shape", lensNames, MagnifierCallout.Lens.allCases) {
+            if v != k.lens { k.aspect = 1 }
+            k.lens = v
+        }
+        if let v = try args.choice("connector", connectorNames, MagnifierCallout.Connector.allCases) { k.connector = v }
+        if try args.flag("pixel") { k.smooth = false } else if let v = try args.bool("smooth") { k.smooth = v }
+        if k.look == .lift { k.connector = .none }
+        var z = zoom, r = try args.double("radius").map { CGFloat($0) } ?? radius
+        if let v = try args.double("zoom") { z = CGFloat(v) } else if args.has("size") { z = k.look == .lift ? s.liftZoom : s.magnifierZoom }
+        if let box = try args.rect("source") {
+            k.source = CGPoint(x: box.midX, y: box.midY)
+            if k.lens == .rounded { k.aspect = box.width / box.height }
+            if !args.has("radius") { r = max(half(box, k.lens) * z, 2) } else if !args.has("zoom"), !args.has("size") { z = r / max(half(box, k.lens), 0.5) }
+        }
+        let center = try args.point("at") ?? (k.look == .lift ? k.source : c)
+        return .magnifier(center: center, radius: r, zoom: MagnifierCallout.clampZoom(z), callout: k)
     }
 
     // MARK: Backdrop
@@ -374,6 +460,7 @@ enum CLIAnnotationCodec {
         o += [("padding", num(b.padding)), ("shadow", num(b.shadow)), ("inset", num(b.inset)), ("radius", num(b.outerRadius)),
               ("inner_radius", num(b.innerRadius)), ("aspect", .string(name(b.aspect, aspectCases, Commands.backdropAspects))),
               ("balance", .bool(b.autoBalance))]
+        if let d = b.device { o += [("device", .string(d.kind.rawValue)), ("finish", .string(d.finish == .black ? "dark" : "light"))] }
         return .object(o)
     }
 
@@ -413,6 +500,14 @@ enum CLIAnnotationCodec {
         if let v = clamp(try a.double("inner-radius"), 40) { b.innerRadius = v }
         if let v = try a.choice("aspect", Commands.backdropAspects, aspectCases) { b.aspect = v }
         if let v = try a.bool("balance") { b.autoBalance = v }
+        if let name = try a.string("device") {
+            b.device = DeviceFrame.Kind(rawValue: name).map { DeviceFrame($0, finish: b.device?.finish ?? .silver) }
+        }
+        if let f = try a.string("finish") {
+            guard var d = b.device else { throw .usage("--finish needs a device", hint: "inlay doc backdrop DOC --device phone --finish \(f)") }
+            d.finish = f == "dark" ? .black : .silver
+            b.device = d
+        }
         return b
     }
 }

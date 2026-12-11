@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Imaging
 
 /// Shottr's Backdrop: the screenshot framed on a background with padding, shadow and
 /// rounded corners. Sizes are in points (scaled by the capture's pixels per point).
@@ -73,9 +74,12 @@ public struct Backdrop: Codable, Hashable, Sendable {
     /// plain margin on one side than the other gets that much more padding on the other side
     /// (see `Balance`).
     public var autoBalance: Bool
+    /// The screenshot shown on a device (laptop, phone…) on the fill, or nil for none. The device
+    /// replaces the screenshot's own corners and shadow; padding, aspect and the outer corners still apply.
+    public var device: DeviceFrame?
 
     public init(fill: Fill, padding: CGFloat = 48, shadow: Double = 0.5, inset: CGFloat = 0, outerRadius: CGFloat = 0,
-                innerRadius: CGFloat = 10, aspect: Aspect = .free, autoBalance: Bool = false) {
+                innerRadius: CGFloat = 10, aspect: Aspect = .free, autoBalance: Bool = false, device: DeviceFrame? = nil) {
         self.fill = fill
         self.padding = padding
         self.shadow = shadow
@@ -84,11 +88,12 @@ public struct Backdrop: Codable, Hashable, Sendable {
         self.innerRadius = innerRadius
         self.aspect = aspect
         self.autoBalance = autoBalance
+        self.device = device
     }
 
-    private enum CodingKeys: String, CodingKey { case fill, padding, shadow, inset, outerRadius, innerRadius, aspect, autoBalance }
+    private enum CodingKeys: String, CodingKey { case fill, padding, shadow, inset, outerRadius, innerRadius, aspect, autoBalance, device }
 
-    /// Backdrops kept before Auto-balance existed decode with it off.
+    /// Backdrops kept before Auto-balance existed decode with it off, and before devices with none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fill = try c.decode(Fill.self, forKey: .fill)
@@ -99,6 +104,7 @@ public struct Backdrop: Codable, Hashable, Sendable {
         innerRadius = try c.decode(CGFloat.self, forKey: .innerRadius)
         aspect = try c.decode(Aspect.self, forKey: .aspect)
         autoBalance = try c.decodeIfPresent(Bool.self, forKey: .autoBalance) ?? false
+        device = try c.decodeIfPresent(DeviceFrame.self, forKey: .device)
     }
 
     /// How much plain margin the screenshot has on each side (image pixels): the rows and columns

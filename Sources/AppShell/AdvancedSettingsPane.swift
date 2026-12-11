@@ -31,6 +31,10 @@ final class AdvancedSettingsPane: NSView {
                                   style: .small)
     /// Off by default: the menu-bar icon's dot is the only sign while a command runs.
     let notifyOnCommandLineCapture = SLCheckbox(title: "Notify when the command line captures")
+    /// On by default: the app installs the agent skill for the agents it finds, and refreshes it.
+    let keepAgentSkill = SLCheckbox(title: "Keep the agent skill installed")
+    /// Which agents have it, as the PATH line says where the link is.
+    let agentSkillNote = SLLabel("", style: .small)
     let installCLI = SLButton(title: "Install Command-Line Tool")
     let uninstallCLI = SLButton(title: "Uninstall")
     let cliStatus = SLLabel("", style: .small)
@@ -38,6 +42,7 @@ final class AdvancedSettingsPane: NSView {
     let pathLine = SLLabel("", style: .small)
     let copyPathLine = SLButton(title: "Copy Line")
     private let cliInstaller: CLIInstaller
+    private let skillInstaller: SkillInstaller
     /// The login shell's PATH, once read (nil until then, or if it can't be).
     private(set) var loginPath: String?
     /// Run once, the first time Settings is the key window (never in tests, whose windows aren't key).
@@ -50,11 +55,17 @@ final class AdvancedSettingsPane: NSView {
                             "cs-CZ", "da-DK", "nl-NL", "no-NO", "nn-NO", "nb-NO", "ms-MY", "pl-PL", "ro-RO", "sv-SE"]
 
     /// `readLoginPath` nil skips reading the login shell's PATH (tests set it with `applyLoginPath`).
+    /// The skill installer defaults to the same bundle and home folder as `cliInstaller`, so a test's
+    /// temporary home is never mixed with the real one.
     init(settings: Settings, clearHistory: @escaping () -> Void = {}, cliInstaller: CLIInstaller = CLIInstaller(),
+         skillInstaller: SkillInstaller? = nil,
          readLoginPath: (@Sendable () async -> String?)? = { await CLIInstaller.loginShellPath() }) {
         self.settings = settings
         clearCaptureHistory = clearHistory
         self.cliInstaller = cliInstaller
+        let contents = cliInstaller.helper.deletingLastPathComponent().deletingLastPathComponent()
+        self.skillInstaller = skillInstaller
+            ?? SkillInstaller(resources: contents.appendingPathComponent("Resources", isDirectory: true), home: cliInstaller.home)
         let names = ["Automatic"] + Self.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
         ocrLanguage = SLDropdown(options: names)
         super.init(frame: .zero)
@@ -105,6 +116,11 @@ final class AdvancedSettingsPane: NSView {
         }
         allowCommandLine.onChange = { s.allowCommandLine = $0 }
         notifyOnCommandLineCapture.onChange = { s.notifyOnCommandLineCapture = $0 }
+        // The app delegate installs it when this turns on; off, nothing installed is removed.
+        keepAgentSkill.onChange = { [weak self] on in
+            s.keepAgentSkill = on
+            self?.refreshCommandLine()
+        }
         installCLI.onPress = { [weak self] in self?.installCommandLineTool() }
         uninstallCLI.onPress = { [weak self] in self?.uninstallCommandLineTool() }
         copyPathLine.onPress = { [weak self] in
@@ -139,6 +155,8 @@ final class AdvancedSettingsPane: NSView {
             return
         }
         settings.allowCommandLine = true
+        // The skill comes with the tool: two small files, for the agents that are set up.
+        if settings.keepAgentSkill { skillInstaller.refresh() }
         refreshCommandLine()
         Toast.show("Command-line tool installed")
     }
@@ -159,6 +177,8 @@ final class AdvancedSettingsPane: NSView {
     func refreshCommandLine(error: String? = nil) {
         allowCommandLine.isOn = settings.allowCommandLine
         notifyOnCommandLineCapture.isOn = settings.notifyOnCommandLineCapture
+        keepAgentSkill.isOn = settings.keepAgentSkill
+        agentSkillNote.text = agentSkillStatus
         let home = cliInstaller.home
         func short(_ url: URL) -> String { CLIInstaller.abbreviate(url.path, home: home) }
         var status: String
@@ -200,6 +220,14 @@ final class AdvancedSettingsPane: NSView {
     }
 
     private var showsPathHint = false
+
+    private var agentSkillStatus: String {
+        guard skillInstaller.hasSkill else { return "This copy of Inlay has no agent skill." }
+        guard settings.keepAgentSkill else { return "Off: agents' skill folders are left as they are." }
+        let agents = skillInstaller.setUpAgents
+        if agents.isEmpty { return "Installs itself once Claude Code or Codex is set up." }
+        return "Installed for \(SkillInstaller.names(agents))."
+    }
 
     /// The hint rows take no room while hidden. (The grid sets its views' `isHidden` from their
     /// rows', so both are set here, after the grid exists.)
@@ -253,7 +281,7 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
-        for note in [historyNote, extendedNote, commandLineNote, cliStatus, pathLine] {
+        for note in [historyNote, extendedNote, commandLineNote, agentSkillNote, cliStatus, pathLine] {
             note.color = SLTheme.info
             note.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
         }
@@ -283,6 +311,8 @@ final class AdvancedSettingsPane: NSView {
             [label("Command line"), allowCommandLine],
             [NSGridCell.emptyContentView, commandLineNote],
             [NSGridCell.emptyContentView, notifyOnCommandLineCapture],
+            [NSGridCell.emptyContentView, keepAgentSkill],
+            [NSGridCell.emptyContentView, agentSkillNote],
             [NSGridCell.emptyContentView, cliButtons],
             [NSGridCell.emptyContentView, cliStatus],
             [NSGridCell.emptyContentView, pathLine],

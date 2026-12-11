@@ -25,7 +25,14 @@ public enum AnnotationGeometry {
             let p = CGPath(ellipseIn: r, transform: nil)
             return a.style.fill == .handDrawn ? HandDrawn.doublePass(p, seed: HandDrawn.seed(a.id), amplitude: sketchAmplitude(w)) : p
         case .freehand(let pts): return smoothPath(pts)
-        case .magnifier(let c, let r, _): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        case .magnifier(let c, let r, let z, let k?):
+            // The lens's ring and the detail's outline (what selects it is the lens: see `fillPath`).
+            let l = k.layout(center: c, radius: r, zoom: z, scale: scale)
+            let p = CGMutablePath()
+            p.addPath(l.lensPath)
+            p.addPath(l.sourcePath)
+            return p
+        case .magnifier(let c, let r, _, nil): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
         case .ruler(let from, let to, _):
             // The line plus a perpendicular tick at each end.
             let p = CGMutablePath()
@@ -53,7 +60,8 @@ public enum AnnotationGeometry {
             }
             return heads
         case .highlight(let r), .image(_, let r), .conceal(let r, _, _): return CGPath(rect: r, transform: nil)
-        case .magnifier(let c, let r, _): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        case .magnifier(let c, let r, let z, let k?): return k.layout(center: c, radius: r, zoom: z, scale: scale).lensPath
+        case .magnifier(let c, let r, _, nil): return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
         case .counter(let c, _):
             let r = a.style.counterRadius * scale
             return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil)
@@ -164,6 +172,7 @@ public enum AnnotationGeometry {
             return r.insetBy(dx: -textPadding(a.style.text, fontSize: fs), dy: -textPadding(a.style.text, fontSize: fs))
         }
         if case .spotlight(let box, _) = a.shape { return box }
+        if case .magnifier(let c, let r, let z, let k?) = a.shape { return k.layout(center: c, radius: r, zoom: z, scale: scale).bounds }
         if case .ruler = a.shape, let line = strokePath(a, scale: scale) {
             return line.boundingBoxOfPath.insetBy(dx: -2 * scale, dy: -2 * scale).union(rulerLabelRect(a, scale: scale))
         }
@@ -176,10 +185,14 @@ public enum AnnotationGeometry {
 
     /// What the annotation adds to the canvas (see `EditorDocument.canvasRect`): everything it
     /// paints, except that a blur, erase, highlight or magnifier shows the image's pixels and has
-    /// nothing to show past the image (`imageRect`), and a spotlight only dims the image.
+    /// nothing to show past the image (`imageRect`), and a spotlight only dims the image. A
+    /// callout's lens is a picture of its own, so it may hang past the image like any shape.
     public static func extent(_ a: Annotation, scale: CGFloat, imageRect: CGRect) -> CGRect {
         switch a.shape {
         case .spotlight: .null
+        // The lens and its ring may hang past the image; its detail's outline, which marks pixels, may not.
+        case .magnifier(let c, let r, let z, let k?):
+            { l in l.lens.insetBy(dx: -l.border, dy: -l.border).union(l.bounds.intersection(imageRect)) }(k.layout(center: c, radius: r, zoom: z, scale: scale))
         case .conceal, .highlight, .magnifier: bounds(a, scale: scale).intersection(imageRect)
         default: bounds(a, scale: scale)
         }
@@ -207,6 +220,8 @@ public enum AnnotationGeometry {
             return outline.copy(strokingWithWidth: 2 * t + 2 * scale, lineCap: .round, lineJoin: .round, miterLimit: 10).contains(p)
         }
         if let f = fillPath(a, scale: scale), f.contains(p) { return true }
+        // A callout is picked up by its lens only: drawing over the detail it marks still works.
+        if case .magnifier(_, _, _, _?) = a.shape { return false }
         guard let s = strokePath(a, scale: scale) else { return false }
         let hit = s.copy(strokingWithWidth: a.style.strokeWidth * scale + 2 * t, lineCap: .round, lineJoin: .round, miterLimit: 10)
         return hit.contains(p)

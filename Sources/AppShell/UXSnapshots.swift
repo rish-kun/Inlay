@@ -70,7 +70,7 @@ extension AppDelegate {
                          ("extended", 1686, 970), ("light-extended", 1686, 970), ("extended-backdrop", 1686, 970),
                          ("small-arrow", 320, 180), ("small-blur", 320, 180), ("wide-arrow", 2800, 260), ("wide-blur", 2800, 260),
                          ("backdrop-short", 1686, 970), ("blur-more", 1686, 970), ("light-blur-more", 1686, 970), ("select-still", 1686, 970),
-                         ("strip-arrow", 1686, 100)] + Self.round13a + Self.round14f + Self.round15
+                         ("strip-arrow", 1686, 100)] + Self.round13a + Self.round14f + Self.round15 + Self.round16Callouts
             let tools: [String: Tool] = ["optionsbar": .arrow, "overflowtool": .counter, "backdrop": .backdrop, "backdrop-minimum": .backdrop,
                                          "backdrop-small": .backdrop, "arrow-minimum": .arrow, "ruler-minimum": .ruler, "zoomed": .arrow,
                                          "dark-backdrop": .backdrop, "blur": .blur, "blur-minimum": .blur,
@@ -87,9 +87,29 @@ extension AppDelegate {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }
+            // `make uxshots ONLY=layout`: just the layout window's, the Combine… pill and the sample collage.
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "layout" }) ?? false {
+                await snapLayouts(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=effects`: just the Effects tool's and the effects gallery.
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "effects" }) ?? false {
+                await snapEffects(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=devices`: just the device frames' (the Backdrop's device, and the scenes).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "devices" }) ?? false {
+                await snapDevices(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             // `make uxshots ONLY=editor15`: just round 15's editor shots.
             let onlyEditor15 = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "editor15" } ?? false
-            for (name, w, h) in onlyToasts ? [] : onlyEditor15 ? Self.round15 : cases + extra {
+            // `make uxshots ONLY=callouts`: just the zoom callouts' editor shots.
+            let onlyCallouts = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "callouts" } ?? false
+            for (name, w, h) in onlyToasts ? [] : onlyEditor15 ? Self.round15 : onlyCallouts ? Self.round16Callouts : cases + extra {
                 let img = Self.round14fImage(name, w, h) ?? Self.mockUI(width: w, height: h)
                 let editor = coordinator!.openEditor(img, scale: scale)
                 if name.hasPrefix("dark-") { editor.window?.appearance = NSAppearance(named: .darkAqua) }
@@ -133,6 +153,7 @@ extension AppDelegate {
                 if Self.round13a.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound13a(name, editor) }
                 if Self.round14f.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound14f(name, editor) }
                 if Self.round15.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound15(name, editor, write: write) }
+                if Self.round16Callouts.contains(where: { $0.0 == name }) { extraNote += await Self.snapRound16Callouts(name, editor) }
                 if name == "folded" { editor.foldOptionsForSelfTest(true) }
                 if name.hasPrefix("annotated") { Self.annotate(editor, effects: name == "annotated-effects") }
                 if name.hasSuffix("extended") || name == "extended-backdrop" {
@@ -187,7 +208,7 @@ extension AppDelegate {
                     // The annotated exports too, at native pixels: what Copy and Save hand out.
                     if name.hasPrefix("annotated") || ["removed", "pasted", "rotated", "extended", "extended-backdrop"].contains(name)
                         || Self.round13aExports.contains(name) || Self.round14f.contains(where: { $0.0 == name })
-                        || Self.round15Exports.contains(name),
+                        || Self.round15Exports.contains(name) || Self.round16CalloutExports.contains(name),
                        let out = editor.exportImage() {
                         note("  export-\(name).png \(out.width)x\(out.height)px alpha=\(out.alphaInfo.rawValue)")
                         write(out, "export-\(name).png")
@@ -231,7 +252,7 @@ extension AppDelegate {
                 }
                 try? await Task.sleep(for: .milliseconds(200))
             }
-            if onlyEditor15 {
+            if onlyEditor15 || onlyCallouts {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }

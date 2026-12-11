@@ -102,6 +102,99 @@ inlay doc export d1 --out ./final.png
   `doc rotate`. Colours: `#RRGGBB` or `red teal blue navy cream purple yellow pink`; `--size 0..7`.
   A flag a type doesn't take is a `usage` error.
 
+## Effects
+
+Whole-picture effects on the screenshot, under the annotations (which stay sharp) and before the
+backdrop: `motion-blur`, `grain`, `dither`, `halftone`, `chromatic-aberration`, `vignette`. A
+document holds one of each type, applied in the order added, so you name an effect by its type:
+the first `doc effect` call adds it with that type's defaults, later calls change only the flags
+given. Each call is one undo step; the user can adjust them in the editor (Image ▸ Effects).
+
+```sh
+inlay doc effect d1 motion-blur --amount 20 --angle 30   # pt of travel; degrees, counterclockwise
+inlay doc effect d1 grain --amount 35 --size 1.5         # %; grain size in pt
+inlay doc effect d1 dither --palette gray --size 2       # mono | gray | color | retro; --method floyd-steinberg
+inlay doc effect d1 grain --no-enabled                   # keep it, but don't draw it
+inlay doc effect d1 grain --index 0                      # move it first in the stack
+inlay doc effect d1 vignette --remove                    # or: inlay doc effect d1 --clear
+inlay doc effects d1                                     # the stack (also in doc info)
+```
+
+Ranges differ by type (`inlay describe doc effect`); a value outside one is a `usage` error that
+names the range. Check the result with `doc preview` before exporting.
+
+## Zoom callouts
+
+"Magnify the due date": a lens beside the detail shows it enlarged, smooth, with a ring, a soft
+shadow and thin lines back to it. Find the detail's box with OCR, then give it as `--source`:
+
+```sh
+inlay ocr --doc d1                                        # find the line, e.g. "Due Dec 12" box [812,402,96,22]
+inlay doc add d1 magnifier --source 812,402,96,22 --zoom 2.5   # lens placed beside it, on the canvas
+inlay doc add d1 magnifier --source 812,402,96,22 --at 1100,300 --radius 70   # put it there; zoom fits
+inlay doc add d1 magnifier --source 40,300,360,120 --look lift # raise a card in place, ~1.15×
+inlay doc update d1 a5 --look glass --connector cone          # also --shape circle|rounded, --pixel
+```
+
+- Without `--at` the lens goes beside the detail where the screenshot is emptiest, inside the canvas
+  and off the detail. The lens takes a little room around an OCR box; a wide or tall box gets a
+  rounded lens (`--shape` to choose).
+- `--look ring` (default) borders it in `--color`; `glass` is a clear glass loupe; `lift` lifts the
+  detail itself a little bigger on a deep shadow, with no connector (zoom 1–1.5 suits it).
+- `--connector none|lines|cone`; `--pixel` shows pixels as squares. A plain `--at X,Y --radius R`
+  magnifier is still the in-place pixel loupe.
+- The result's `source` is the area the lens shows. Read the `doc preview` before exporting.
+
+## Layouts
+
+"Make a collage of my tweets": capture each one, then lay the documents out into one new document
+(hidden, like the others) and export it. Inputs are documents (as `doc export` gives them, edits in)
+and image files; documents come first, in the order given, then files.
+
+```sh
+inlay windows list                                         # find the posts' windows (or use capture area)
+inlay capture window --window-id 4127                      # → d1; repeat for each post → d2, d3, …
+inlay layout --doc d1,d2,d3,d4,d5 --kind masonry --columns 3 --gap 24 --padding 64 \
+  --radius 16 --shadow 0.35 --background monterey          # → d6, with each tile's rect
+inlay doc preview d6 --out ./check.png                     # look before exporting
+inlay doc export d6 --out ./collage.png                    # or: add --out to the layout call
+```
+
+- `--kind`: `grid` (uniform cells, `--align top|center|bottom`), `masonry` (columns, shapes kept;
+  best for posts and cards), `row` (equal heights), `column` (equal widths), `stack` (overlapping
+  cards; `--rotation` turns the backmost, `--gap` is each card's step back).
+- `--background transparent` (default), a backdrop preset (`sonoma`, `monterey`, `white`, …; not
+  `desktop`), `#RRGGBB`, or `#RRGGBB,#RRGGBB` for a gradient. `--aspect 16:9` pads to a ratio;
+  `--max-width 1600` (points) shrinks the tiles to fit.
+- Output is at the inputs' largest scale (Retina stays sharp; a 144 dpi file counts as 2x), capped
+  at 100 MP. `tiles[].rect` is each input's place in the new document's pixels, in input order:
+  aim annotations at it (`doc add d6 text --at …`). `doc backdrop` works on the result too, but
+  give it `--shadow 0` over a transparent layout (its shadow follows the whole rectangle).
+
+## Device shots
+
+"Show it on my MacBook and iPhone": `inlay mockup` puts screenshots on drawn devices (laptop, phone,
+tablet, display, browser window) in one new hidden document, at their real relative sizes.
+
+```sh
+inlay capture window --app Ellie                         # the Mac screenshot → d1
+inlay capture window --app "iPhone Mirroring" --no-shadow # the phone screen → d2 (or use a screenshot file)
+inlay mockup --doc d1 --doc d2 --out ./devices.png       # auto: laptop + phone in front of its corner
+```
+
+- Inputs: `--doc` ids (their crop goes on the screen; their annotations draw over the device, so a
+  callout past the crop breaks out) and `--file` images (an iPhone screenshot from AirDrop/Photos).
+  Docs come first, then files. `--device` defaults to auto: tall → phone, 3:4 → tablet, wide → laptop.
+- `--preset`: `laptop-phone`, `tablet-phone`, `laptop-tablet-phone`, `side-by-side`, `staircase`
+  (phones stepping down), `rise` (large, cropped by the bottom edge), `single`; auto picks one.
+- Per-image flags take one value for all or one per image: `--finish light|dark`,
+  `--tilt -8,6` (degrees), `--perspective left|right|back`, `--scale 1.2`, `--offset "0,0 0.1,-0.05"`,
+  `--fit fill|fit`. Canvas: `--background sky|#RRGGBB|#A,#B|transparent` or `--background-image PATH`,
+  `--aspect 4:5`, `--padding 8` (%), `--shadow`, `--width`.
+- `devices[].screen` / `screen_corners` are each screen's place in the new document's pixels.
+- One screenshot on a device in its own editor (undoable, editable): `inlay doc backdrop d1 --device
+  phone --finish dark` (`--device none` removes it). The crop sits 1:1 on the screen.
+
 ## Errors
 
 Read `error.code` and `error.hint` (often the next command to run).

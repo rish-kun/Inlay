@@ -15,6 +15,8 @@ public struct EditorDocument: Sendable {
     /// The exported image is the crop scaled by this (resize presets).
     public private(set) var outputScale: CGFloat = 1
     public private(set) var backdrop: Backdrop?
+    /// The effects stack over the screenshot's pixels, applied in order (`ImageEffect`).
+    public private(set) var effects: [ImageEffect] = []
     /// The screenshot's plain margins, for a backdrop's Auto-balance: measured from the pixels by
     /// the editor (the document has none), not part of the undo history.
     public private(set) var backdropBalance = Backdrop.Balance.zero
@@ -81,6 +83,7 @@ public struct EditorDocument: Sendable {
         case .spotlightDarkness(let old, _): spotlightDarkness = old
         case .resize(let old, _): outputScale = old
         case .backdrop(let old, _): backdrop = old
+        case .effects(let old, _): effects = old
         case .rotate(let clockwise): rotate(clockwise: !clockwise)
         case .reorder(let id, let from, _): move(id, to: from)
         }
@@ -110,7 +113,8 @@ public struct EditorDocument: Sendable {
     }
 
     public var backdropLayout: BackdropLayout? {
-        backdrop.map { BackdropRenderer.layout(contentSize: canvasRect.size, backdrop: $0, scale: scale, balance: backdropBalance) }
+        backdrop.map { BackdropRenderer.layout(contentSize: canvasRect.size, backdrop: $0, scale: scale, balance: backdropBalance,
+                                               screen: shownRect.offsetBy(dx: -canvasRect.minX, dy: -canvasRect.minY)) }
     }
 
     /// Sets the plain margins Auto-balance evens out (`backdropBalance`).
@@ -173,7 +177,8 @@ public struct EditorDocument: Sendable {
 
     /// The document after Rasterize: the caller bakes the image and annotations within
     /// `rasterizeRect` into a new base image of that size, so the annotations and the undo history
-    /// go; the output (now a crop of the new image), output scale and backdrop stay.
+    /// go; the output (now a crop of the new image), output scale and backdrop stay. The effects go
+    /// too: the new image has them baked in.
     public func rasterized() -> EditorDocument {
         let rect = rasterizeRect
         var d = EditorDocument(imageSize: rect.size, scale: scale)
@@ -227,6 +232,9 @@ public struct EditorDocument: Sendable {
         case .backdrop(_, let new):
             backdrop = new
             return Entry(op: op, index: nil)
+        case .effects(_, let new):
+            effects = new
+            return Entry(op: op, index: nil)
         case .rotate(let clockwise):
             rotate(clockwise: clockwise)
             return Entry(op: op, index: nil)
@@ -250,6 +258,7 @@ public struct EditorDocument: Sendable {
         annotations = annotations.map { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size, scale: scale) }
         cropRect = AnnotationEditing.rotated(cropRect, clockwise: clockwise, imageSize: size)
         clips = clips.mapValues { AnnotationEditing.rotated($0, clockwise: clockwise, imageSize: size) }
+        effects = effects.map { $0.rotated(clockwise: clockwise) }
         imageSize = CGSize(width: size.height, height: size.width)
     }
 
@@ -272,12 +281,15 @@ extension EditorDocument {
         public var clipped: Set<UUID>?
         /// What the crop cut, each with the crop that cut it.
         public var clips: [UUID: CGRect]?
+        /// The effects stack; absent before effects existed, and when there are none.
+        public var effects: [ImageEffect]?
     }
 
     public var snapshot: Snapshot {
         let kept = clips.filter { id, _ in annotations.contains { $0.id == id } }
         return Snapshot(imageSize: imageSize, scale: scale, annotations: annotations, cropRect: cropRect, spotlightDarkness: spotlightDarkness,
-                        outputScale: outputScale, backdrop: backdrop, clipped: nil, clips: kept.isEmpty ? nil : kept)
+                        outputScale: outputScale, backdrop: backdrop, clipped: nil, clips: kept.isEmpty ? nil : kept,
+                        effects: effects.isEmpty ? nil : effects)
     }
 
     /// A document as `snapshot` left it, with no undo history.
@@ -288,6 +300,7 @@ extension EditorDocument {
         spotlightDarkness = s.spotlightDarkness
         outputScale = s.outputScale
         backdrop = s.backdrop
+        effects = s.effects ?? []
         clips = s.clips ?? Dictionary((s.clipped ?? []).map { ($0, s.cropRect.integral) }, uniquingKeysWith: { a, _ in a })
         refreshCanvas()
     }

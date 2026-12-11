@@ -90,6 +90,22 @@ final class AnnotationLayer {
             }
             return
         }
+        if case .magnifier(_, _, _, let k?) = a.shape, let context {
+            // A callout is a picture of its own (its lens reads only the base image), drawn whole by
+            // the shared renderer: past the image's edge too, shadow and all, as export draws it.
+            stroke.path = nil
+            fill.path = nil
+            let layer = patchLayer ?? makePatchLayer()
+            layer.magnificationFilter = k.smooth ? .linear : .nearest
+            if let image = AnnotationRenderer.calloutImage(a, context: context, scale: scale) {
+                layer.contents = image.image
+                layer.frame = image.rect
+                layer.isHidden = false
+            } else {
+                layer.isHidden = true
+            }
+            return
+        }
         if a.shape.usesPatch, let context {
             stroke.path = nil
             fill.path = nil
@@ -182,7 +198,8 @@ extension Shape {
     /// Effects that depend on the pixels under them, shown as a pre-composited patch.
     var usesPatch: Bool {
         switch self {
-        case .highlight, .magnifier: true
+        case .highlight: true
+        case .magnifier(_, _, _, let callout): callout == nil
         default: false
         }
     }

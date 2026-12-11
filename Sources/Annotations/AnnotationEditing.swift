@@ -9,12 +9,27 @@ public enum Handle: Hashable, Sendable {
     case start
     case end
     case control
+    /// A callout's detail: dragging inside it moves just the detail (it has no dot of its own).
+    case source
+    /// A corner of a callout's detail (numbered as box corners): resizing it sets the zoom.
+    case sourceCorner(Int)
 }
 
 /// Pure editing of annotation geometry: handles, reshaping and moving. Points are image pixels.
 public enum AnnotationEditing {
     /// The handles a selected annotation shows, with their positions.
     public static func handles(for a: Annotation) -> [(Handle, CGPoint)] {
+        if case .magnifier(_, let r, let z, let k?) = a.shape, let box = a.shape.box {
+            // The lens resizes like a box; the detail has a dot at each corner (a circle's on its
+            // rim) and moves by a drag inside it.
+            let s = k.sourceRect(radius: r, zoom: z)
+            let corners: [CGPoint] = k.lens == .circle
+                ? [(-1, -1), (1, -1), (1, 1), (-1, 1)].map { CGPoint(x: s.midX + $0.0 * s.width / 2 / 2.squareRoot(), y: s.midY + $0.1 * s.height / 2 / 2.squareRoot()) }
+                : [CGPoint(x: s.minX, y: s.minY), CGPoint(x: s.maxX, y: s.minY), CGPoint(x: s.maxX, y: s.maxY), CGPoint(x: s.minX, y: s.maxY)]
+            // A lift sits on its detail, so the lens's own handles are the only ones it needs.
+            guard k.look != .lift else { return boxHandles(box) }
+            return boxHandles(box) + corners.enumerated().map { (.sourceCorner($0.offset), $0.element) } + [(.source, k.source)]
+        }
         if let box = a.shape.box { return boxHandles(box) }
         switch a.shape {
         case .line(let from, let to):
@@ -36,6 +51,24 @@ public enum AnnotationEditing {
         var out = a
         if let box = a.shape.box {
             switch a.shape {
+            case .magnifier(let c, let r, let z, let k?):
+                switch handle {
+                case .source:
+                    var moved = k
+                    moved.source = p
+                    out.shape = .magnifier(center: c, radius: r, zoom: z, callout: moved)
+                case .sourceCorner:
+                    // The detail grows or shrinks about its centre; the lens keeps its size, so the zoom follows.
+                    let dx = abs(p.x - k.source.x), dy = abs(p.y - k.source.y)
+                    let half = k.lens == .circle ? hypot(dx, dy) : max(dy, dx / k.lensAspect)
+                    let zoom = MagnifierCallout.clampZoom(r / max(half, 0.5))
+                    out.shape = .magnifier(center: c, radius: r, zoom: zoom, callout: k)
+                    out.style.sizeStep = AnnotationStyle.step(nearestZoom: zoom, lift: k.look == .lift)
+                default:
+                    // A circle stays round; a rounded lens keeps its proportions unless Shift frees them.
+                    let aspect = k.lens == .circle || constrain || box.height == 0 ? nil : box.width / box.height
+                    out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: k.lens == .circle, aspect: aspect))
+                }
             case .magnifier:
                 out.shape = a.shape.withBox(reshapedBox(box, handle: handle, to: p, square: true))
             case .image:
@@ -81,12 +114,23 @@ public enum AnnotationEditing {
         case .conceal(let r, let mode, _):
             // Text regions belong to the pixels under the old rect; they're re-detected.
             out.shape = .conceal(r.offsetBy(dx: dx, dy: dy), mode: mode, regions: [])
-        case .magnifier(let c, let r, let z): out.shape = .magnifier(center: m(c), radius: r, zoom: z)
+        case .magnifier(let c, let r, let z, var k):
+            if let source = k?.source { k?.source = m(source) }
+            out.shape = .magnifier(center: m(c), radius: r, zoom: z, callout: k)
         case .freehand(let pts): out.shape = .freehand(pts.map(m))
         case .text(let o, let s): out.shape = .text(origin: m(o), string: s)
         case .counter(let c, let n): out.shape = .counter(center: m(c), number: n)
         case .ruler(let f, let t, let label): out.shape = .ruler(from: m(f), to: m(t), label: label)
         }
+        return out
+    }
+
+    /// `a` dragged by (dx, dy): a callout's lens moves and its detail stays where it is; anything
+    /// else moves whole.
+    public static func dragged(_ a: Annotation, dx: CGFloat, dy: CGFloat) -> Annotation {
+        guard case .magnifier(let c, let r, let z, let k?) = a.shape, k.look != .lift else { return moved(a, dx: dx, dy: dy) }
+        var out = a
+        out.shape = .magnifier(center: CGPoint(x: c.x + dx, y: c.y + dy), radius: r, zoom: z, callout: k)
         return out
     }
 
@@ -103,7 +147,15 @@ public enum AnnotationEditing {
         case .freehand(let pts): out.shape = .freehand(pts.map(p))
         case .counter(let c, let n): out.shape = .counter(center: p(c), number: n)
         case .ruler(let f, let t, let label): out.shape = .ruler(from: p(f), to: p(t), label: label)
-        case .magnifier(let c, let radius, let zoom): out.shape = .magnifier(center: p(c), radius: radius, zoom: zoom)
+        case .magnifier(let c, let radius, let zoom, var k):
+            // A rounded lens turns on its side: its width becomes its height.
+            var newRadius = radius
+            if var turned = k {
+                turned.source = p(turned.source)
+                if turned.lens == .rounded { newRadius = radius * turned.lensAspect; turned.aspect = 1 / turned.lensAspect }
+                k = turned
+            }
+            out.shape = .magnifier(center: p(c), radius: newRadius, zoom: zoom, callout: k)
         case .conceal(let box, let mode, let regions): out.shape = .conceal(r(box), mode: mode, regions: regions.map(r))
         case .rect, .oval, .highlight, .spotlight, .image: out.shape = a.shape.withBox(r(a.shape.box!))
         case .text(let origin, let string):

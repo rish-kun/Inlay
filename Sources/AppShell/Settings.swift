@@ -51,6 +51,8 @@ public final class Settings {
         get { bool("notifyOnCommandLineCapture", false) }
         set { set(newValue, "notifyOnCommandLineCapture") }
     }
+    /// The app installs and refreshes the agent skill for Claude Code and Codex (`SkillInstaller`).
+    public var keepAgentSkill: Bool { get { bool("keepAgentSkill", true) } set { set(newValue, "keepAgentSkill") } }
 
     public var areaPresentation: AreaPresentation { get { raw("areaPresentation", .thumbnail) } set { set(newValue.rawValue, "areaPresentation") } }
     public var thumbnailHide: ThumbnailHide { get { raw("thumbnailHide", .auto) } set { set(newValue.rawValue, "thumbnailHide") } }

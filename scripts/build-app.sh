@@ -33,6 +33,9 @@ mkdir -p "$APP/Contents/Helpers"
 cp -X "$BIN/InlayCLI" "$APP/Contents/Helpers/inlay"
 # The agent skill file; `inlay describe --skill` prints it.
 install -m 0644 docs/agents/inlay-skill.md "$APP/Contents/Resources/inlay-skill.md"
+# The short skill (SKILL.md) that the app and `describe --skill --install` put in agents' skills
+# folders, with the guide above beside it as reference.md.
+install -m 0644 skills/inlay/SKILL.md "$APP/Contents/Resources/inlay-skill-small.md"
 strip -x "$APP/Contents/MacOS/Inlay"
 strip "$APP/Contents/Helpers/inlay"   # exports nothing, so every symbol can go (~50 KB)
 xattr -cr "$APP"

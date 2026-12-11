@@ -20,6 +20,8 @@ final class StatusMenu {
         var clearHistory: () -> Void = {}
         /// The all-in-one capture (frozen screen with the mode bar).
         var allInOne: () -> Void = {}
+        /// New Layout…: several images composed into one.
+        var newLayout: () -> Void = {}
     }
 
     init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
@@ -119,6 +121,7 @@ final class StatusMenu {
             .separator,
             .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
             .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },
+            .item(title: "New Layout…", shortcut: nil, checked: nil) { [weak self] in self?.commands.newLayout() },
         ] + history + [
             .separator,
             .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },

@@ -2,6 +2,7 @@ import AppKit
 import Capture
 import Editor
 import Imaging
+import Layouts
 import Overlay
 import os
 
@@ -51,6 +52,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ThumbnailPanel.keyGrab = ThumbnailKeyGrab(
             grab: { [weak self] code, action in self?.hotkeys.registerTemporary(keyCode: code, action) },
             release: { [weak self] id in self?.hotkeys.unregisterTemporary(id) })
+        // Combine… on a fanned-out stack: its captures in the layout window.
+        ThumbnailPanel.onCombine = { [weak self] captures in
+            self?.coordinator?.showLayout(captures.map { LayoutImage(image: $0.image, scale: $0.scale) })
+        }
         warmUpCapture()
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -67,6 +72,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         appliedHotkeys = settings.hotkeys
         appliedHideIcon = settings.hideMenuBarIcon
         updateCommandLine()
+        // A new or updated copy of the app refreshes the agent skill it ships (off the main thread).
+        appliedKeepAgentSkill = settings.keepAgentSkill
+        if appliedKeepAgentSkill { refreshAgentSkill() }
         observers.append(NotificationCenter.default.addObserver(forName: Settings.didChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         })
@@ -108,6 +116,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             updateStatusItem()
         }
         if commandLineWanted != appliedCommandLine { updateCommandLine() }
+        // Turned back on (in Settings or by `inlay settings set`): install it now, not at next launch.
+        if settings.keepAgentSkill != appliedKeepAgentSkill {
+            appliedKeepAgentSkill = settings.keepAgentSkill
+            if appliedKeepAgentSkill { refreshAgentSkill() }
+        }
+    }
+
+    private var appliedKeepAgentSkill = true
+
+    private func refreshAgentSkill() {
+        #if !SNAPLINE_SELFTEST
+        // Self-test builds run on the developer's own account: they never touch real agent folders.
+        SkillInstaller().refreshInBackground()
+        #endif
     }
 
     // MARK: - Command line
@@ -181,7 +203,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                         self?.coordinator?.clearCaptureHistory()
                                                         Toast.show("Capture history cleared")
                                                     },
-                                                    allInOne: { [weak self] in Task { await self?.coordinator?.performAllInOne() } }))
+                                                    allInOne: { [weak self] in Task { await self?.coordinator?.performAllInOne() } },
+                                                    newLayout: { [weak self] in self?.coordinator?.showLayout([]) }))
         }
     }
 

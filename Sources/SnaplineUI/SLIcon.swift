@@ -11,6 +11,10 @@ public enum SLIcon: CaseIterable, Sendable {
     case arrowCurved, arrowDouble, arrowHand, fillHandDrawn, textPlain, textBackground, textOutline
     case pixelate, erase, blurText, pixelateText, eraseText, shapeRect, shapeOval, randomize, reverse, unitsPx, unitsPt, advanced
     case more, returnKey
+    /// The magnifier's options: lens shape, how a callout ties to its detail, and its finish.
+    case lensCircle, lensRounded, connectorNone, connectorLines, connectorCone, finishRing, finishGlass
+    /// Image ▸ Effects: a disc of halftone dots, full at one side and fading to nothing at the other.
+    case effects
     /// Settings' Capture tab: a selection's corners round a crosshair.
     case capture
     /// Status marks for toasts: solid badges with the glyph cut out, and a spinner's arc.
@@ -294,6 +298,35 @@ public enum SLIcon: CaseIterable, Sendable {
             glyphs("px", size: 12, center: CGPoint(x: 10, y: 9.5), into: f)
         case .unitsPt:
             glyphs("pt", size: 12, center: CGPoint(x: 10, y: 9.5), into: f)
+        case .effects:
+            s.addEllipse(in: CGRect(x: 2.5, y: 2.5, width: 15, height: 15))
+            // A 4×4 screen of dots inside the ring, largest at the bottom left.
+            for (i, x) in [5.6, 8.53, 11.47, 14.4].enumerated() {
+                for (j, y) in [5.6, 8.53, 11.47, 14.4].enumerated() {
+                    let t = CGFloat(i + 3 - j) / 6
+                    let r = 1.45 * (1 - t) + 0.3 * t
+                    guard hypot(x - 10, y - 10) + r <= 6.1 else { continue }
+                    f.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                }
+            }
+        case .lensCircle:
+            s.addEllipse(in: CGRect(x: 3.5, y: 3.5, width: 13, height: 13))
+        case .lensRounded:
+            rrect(2.5, 5, 15, 10, 3, into: s)
+        case .connectorNone, .connectorLines, .connectorCone:
+            // A small detail at the lower left and its lens at the upper right.
+            s.addEllipse(in: CGRect(x: 2.5, y: 12.5, width: 5, height: 5))
+            s.addEllipse(in: CGRect(x: 9.5, y: 2.5, width: 8, height: 8))
+            if self == .connectorLines { line([(3.2, 13.2), (10.4, 4.4)]); line([(6.8, 16.8), (15.6, 9.6)]) }
+            if self == .connectorCone { poly([(3.6, 13.0), (10.6, 4.0), (16.0, 9.4), (7.0, 16.4)], into: f) }
+        case .finishRing:
+            s.addEllipse(in: CGRect(x: 3, y: 3, width: 14, height: 14))
+            s.addEllipse(in: CGRect(x: 5.75, y: 5.75, width: 8.5, height: 8.5))
+        case .finishGlass:
+            s.addEllipse(in: CGRect(x: 3, y: 3, width: 14, height: 14))
+            // A glint high on the glass.
+            s.move(to: CGPoint(x: 10 + 4.5 * cos(.pi * 1.05), y: 10 + 4.5 * sin(.pi * 1.05)))
+            s.addArc(center: CGPoint(x: 10, y: 10), radius: 4.5, startAngle: .pi * 1.05, endAngle: .pi * 1.45, clockwise: false)
         case .more:
             // "…": three dots.
             for x in [4.5, 10, 15.5] as [CGFloat] { f.addEllipse(in: CGRect(x: x - 1.5, y: 8.5, width: 3, height: 3)) }

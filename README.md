@@ -76,7 +76,7 @@ The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor — or any agent
 ### Get your agent using it
 
 1. Open **Settings ▸ Advanced ▸ Command line**, turn on **Allow command-line control**, and click **Install Command-Line Tool** (it links `inlay` into `~/.local/bin`). If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.
-2. Give your agent the skill: run `inlay describe --skill --install claude` (or `codex`), or paste the output of `inlay describe --skill` into any agent (also in [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md)).
+2. Claude Code and Codex get the skill by themselves: Inlay installs it into their skills folders and keeps it up to date with each update (you can turn this off in the same place). For another agent, paste the output of `inlay describe --skill` into it, or write the skill into its skills folder with `inlay describe --skill --install claude --dir DIR` (also in [`skills/inlay`](skills/inlay/SKILL.md) and [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md)).
 3. Just ask — for example: *"Take a screenshot of the Figma window, blur the email and save it to my Desktop."*
 
 ### You stay in control

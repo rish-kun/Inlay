@@ -228,3 +228,28 @@ private func isRed(_ p: RGBA8?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.
     try await Task.sleep(for: .milliseconds(200))   // the load's own callback, on the main queue
     #expect(toasts.isEmpty, "a hidden editor never toasts: \(toasts)")
 }
+
+@Test @MainActor func aZoomCalloutFromAnOCRBox() async throws {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    let d = try await rig.open(width: 400, height: 300)
+    // "Magnify the due date": the box `inlay ocr` gave for it, 2.5×; the lens goes beside it.
+    let box = CGRect(x: 300, y: 140, width: 60, height: 16)
+    let r = try await rig.run("doc.add", ["doc": .string(d), "type": "magnifier", "source": [300, 140, 60, 16], "zoom": 2.5])
+    let a = try #require(r["annotation"])
+    #expect(a["shape"]?.string == "rounded" && a["connector"]?.string == "lines" && a["look"]?.string == "ring" && a["smooth"] == true)
+    let at = try #require(a["at"]?.doubles), radius = try #require(a["radius"]?.double), source = try #require(a["source"]?.doubles)
+    #expect(a["zoom"]?.double == 2.5)
+    let detail = CGRect(x: source[0], y: source[1], width: source[2], height: source[3])
+    #expect(detail.contains(box))   // with a little room around the glyphs
+    let lens = CGRect(x: at[0] - radius * detail.width / detail.height, y: at[1] - radius, width: 2 * radius * detail.width / detail.height, height: 2 * radius)
+    #expect(CGRect(x: 0, y: 0, width: 400, height: 300).contains(lens) && !lens.intersects(detail), "\(lens)")
+    // Lifted instead, it sits on its detail.
+    let id = try #require(a["id"]?.string)
+    let lifted = try await rig.run("doc.update", ["doc": .string(d), "annotation": .string(id), "look": "lift", "zoom": 1.2])
+    let la = try #require(lifted["annotation"]?["at"]?.doubles)
+    #expect(abs(la[0] - detail.midX) < 0.01 && abs(la[1] - detail.midY) < 0.01 && lifted["annotation"]?["connector"]?.string == "none")
+    // A plain --at magnifier is still the in-place loupe.
+    let loupe = try await rig.run("doc.add", ["doc": .string(d), "type": "magnifier", "at": [60, 60], "radius": 30])
+    #expect(loupe["annotation"]?["source"] == nil)
+}

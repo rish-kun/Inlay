@@ -1,15 +1,17 @@
 import AppKit
 import Annotations
+import Imaging
 import SnaplineUI
 
 /// The Backdrop tool's options in the floating options panel (Shottr's backdrop view, with
 /// CleanShot's backgrounds): the fill well (its presets, solid colours, the desktop picture or an
 /// image file, in a small grid that pops up from it), gradient type, randomize and reverse; the
-/// aspect (Auto, 1:1, 4:3, 16:9 …) and Balance; Remove; then padding, shadow, inset and the two
+/// aspect (Auto, 1:1, 4:3, 16:9 …) and Balance; the device (None, Laptop, Phone · Dark…);
+/// Remove; then padding, shadow, inset and the two
 /// corner radii. Slider drags preview live; a release commits.
 ///
 /// The groups flow left to right and wrap onto further rows in a narrow window (the panel grows
-/// a row at a time): the fill, aspect and remove groups first, then, from a row of their own, the
+/// a row at a time): the fill, aspect, device and remove groups first, then, from a row of their own, the
 /// five labelled sliders, each with its value, in columns (every row's sliders and values line
 /// up). Only where that would take more than `maxRows` rows do the sliders collapse into a
 /// dropdown that picks which one the single visible slider sets. Nothing is ever clipped.
@@ -64,6 +66,11 @@ final class BackdropBar: NSView, OptionsPanelContent {
     let outer = SLSlider(range: 0...40)
     let inner = SLSlider(range: 0...40)
     let aspect = SLDropdown(options: Backdrop.Aspect.allCases.map(\.title))
+    /// The device the screenshot is shown on, light then dark (None first): one menu, so the
+    /// options keep their rows in the narrowest window.
+    static let devices: [DeviceFrame?] = [nil] + DeviceFrame.Kind.allCases.flatMap { [DeviceFrame($0, finish: .silver), DeviceFrame($0, finish: .black)] }
+    let device = SLDropdown(options: BackdropBar.devices.map { d in d.map { $0.finish == .black ? "\($0.kind.title) · Dark" : $0.kind.title } ?? "None" })
+    private let deviceLabel = SLLabel("Device", style: .small)
     static let sliderTitles = ["Padding", "Shadow", "Inset", "Corners", "Image corners"]
     private var sliders: [SLSlider] { [padding, shadowSlider, inset, outer, inner] }
     private let sliderLabels = BackdropBar.sliderTitles.map { SLLabel($0, style: .small) }
@@ -127,11 +134,18 @@ final class BackdropBar: NSView, OptionsPanelContent {
             commit(b)
         }
         aspect.toolTip = "Aspect ratio"
+        device.onChange = { [weak self] i in
+            guard let self else { return }
+            var b = backdrop
+            b.device = Self.devices[i]
+            commit(b)
+        }
+        device.toolTip = "Show the screenshot on a device"
         sliderPicker.onChange = { [weak self] _ in self?.refit() }
         for (s, title) in zip(sliders, Self.sliderTitles) { s.toolTip = title }
 
         let controls: [NSView] = [fillWell, kind, randomize, reverse, remove]
-            + sliders.indices.flatMap { [sliderLabels[$0], sliders[$0], valueLabels[$0]] as [NSView] } + [sliderPicker, aspectLabel, aspect, balance]
+            + sliders.indices.flatMap { [sliderLabels[$0], sliders[$0], valueLabels[$0]] as [NSView] } + [sliderPicker, aspectLabel, aspect, balance, deviceLabel, device]
         controls.forEach(addSubview)
         configure(backdrop)
     }
@@ -162,19 +176,25 @@ final class BackdropBar: NSView, OptionsPanelContent {
         i == 1 ? "\(Int((v * 100).rounded()))%" : "\(Int(v.rounded()))"
     }
 
-    /// The fill, aspect and remove controls, which flow from the first row.
-    private func fillGroups(labelled: Bool) -> [Group] {
-        [Group([fillWell, kind, randomize, reverse], gaps: [10, 12, 6]), aspectGroup(labelled: labelled), Group([remove], gap: 0)]
+    /// The fill, aspect, device (unless it's on the collapsed slider row) and remove controls, which flow from the first row.
+    private func fillGroups(labelled: Bool, deviceLabelled: Bool, device: Bool = true) -> [Group] {
+        [Group([fillWell, kind, randomize, reverse], gaps: [10, 12, 6]), aspectGroup(labelled: labelled)]
+            + (device ? [deviceGroup(labelled: deviceLabelled)] : []) + [Group([remove], gap: 0)]
     }
 
-    /// A collapsed bar's slider row: the picker, the picked slider and its value.
+    /// A collapsed bar's slider row: the picker, the picked slider and its value, then the device
+    /// menu, which has room there in the narrowest window when the fill rows have none.
     private var collapsedGroups: [Group] {
         let picked = sliderPicker.selectedIndex
-        return [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap])]
+        return [Group([sliderPicker, sliders[picked], valueLabels[picked]], gaps: [8, Self.valueGap]), deviceGroup(labelled: false)]
     }
 
     private func aspectGroup(labelled: Bool) -> Group {
         labelled ? Group([aspectLabel, aspect, balance], gaps: [Self.labelGap, 10]) : Group([aspect, balance], gap: 10)
+    }
+
+    private func deviceGroup(labelled: Bool) -> Group {
+        labelled ? Group([deviceLabel, device], gaps: [Self.labelGap]) : Group([device], gap: 0)
     }
 
     /// A view placed on a section's `row`, `x` from the inset.
@@ -245,12 +265,18 @@ final class BackdropBar: NSView, OptionsPanelContent {
         // Every slider shows, the aspect labelled unless the label alone would cost a row; in a
         // bar that would need too many rows, the sliders collapse.
         sliderSlot = Self.sliderWidth
-        let labelled = flowed(fillGroups(labelled: true), available: available)
-        let unlabelled = flowed(fillGroups(labelled: false), available: available)
-        let fill = unlabelled.rows < labelled.rows ? unlabelled : labelled
+        func fillSection(device: Bool) -> (items: [Item], rows: Int) {
+            // Labels go where they'd cost a row: the device's first, then the aspect's.
+            let options = [(true, true), (true, false), (false, false)].map { aspect, device2 in
+                flowed(fillGroups(labelled: aspect, deviceLabelled: device2, device: device), available: available)
+            }
+            return options.dropFirst().reduce(options[0]) { $1.rows < $0.rows ? $1 : $0 }
+        }
+        var fill = fillSection(device: true)
         var lower = sliderGrid(available: available)
         collapsed = fill.rows + lower.rows > Self.maxRows
         if collapsed {
+            fill = fillSection(device: false)
             // The one slider shares a row with the aspect; where a few points of its width are all
             // that keep the aspect off a row of its own (past `maxRows`), it gives them up.
             let row = collapsedGroups
@@ -306,6 +332,9 @@ final class BackdropBar: NSView, OptionsPanelContent {
         showValues()
         aspect.select(Backdrop.Aspect.allCases.firstIndex(of: b.aspect) ?? 0, fromUser: false)
         balance.isOn = b.autoBalance
+        // On a device the screenshot sits in the middle of the screen: Balance has nothing to even out.
+        balance.isEnabled = b.device == nil
+        device.select(Self.devices.firstIndex(of: b.device) ?? 0, fromUser: false)
         fillWell.fill = b.fill
         presetGrid?.select(b.fill)
         switch b.fill {
