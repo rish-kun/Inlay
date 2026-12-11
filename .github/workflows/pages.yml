@@ -27,6 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # Each publish asks for its own stylesheet and script, so a browser holding older copies
+      # (Pages lets them be cached for 10 minutes) never mixes them with a newer page.
+      - name: Stamp asset versions
+        run: |
+          v="${GITHUB_SHA::7}"
+          sed -i "s#href=\"styles.css\"#href=\"styles.css?v=$v\"#; s#src=\"main.js\"#src=\"main.js?v=$v\"#" site/index.html
+          grep -q "styles.css?v=$v" site/index.html && grep -q "main.js?v=$v" site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
