@@ -59,7 +59,7 @@ Measured on the user's Mac, Apple Silicon, release build:
 
 | Metric | Budget |
 |---|---|
-| Idle memory (menu-bar only) | ≤ 25 MB physical footprint |
+| Idle memory (menu-bar only) | ≤ 32 MB physical footprint (25 MB until round 16; macOS 27 baseline is 29 MB) |
 | Idle CPU | 0% (no timers, no polling; event-driven only) |
 | Hotkey → frozen overlay visible | ≤ 100 ms on the cursor's screen, measured to the moment the **frozen image** is shown. Capture first, then show; no live-then-swap "jump", and no always-warm capture stream (that would break the idle budgets) |
 | Selection drag | Display refresh rate (60 Hz on both of the user's screens); no full-screen redraws |

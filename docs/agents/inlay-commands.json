@@ -1,6 +1,6 @@
 {
   "name": "inlay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "protocol": 1,
   "schema_hash": "fb42798f03b5af53",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",

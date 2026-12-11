@@ -6,7 +6,7 @@
 - Requirements: macOS 26 (Tahoe) or later.
 - Size: about 7 MB; around 25 MB of memory while sitting ready in the menu bar; 0% CPU at idle.
 - Privacy: Inlay makes no network connections unless you browse Unsplash for a background, and then only while you're browsing or applying a photo. Captures stay on your Mac until you paste, save or drag them somewhere.
-- Version: 0.2.0. Built by a student, in the open, inspired by Shottr and CleanShot X.
+- Version: 0.3.0. Built by a student, in the open, inspired by Shottr and CleanShot X.
 
 ## For AI agents
 

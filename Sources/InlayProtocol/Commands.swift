@@ -6,7 +6,7 @@
 
 public enum Commands {
     /// The CLI's version, kept in step with the app's `CFBundleShortVersionString`.
-    public static let version = "0.2.0"
+    public static let version = "0.3.0"
 
     /// Every command, grouped as `inlay --help` lists them.
     public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + layouts + mockups + prefsCommands + settingsCommands + client)
