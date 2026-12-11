@@ -832,4 +832,23 @@
       );
     });
   });
+
+  // ---------- "Install with your agent": copies the install prompt kept in the page ----------
+
+  document.querySelectorAll('[data-agent-prompt]').forEach(function (button) {
+    var source = document.getElementById(button.getAttribute('data-agent-prompt'));
+    if (!source) return;
+    var reset = 0;
+    button.addEventListener('click', function () {
+      copyText(source.textContent.trim()).then(
+        function () {
+          notify('Copied. Paste it into your agent.', true);
+          button.classList.add('is-copied');
+          clearTimeout(reset);
+          reset = setTimeout(function () { button.classList.remove('is-copied'); }, 2400);
+        },
+        function () { notify('Couldn’t copy. Try again.', false); }
+      );
+    });
+  });
 })();

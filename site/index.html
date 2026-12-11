@@ -303,11 +303,15 @@
       <span class="btn-inlay"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg></span>
       Download for macOS
     </a>
-    <a class="btn btn-secondary" href="https://github.com/rish-kun/Inlay">View on GitHub</a>
+    <button class="btn btn-secondary btn-agent" type="button" data-agent-prompt="agent-install-prompt" aria-describedby="agent-install-note">
+      <span class="agent-ico" aria-hidden="true"><svg class="ico-copy" width="18" height="18" viewBox="0 0 18 18"><rect x="2" y="2" width="10" height="10" rx="2.6" fill="currentColor"/><rect x="7.6" y="7.6" width="8.4" height="8.4" rx="2.4" class="two-front"/></svg><svg class="ico-done" width="18" height="18"><use href="#i-check"/></svg></span>
+      <span class="agent-lbl"><span class="lbl-rest">Install with your agent</span><span class="lbl-done" aria-hidden="true">Prompt copied</span></span>
+    </button>
+    <span class="vh" id="agent-install-note">Copies a prompt to paste into a coding agent such as Claude Code or Codex; the agent downloads, checks and installs Inlay.</span>
   </div>
   <ul class="pill-row" aria-label="At a glance">
     <li class="pill"><svg class="mark" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>Free</li>
-    <li class="pill"><svg class="mark" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>Open source</li>
+    <li class="pill"><a class="pill-link" href="https://github.com/rish-kun/Inlay"><svg class="mark" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>Open source</a></li>
     <li class="pill"><svg class="mark" width="14" height="14" aria-hidden="true"><use href="#i-check"/></svg>macOS 26+</li>
   </ul>
 
@@ -863,6 +867,24 @@
   </nav>
 </footer>
 
+<script type="text/plain" id="agent-install-prompt">
+Install Inlay, a free, open-source screenshot app for macOS (https://github.com/rish-kun/Inlay), on this Mac.
+
+1. Check the macOS version with `sw_vers -productVersion`. Inlay needs macOS 26 or later; if this Mac is older, stop and tell me.
+2. Tell me what you're about to install and wait for my OK. If /Applications/Inlay.app already exists, say so: on my OK, quit it (`osascript -e 'quit app "Inlay"'`) and move the old copy to the Trash.
+3. Download the latest release into a new temporary folder and check it. Stop if the check fails:
+   cd "$(mktemp -d)"
+   curl -fsSLO https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip
+   curl -fsSLO https://github.com/rish-kun/Inlay/releases/latest/download/Inlay.zip.sha256
+   shasum -a 256 -c Inlay.zip.sha256
+4. Unzip it, move it into Applications and open it:
+   ditto -x -k Inlay.zip . && mv Inlay.app /Applications/ && open /Applications/Inlay.app
+5. Tell me the steps only I can do:
+   - If macOS says Inlay can't be opened: System Settings > Privacy & Security > Open Anyway.
+   - Allow Screen Recording when Inlay asks.
+   - To let you use Inlay: Inlay's Settings > Advanced > Command line, turn on "Allow command-line control" and click "Install Command-Line Tool".
+6. When I say that's done, run `/Applications/Inlay.app/Contents/Helpers/inlay status`, then `inlay describe --skill` to learn its commands. If you're Claude Code or Codex, `inlay describe --skill --install claude` (or `codex`) saves them as a skill.
+</script>
 <div class="toast toast-live" id="live-toast" role="status" aria-live="polite" hidden><svg class="mark" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span></span></div>
 
 <script src="main.js" defer></script>

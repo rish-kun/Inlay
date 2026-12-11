@@ -491,6 +491,33 @@ h2 em { display: block; }
   100%    { transform: none; }
 }
 
+/* The second button copies an install prompt for a coding agent. Its two squares (the icon's
+   own shapes) turn into a check and the label into "Prompt copied" while the toast shows;
+   both labels share one cell, so the button keeps its width. */
+.btn-agent { padding-left: 18px; border: 0; font-family: inherit; line-height: 1.2; cursor: pointer; }
+.two-front { fill: var(--green); stroke: var(--btn2); stroke-width: 1.6px; paint-order: stroke; }
+.btn-agent:hover .two-front { stroke: var(--btn2-hover); }
+.agent-ico, .agent-lbl { display: inline-grid; }
+.agent-ico > *, .agent-lbl > * { grid-area: 1 / 1; transition: opacity 0.2s ease, transform 0.32s var(--ease); }
+.agent-ico { width: 18px; height: 18px; color: currentColor; }
+.agent-ico svg { display: block; }
+.ico-done, .lbl-done { opacity: 0; transform: translateY(6px); }
+.ico-done { transform: scale(0.6); }
+.lbl-done { text-align: left; }
+.btn-agent.is-copied .ico-copy { opacity: 0; transform: scale(0.6) rotate(-12deg); }
+.btn-agent.is-copied .lbl-rest { opacity: 0; transform: translateY(-6px); }
+.btn-agent.is-copied .ico-done, .btn-agent.is-copied .lbl-done { opacity: 1; transform: none; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .btn-agent:hover .two-front { transform: translate(-1.2px, -1.2px); }
+  .two-front { transition: transform 0.3s var(--ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-ico > *, .agent-lbl > * { transform: none !important; }
+}
+.pill-link { display: inline-flex; align-items: center; gap: inherit; color: inherit; text-decoration: none; }
+.pill:has(.pill-link) { transition: background-color 0.15s; }
+.pill:has(.pill-link):hover { background: var(--btn2-hover); }
+
 .hero .pill-row { margin-top: 22px; }
 
 /* The demo: wider than the text above it, held in crop corners like a selection. */
