@@ -9,7 +9,7 @@ public enum Commands {
     public static let version = "0.3.0"
 
     /// Every command, grouped as `inlay --help` lists them.
-    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + layouts + mockups + prefsCommands + settingsCommands + client)
+    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + redactCommands + layouts + diffCommands + mockups + guideCommands + storeCommands + recordCommands + pinCommands + prefsCommands + settingsCommands + client)
         .map(exportWording)
 
     /// `--export [PATH]` (added by `Command.init` to every editing command) overwrites its file on
@@ -52,13 +52,20 @@ public enum Commands {
         ("history", "List, restore or delete kept captures."),
         ("doc", "Edit documents: annotate, crop, backdrop, preview, export, copy, save, pin."),
         ("layout", "Combine documents and images into one: grid, masonry, row, column or stack."),
+        ("diff", "Compare before and after images: what changed, as boxes; or a side-by-side, slider or difference picture."),
         ("mockup", "Show screenshots on devices (laptop, phone, tablet, display, browser), together in one image."),
+        ("guide", "Step-by-step guides from captures: start, add, list, caption, export (image, Markdown, PDF), end."),
+        ("store-image", "App Store and social images at exact sizes: a screenshot on a device with a headline."),
+        ("brand", "The brand kit store images use: colours, logo, font, caption style, watermark."),
+        ("record", "Record the screen to an MP4 (and a GIF): start, stop, status, cancel."),
+        ("pin", "Pinned images on screen: list them, change opacity, click-through and position, close them."),
         ("prefs", "Per-app styles: the look Inlay learned, or was told, for each app's captures."),
         ("settings", "Read and change app settings."),
         ("describe", "Machine-readable command reference, or the agent skill file."),
         ("batch", "Run many requests from JSON lines on stdin."),
         ("install", "Link the CLI into ~/.local/bin (or --dir)."),
         ("uninstall", "Remove the link install made."),
+        ("mcp", "Serve MCP clients (Claude Desktop, Cursor, Zed, …) on stdin/stdout."),
     ]
 
     // MARK: - Global flags (client-only)
@@ -564,8 +571,9 @@ public enum Commands {
                 result: [ResultField("path", "path"), ResultField("bytes", "int"), ResultField("format", "string"),
                          ResultField("warnings", "[string] (only when something was off, e.g. an unreadable backdrop picture drawn as its plain fill)")], mutates: true, handler: .doc,
                 examples: ["inlay doc save d1", "inlay doc save d1 --path ./out/final.png --force"]),
-        Command("doc pin", summary: "Pin the image on screen in a floating window.",
-                args: [doc()], result: [ResultField("pinned", "bool")], mutates: true, handler: .doc, examples: ["inlay doc pin d1"]),
+        Command("doc pin", summary: "Pin the image on screen in a floating window (see pin for changing it after).",
+                args: [doc()] + docPinArgs, result: [ResultField("pinned", "bool"), ResultField("pin", "pin id (p<N>)")], mutates: true, handler: .doc,
+                examples: ["inlay doc pin d1", "inlay doc pin d1 --opacity 0.5 --click-through"]),
         Command("doc show", summary: "Put the document's editor on screen and activate the app.",
                 args: [doc()], result: [ResultField("shown", "bool")], mutates: true, handler: .doc, examples: ["inlay doc show d1"]),
         Command("doc hide", summary: "Take the document's editor off screen.",
@@ -624,6 +632,8 @@ public enum Commands {
             summary: "Install the agent skill for Claude Code and Codex (when set up) and refresh it at each launch.", default: true),
         Arg("learn-app-styles", .bool,
             summary: "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way).", default: true),
+        Arg("pin-opacity", .int, summary: "A new pin's opacity, in percent.", min: 10, max: 100, default: 100),
+        Arg("pin-click-through", .bool, summary: "New pins let clicks through to the app under them.", default: false),
     ]
 
     public static var settingKeys: [String] { settings.map(\.name) }
@@ -671,6 +681,10 @@ public enum Commands {
                 args: [Arg("dir", .path, summary: "Folder of the link.", default: "~/.local/bin")],
                 result: [ResultField("removed", "bool"), ResultField("path", "path")],
                 mutates: true, handler: .client, launchesApp: false, gated: false, examples: ["inlay uninstall"]),
+        // The tools are the app commands above (MCP.swift); only app_launch launches the app.
+        Command("mcp", summary: "Run as a Model Context Protocol server on stdin/stdout, for MCP clients: each app command is a tool (capture_window, doc_add, …). Started by the client, from its MCP config.",
+                handler: .client, launchesApp: false, gated: false, timeoutSeconds: WireLimits.longTimeoutSeconds,
+                examples: ["inlay mcp"]),
     ]
 
     // MARK: - Schema hash

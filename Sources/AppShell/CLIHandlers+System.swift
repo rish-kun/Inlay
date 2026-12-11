@@ -172,6 +172,8 @@ enum CLISettings {
         case "notify-on-command-line-capture": .bool(s.notifyOnCommandLineCapture)
         case "keep-agent-skill": .bool(s.keepAgentSkill)
         case "learn-app-styles": .bool(s.learnAppStyles)
+        case "pin-opacity": JSON(s.pinOpacity)
+        case "pin-click-through": .bool(s.pinClickThrough)
         default: .null
         }
     }
@@ -232,6 +234,8 @@ enum CLISettings {
         case "notify-on-command-line-capture": s.notifyOnCommandLineCapture = v.bool!
         case "keep-agent-skill": s.keepAgentSkill = v.bool!
         case "learn-app-styles": s.learnAppStyles = v.bool!
+        case "pin-opacity": s.pinOpacity = v.int!
+        case "pin-click-through": s.pinClickThrough = v.bool!
         default:
             throw .usage("Unknown setting \(key).", hint: "inlay settings list")
         }

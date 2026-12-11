@@ -139,7 +139,7 @@ extension AppDelegate {
     /// the confirmation Clear asks first.
     func snapshotHistorySettings(write: (CGImage, String) -> Void, note: (String) -> Void) async {
         SettingsWindowController.show(hotkeys: hotkeys)
-        SettingsWindowController.selectTabForSelfTest(4)   // Advanced
+        SettingsWindowController.selectTabForSelfTest(5)   // Advanced
         for dark in [false, true] {
             guard let w = NSApp.windows.first(where: { $0.isVisible && $0.title == "Settings" }) else { return }
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

@@ -5,6 +5,7 @@ import Foundation
 import ImageIO
 import Imaging
 import InlayProtocol
+import Pin
 import Recognition
 import UniformTypeIdentifiers
 
@@ -591,8 +592,11 @@ enum DocHandlers {
         let (_, e) = try sessions(ctx).editor(try docRef(a))
         guard let image = await e.scriptExport() else { throw .invalidState("Couldn't export the image") }
         try CLIFileWrite.checkCancelled()
-        e.scriptPin(image)
-        return ["pinned": true]
+        let options = try PinHandlers.options(a, ctx.settings)
+        let before = PinManager.shared.pins.last
+        PinManager.shared.with(options) { e.scriptPin(image) }
+        let made = PinManager.shared.pins.last.flatMap { $0 === before ? nil : $0 }
+        return ["pinned": .bool(made != nil), "pin": made.map { .string($0.id) } ?? .null]
     }
 
     // MARK: Window

@@ -108,7 +108,7 @@ public final class CaptureCoordinator {
             case .fullscreen:
                 let d = DisplayInfo.containingMouse()
                 let cap = try await capture.captureDisplay(d, showsCursor: cursor)
-                await deliver(cap.image, scale: d.scale, kind: kind, source: sourceAppIn(d.cgBounds))
+                await deliver(cap.image, scale: d.scale, kind: kind, source: sourceAppIn(d.cgBounds), area: CaptureArea(rect: d.cgBounds, displayID: d.id))
             case .area, .anyWindow:
                 await runOverlay(kind == .area ? .area : .window, kind: kind, cursor: cursor, triggeredAt: triggeredAt)
             case .activeWindow:
@@ -118,14 +118,15 @@ public final class CaptureCoordinator {
                     return
                 }
                 let shot = try await windowImage(w.id, kind: kind)
-                await deliver(shot.image, scale: shot.scale, kind: kind, source: Self.sourceApp(pid: w.ownerPID))
+                await deliver(shot.image, scale: shot.scale, kind: kind, source: Self.sourceApp(pid: w.ownerPID),
+                              area: CaptureArea(rect: .zero, displayID: 0, windowID: w.id))
             case .repeatArea:
                 guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
                     await runOverlay(.area, kind: .area, cursor: cursor, triggeredAt: triggeredAt)
                     return
                 }
                 let img = try await capture.captureRect(cgRect: last.cgRect, display: d, showsCursor: cursor)
-                await deliver(img, scale: d.scale, kind: kind, source: sourceAppIn(last.cgRect))
+                await deliver(img, scale: d.scale, kind: kind, source: sourceAppIn(last.cgRect), area: CaptureArea(rect: last.cgRect, displayID: d.id))
             case .scrolling, .scrollingUp, .manualScrolling:
                 await runScrolling(kind, triggeredAt: triggeredAt)
             case .delayed:
@@ -146,7 +147,7 @@ public final class CaptureCoordinator {
             let source = sourceAppIn(Self.globalRect(localRect, on: d))
             // The card or editor goes up under the frozen screen, which then leaves in one step.
             await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY),
-                          source: source)
+                          source: source, area: CaptureArea(rect: Self.globalRect(localRect, on: d), displayID: d.id))
             overlay.hidePanels()
             // Stored once the result is up: the write posts Settings.didChange, which others handle.
             let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
@@ -154,7 +155,8 @@ public final class CaptureCoordinator {
         case .window(let id):
             do {
                 let shot = try await windowImage(id, kind: .anyWindow)
-                await deliver(shot.image, scale: shot.scale, kind: .anyWindow, source: Self.sourceApp(ofWindow: id))
+                await deliver(shot.image, scale: shot.scale, kind: .anyWindow, source: Self.sourceApp(ofWindow: id),
+                              area: CaptureArea(rect: .zero, displayID: 0, windowID: id))
             } catch {
                 handle(error)
             }
@@ -309,7 +311,9 @@ public final class CaptureCoordinator {
 
     /// `anchor`: where an area selection ended (global AppKit points); the thumbnail appears there.
     /// `source`: the app it was captured from, for per-app styles (CaptureCoordinator+Styles).
-    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil, source: SourceApp? = nil) async {
+    /// `area`: what was captured, remembered for Capture After (CaptureAreas.swift).
+    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil, source: SourceApp? = nil,
+                 area: CaptureArea? = nil) async {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("deliver \(image.width)x\(image.height)")
         lastDeliveredForSelfTest = (CGSize(width: image.width, height: image.height), scale, kind)
@@ -320,6 +324,9 @@ public final class CaptureCoordinator {
         let png = SharedPNG(image)
         // Only queues the write: encoding runs on the history's own background queue.
         let historyID = keptHistory?.add(image, scale: scale, png: png, source: source)
+        // While a guide is on, the capture is also its next step (PublishSupport.swift).
+        addToGuide(image, scale: scale)
+        if let area { CaptureAreas.of(self).record(area, doc: nil, history: historyID) }
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
             // After this turn, so loading the sound never holds up the card's first frame.

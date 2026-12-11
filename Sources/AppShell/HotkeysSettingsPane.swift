@@ -15,7 +15,7 @@ final class HotkeysSettingsPane: NSView {
         (.allInOne, "All-in-One Capture"), (.fullscreen, "Fullscreen Screenshot"), (.area, "Area Capture"), (.repeatArea, "Repeat Area Capture"),
         (.activeWindow, "Capture Active Window"), (.anyWindow, "Capture Any Window"), (.delayed, "Delayed Screenshot (3s)"),
         (.ocr, "Recognize Text/QR"), (.scrolling, "Scrolling Capture"), (.scrollingUp, "Scrolling Capture (Up)"),
-        (.manualScrolling, "Manual Scrolling Capture"),
+        (.manualScrolling, "Manual Scrolling Capture"), (.record, "Record Area or Window"),
     ]
 
     init(settings: Settings, hotkeys: HotkeyCenter?) {

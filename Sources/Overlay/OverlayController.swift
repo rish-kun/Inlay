@@ -511,7 +511,7 @@ public final class OverlayController {
     /// `letter`: the letter the key types on the user's layout (`SLKeys.letter`).
     private func key(_ code: UInt16, letter: Character?, flags: NSEvent.ModifierFlags, isRepeat: Bool, in s: Session) {
         guard let id = s.activeID else { return }
-        // The all-in-one bar's keys: 1–5 pick a mode, T steps the timer, R recalls the previous area.
+        // The all-in-one bar's keys: 1–6 pick a mode, T steps the timer, R recalls the previous area.
         if s.bar != nil, !isRepeat, !s.buttonDown, flags.isDisjoint(with: [.command, .control, .option]),
            let item = ModeBarKeys.item(keyCode: code, letter: letter) {
             choose(item, in: s)

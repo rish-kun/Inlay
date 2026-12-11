@@ -93,6 +93,12 @@ extension AppDelegate {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }
+            // `make uxshots ONLY=compare`: just before and after's (the Compare window, its pill, the samples).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "compare" }) ?? false {
+                await snapCompare(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             // `make uxshots ONLY=effects`: just the Effects tool's and the effects gallery.
             if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "effects" }) ?? false {
                 await snapEffects(on: screen, note: note, write: write)
@@ -102,6 +108,38 @@ extension AppDelegate {
             // `make uxshots ONLY=styles`: just per-app styles' (Settings ▸ Styles, the toast with Undo).
             if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "styles" }) ?? false {
                 await snapStyles(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=advanced`: just Settings ▸ Advanced (light and dark), e.g. its command-line rows.
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "advanced" }) ?? false {
+                await snapshotHistorySettings(write: write, note: note)
+                await snapAdvancedCommandLine(write: write, note: note)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=redact`: just Redact Sensitive Info's (the review, the toast, Settings ▸ Privacy).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "redact" }) ?? false {
+                await snapRedaction(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=record`: just screen recording's (the control pill, the result card, Trim and
+            // Export), plus one real recording of the self-test app's own window (UXSnapshots+Record.swift).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "record" }) ?? false {
+                await snapRecording(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=pins`: just see-through pins' (UXSnapshots+Pins.swift).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "pins" }) ?? false {
+                await snapPins(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            // `make uxshots ONLY=guides`: the Guide window and Store Images (light and dark), and sample exports.
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "guides" }) ?? false {
+                await snapGuides(on: screen, note: note, write: write)
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }

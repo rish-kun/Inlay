@@ -7,9 +7,9 @@ final class StatusMenu {
     /// Internal for tests, which click its button and drive the dropdown's keys.
     let item: NSStatusItem
     let popover = SLPopover()
-    private let settings: Settings
+    let settings: Settings
     private let perform: (CaptureKind) -> Void
-    private let commands: Commands
+    let commands: Commands
 
     struct Commands {
         var recognizeText: () -> Void
@@ -22,6 +22,17 @@ final class StatusMenu {
         var allInOne: () -> Void = {}
         /// New Layout…: several images composed into one.
         var newLayout: () -> Void = {}
+        /// Record Area or Window…: choose what to record in the overlay; Record Full Screen: the
+        /// display with the pointer (StatusMenu+Recording.swift).
+        var record: () -> Void = {}
+        var recordFullScreen: () -> Void = {}
+        /// Capture After and Compare Last Two Captures (StatusMenu+Compare.swift).
+        var captureAfter: () -> Void = {}
+        var compareLastTwo: () -> Void = {}
+        /// Start Guide, or Show Guide and End Guide… while one is on (PublishSupport.swift).
+        var guideRows: () -> [SLMenuPanel.Row] = { [] }
+        /// Store Images…: screenshots made into App Store and social images.
+        var storeImages: () -> Void = {}
     }
 
     init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
@@ -61,6 +72,8 @@ final class StatusMenu {
     func setCommandLineActive(_ active: Bool) {
         guard active != commandLineActive, let button = item.button else { return }
         commandLineActive = active
+        // While recording, the icon shows the recording (which outranks it); the dot comes back after.
+        if recordingRows?() != nil { return }
         let plain = SLIcon.menuBar.image(pointSize: 18, color: .black)
         let image = active ? Self.withDot(plain) : plain
         image.isTemplate = true
@@ -69,7 +82,9 @@ final class StatusMenu {
         button.setAccessibilityLabel(active ? "Inlay, command line running" : "Inlay")
     }
 
-    private var commandLineActive = false
+    private(set) var commandLineActive = false
+    /// While a recording runs, the dropdown is just its commands (set by the recorder).
+    var recordingRows: (() -> [SLMenuPanel.Row]?)?
 
     /// `icon` with a dot in its bottom-right corner, cut out of the icon so the two stay distinct.
     static func withDot(_ icon: NSImage) -> NSImage {
@@ -92,6 +107,12 @@ final class StatusMenu {
         if popover.isShown { popover.close(); return }
         if Self.clickClosedIt(closedAt: closedAt, event: NSApp.currentEvent) { closedAt = -.infinity; return }
         guard let button = item.button else { return }
+        if let rows = recordingRows?() {
+            let menu = SLMenuPanel(rows: rows)
+            menu.onActivate = { [weak self] in self?.popover.close() }
+            popover.show(content: menu, relativeTo: button, edge: .below)
+            return
+        }
         let hk = settings.hotkeys
         func capture(_ title: String, _ action: HotkeyAction, _ kind: CaptureKind) -> SLMenuPanel.Row {
             .item(title: title, shortcut: hk[action]?.displayString, checked: nil) { [weak self] in self?.run(kind) }
@@ -115,6 +136,12 @@ final class StatusMenu {
             capture("Scrolling Capture (Up)", .scrollingUp, .scrollingUp),
             capture("Manual Scrolling Capture", .manualScrolling, .manualScrolling),
             capture("Delayed Screenshot (3s)", .delayed, .delayed),
+            .item(title: "Record Area or Window…", shortcut: hk[.record]?.displayString, checked: nil) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.record() }
+            },
+            .item(title: "Record Full Screen", shortcut: nil, checked: nil) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.recordFullScreen() }
+            },
             .item(title: "Recognize Text/QR", shortcut: hk[.ocr]?.displayString, checked: nil) { [weak self] in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.commands.recognizeText() }
             },
@@ -122,7 +149,8 @@ final class StatusMenu {
             .item(title: "Open File…", shortcut: "⇧⌘O", checked: nil) { [weak self] in self?.commands.openFile() },
             .item(title: "Load From Clipboard", shortcut: "⇧⌘V", checked: nil) { [weak self] in self?.commands.openFromClipboard() },
             .item(title: "New Layout…", shortcut: nil, checked: nil) { [weak self] in self?.commands.newLayout() },
-        ] + history + [
+            .item(title: "Store Images…", shortcut: nil, checked: nil) { [weak self] in self?.commands.storeImages() },
+        ] + commands.guideRows() + history + compareRows() + pinRows() + [
             .separator,
             .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },
             .item(title: "Launch at Login", shortcut: nil, checked: settings.launchAtLogin) { [weak self] in

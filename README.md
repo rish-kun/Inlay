@@ -85,6 +85,12 @@ The `inlay` command lets Claude Code, Codex, Gemini CLI, Cursor, or any agent th
 2. Claude Code and Codex get the skill by themselves: Inlay installs it into their skills folders and keeps it up to date with each update (you can turn this off in the same place). For another agent, paste the output of `inlay describe --skill` into it, or write the skill into its skills folder with `inlay describe --skill --install claude --dir DIR` (also in [`skills/inlay`](skills/inlay/SKILL.md) and [`docs/agents/inlay-skill.md`](docs/agents/inlay-skill.md)).
 3. Just ask. For example: *"Take a screenshot of the Figma window, blur the email and save it to my Desktop."*
 
+**MCP clients** such as Claude Desktop, Cursor or Zed can use Inlay without a shell. Click **Copy Config** next to **Use with MCP clients** in the same place and paste it into the client's MCP servers. It runs `inlay mcp`, which offers every command as a tool (`capture_window`, `doc_add`, `doc_preview` and so on):
+
+```json
+{"mcpServers": {"inlay": {"command": "/Applications/Inlay.app/Contents/Helpers/inlay", "args": ["mcp"]}}}
+```
+
 ### You stay in control
 
 - **Off by default**: nothing runs until you turn it on, and one switch turns it off again.

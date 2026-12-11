@@ -49,6 +49,10 @@ final class OptionsBar: NSView, OptionsPanelContent {
                                                .init(icon: .connectorCone, toolTip: "Connector cone")], mode: .selectOne)
     let lensFinish = SLSegmentedBar(items: [.init(icon: .finishRing, toolTip: "Ring in the colour"), .init(icon: .finishGlass, toolTip: "Glass loupe")],
                                     mode: .selectOne)
+    /// Blur's Redact: finds emails, keys, card numbers and the like and hides them all (Image ▸
+    /// Redact Sensitive Info). A word, not an icon alone: it acts on the whole image at once.
+    let redact = SLSegmentedBar(items: [.init(icon: .redact, toolTip: "Redact sensitive info (⇧⌘B)", title: "Redact")], mode: .momentary)
+    var onRedact: (() -> Void)?
     /// The ruler's units changed (true: points).
     var onRulerUnits: ((Bool) -> Void)?
     /// The swatch palette for the current tool (the highlighter has its own).
@@ -59,7 +63,7 @@ final class OptionsBar: NSView, OptionsPanelContent {
     /// The controls in their order on the rows. Blur's strength slider comes before its modes, as in Shottr.
     private var controls: [NSView] {
         [colorSwatch, sizeSlider, concealMode, magnifierMode, lensShape, lensConnector, lensFinish, arrowKind, lineStyle, fill, textStyle,
-         spotlightShape, rulerUnits]
+         spotlightShape, rulerUnits, redact]
     }
     /// Each shown control's frame, from the last `fit`.
     private var frames: [(NSView, CGRect)] = []
@@ -118,6 +122,11 @@ final class OptionsBar: NSView, OptionsPanelContent {
         }
         concealMode.titleFont = .systemFont(ofSize: 11)
         concealMode.titlePadding = 6
+        redact.titleFont = .systemFont(ofSize: 11)
+        redact.titlePadding = 6
+        redact.showsTitles = true
+        redact.barHeight = Self.rowHeight
+        redact.onChange = { [weak self] _ in self?.onRedact?() }
         for bar in [lineStyle, arrowKind, fill, textStyle, spotlightShape, concealMode, rulerUnits, magnifierMode, lensShape, lensConnector, lensFinish] {
             bar.barHeight = Self.rowHeight
         }
@@ -158,6 +167,7 @@ final class OptionsBar: NSView, OptionsPanelContent {
         arrowKind.isHidden = tool != .arrow
         textStyle.isHidden = tool != .text
         concealMode.isHidden = tool != .blur
+        redact.isHidden = tool != .blur
         showConceal(style.conceal)
         sizeSlider.preferredWidth = tool == .blur ? Self.blurSliderWidth : Self.sizeSliderWidth
         sizeSlider.showsTicks = tool != .blur

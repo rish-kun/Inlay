@@ -529,29 +529,30 @@ enum BackdropFillDrawing {
     static let solidNames = ["White", "Light Grey", "Paper", "Grey", "Dark Grey", "Black"]
 }
 
-/// A preset chip showing its fill; the one in use has an accent ring.
+/// A preset chip showing its fill; the one in use has an accent ring. Public for the Store Images
+/// window's background row (Publish), which offers the same fills.
 @MainActor
-final class BackdropSwatch: SLControl {
-    let fill: Backdrop.Fill
+public final class BackdropSwatch: SLControl {
+    public let fill: Backdrop.Fill
     let side: CGFloat
-    var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+    public var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
 
-    init(fill: Backdrop.Fill, side: CGFloat = 28) {
+    public init(fill: Backdrop.Fill, side: CGFloat = 28) {
         self.fill = fill
         self.side = side
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         toolTip = BackdropFillDrawing.name(fill)
     }
 
-    required init?(coder: NSCoder) { fatalError("not used") }
+    public required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
-    override var accessibilityKind: NSAccessibility.Role? { .radioButton }
-    override func accessibilityLabel() -> String? { BackdropFillDrawing.name(fill) }
-    override func accessibilityValue() -> Any? { NSNumber(value: isSelected) }
-    override func isAccessibilitySelected() -> Bool { isSelected }
+    public override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
+    public override var accessibilityKind: NSAccessibility.Role? { .radioButton }
+    public override func accessibilityLabel() -> String? { BackdropFillDrawing.name(fill) }
+    public override func accessibilityValue() -> Any? { NSNumber(value: isSelected) }
+    public override func isAccessibilitySelected() -> Bool { isSelected }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Hovered, the chip lifts a little inside its ring's room.
         let grow: CGFloat = isHovered && !isSelected ? 0 : 1

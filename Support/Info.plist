@@ -27,6 +27,9 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<!-- Asked only when a recording includes the microphone (Settings ▸ Capture ▸ Recording, or --audio mic). -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Inlay records your microphone into screen recordings when you choose to include it.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>

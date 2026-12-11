@@ -65,7 +65,15 @@ extension EditorWindowController {
         case 53:
             if pendingCrop != nil { setPendingCrop(nil); return true }
             if selectedID != nil { select(nil); return true }
-            // Shottr: Esc copies (if enabled) and closes.
+            // Shottr: Esc copies (if enabled) and closes. Redacting first (Settings ▸ Privacy) takes
+            // a moment, so the window closes once the copy is made.
+            if escCopies, redactsBeforeOutput {
+                redactingFirst { [weak self] in
+                    self?.copyImageThenClose()
+                    self?.window?.performClose(nil)
+                }
+                return true
+            }
             if escCopies { copyImage(nil) }
             window?.performClose(nil)
             return true

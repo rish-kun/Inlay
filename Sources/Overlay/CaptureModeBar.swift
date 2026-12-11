@@ -4,6 +4,8 @@ import SnaplineUI
 /// What an all-in-one capture takes, chosen on its mode bar.
 public enum CaptureMode: String, CaseIterable, Sendable {
     case area, window, fullscreen, scrolling, text
+    /// A screen recording of the area drawn (AppShell's RecordingController).
+    case record
 
     public var title: String {
         switch self {
@@ -12,13 +14,14 @@ public enum CaptureMode: String, CaseIterable, Sendable {
         case .fullscreen: "Fullscreen"
         case .scrolling: "Scrolling"
         case .text: "Text"
+        case .record: "Record"
         }
     }
 
     /// The selection the overlay runs for this mode: an area for Area, Scrolling and Text.
     var interaction: OverlayMode {
         switch self {
-        case .area, .scrolling, .text: .area
+        case .area, .scrolling, .text, .record: .area
         case .window: .window
         case .fullscreen: .fullscreen
         }
@@ -59,7 +62,7 @@ public enum ModeBarItem: Equatable, Hashable, Sendable {
 
 /// What a key typed over the all-in-one overlay does to the bar.
 public enum ModeBarKeys {
-    /// 1–5 on the number row or keypad pick a mode by its place on the bar (by key position, so
+    /// 1–6 on the number row or keypad pick a mode by its place on the bar (by key position, so
     /// they work on AZERTY's unshifted row too); T steps the timer; R recalls the previous area.
     /// Letters go by what they type (`SLKeys.letter`). W, A, S, D, L and Z stay the overlay's own.
     public static func item(keyCode: UInt16, letter: Character?) -> ModeBarItem? {
@@ -83,9 +86,9 @@ public enum ModeBarKeys {
         return s
     }
 
-    /// Key codes of 1…5 on the number row, and on the keypad.
-    static let numberRow: [UInt16] = [18, 19, 20, 21, 23]
-    static let keypad: [UInt16] = [83, 84, 85, 86, 87]
+    /// Key codes of 1…6 on the number row, and on the keypad.
+    static let numberRow: [UInt16] = [18, 19, 20, 21, 23, 22]
+    static let keypad: [UInt16] = [83, 84, 85, 86, 87, 88]
 }
 
 extension CaptureMode {
@@ -115,7 +118,7 @@ public struct ModeBarLayout: Equatable, Sendable {
         a.size == b.size && a.dividers == b.dividers && a.items.map(\.item) == b.items.map(\.item) && a.items.map(\.frame) == b.items.map(\.frame)
     }
 
-    /// `labelWidth`: a title's width in the bar's font. Modes show their key (1–5); the timer and
+    /// `labelWidth`: a title's width in the bar's font. Modes show their key (1–6); the timer and
     /// Previous Area show theirs (T, R) the same way.
     public init(state: ModeBarState, labelWidth: (String) -> CGFloat) {
         var x = Self.inset
@@ -300,6 +303,10 @@ enum ModeBarIcon {
             line([(1.5, 4.5), (1.5, 1.5), (4.5, 1.5)]); line([(11.5, 1.5), (14.5, 1.5), (14.5, 4.5)])
             line([(14.5, 11.5), (14.5, 14.5), (11.5, 14.5)]); line([(4.5, 14.5), (1.5, 14.5), (1.5, 11.5)])
             line([(5, 5), (11, 5)]); line([(8, 5), (8, 11.5)])
+        case .mode(.record):
+            // A ring round a dot, as the menu bar shows while recording.
+            strokes.addEllipse(in: CGRect(x: 1.8, y: 1.8, width: 12.4, height: 12.4))
+            fills.addEllipse(in: CGRect(x: 4.9, y: 4.9, width: 6.2, height: 6.2))
         case .timer:
             strokes.addEllipse(in: CGRect(x: 2, y: 3, width: 12, height: 12))
             line([(8, 9), (8, 6)]); line([(6.3, 1.2), (9.7, 1.2)]); line([(12.4, 3.6), (13.4, 2.6)])

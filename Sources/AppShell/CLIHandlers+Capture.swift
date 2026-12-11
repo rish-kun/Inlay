@@ -92,7 +92,8 @@ extension CLIHandlers {
         }
     }
 
-    @MainActor private static func runCapture(_ kind: CLICaptureRequest.Kind, _ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
+    /// Internal: Capture After (CLIHandlers+Diff.swift) runs its second capture through here too.
+    @MainActor static func runCapture(_ kind: CLICaptureRequest.Kind, _ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
         let request = try captureRequest(kind, req)
         let captured = try await ctx.coordinator.cliCapture(request)
         var result: [(String, JSON)] = []
@@ -113,6 +114,8 @@ extension CLIHandlers {
         let show = (req.argBool("show") ?? false) || then.contains("edit")
         let doc = ctx.sessions.register(image: captured.image, scale: captured.scale, historyID: captured.historyID, source: "capture",
                                         restoring: nil, show: show)
+        // Remembered so `capture after` can take the same area or window again (CaptureAreas.swift).
+        CaptureAreas.of(ctx.coordinator).record(kind: kind, request: request, req: req, captured: captured, doc: doc)
         let format = req.argString("format") ?? "png"
         var file: CLIImageFile.Written?
         if req.argBool("file") ?? true {

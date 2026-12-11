@@ -70,9 +70,12 @@ public struct EditorPreferences: Sendable {
     public var lastBackdrop: Backdrop?
     /// What the canvas shows past the image, on screen and in every export.
     public var extendedCanvas: ExtendedCanvas
+    /// What Redact Sensitive Info looks for and how it hides it (Settings ▸ Privacy).
+    public var redaction: RedactionPreferences
 
     public init(escCopies: Bool = true, colorFormat: ColorFormat = .hex, contrastMode: ContrastMode = .wcag, convertToSRGB: Bool = true,
-                lastBackdrop: Backdrop? = nil, extendedCanvas: ExtendedCanvas = .imageBackground) {
+                lastBackdrop: Backdrop? = nil, extendedCanvas: ExtendedCanvas = .imageBackground, redaction: RedactionPreferences = RedactionPreferences()) {
+        self.redaction = redaction
         self.escCopies = escCopies
         self.colorFormat = colorFormat
         self.contrastMode = contrastMode
@@ -127,6 +130,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// (`EditorWindowController+Effects`), built the first time there are effects to show.
     var builtEffectsBar: EffectsBar?
     var builtEffectsPipeline: EffectsPipeline?
+    /// Redact Sensitive Info's state (`EditorWindowController+Redact`), made on first use.
+    var redactionStore: RedactionState?
     /// Whether the options panel is folded: one choice for every editor, for the app's session
     /// (each editor takes it up when it becomes key or changes tool).
     static var optionsPanelCollapsed = false
@@ -324,6 +329,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         b.isHidden = true
         b.onStyleChange = { [weak self] style in self?.optionsChanged(style) }
         b.onRulerUnits = { [weak self] points in self?.setRulerUnits(points: points) }
+        b.onRedact = { [weak self] in self?.redactSensitiveInfo(nil) }
         b.onResize = { [weak self] in self?.placeOptionsPanel() }
         b.configure(tool: currentTool, style: style(for: currentTool))
         b.rulerUnits.selectedIndex = rulerInPoints ? 1 : 0
@@ -733,6 +739,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
         refreshSelection()
         updateInfo()
+        refreshRedactionReview()
         if refit { fitWindowToDocument() }
     }
 
@@ -1164,7 +1171,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Copy Image: on the clipboard at once, composed off the main thread from a snapshot of the
     /// editor as it is now; "Copied" once a paste would get it.
-    @objc func copyImage(_ sender: Any?) { copyImageThenClose() }
+    /// With Settings ▸ Privacy's "Redact before Copy or Save" on, sensitive info is hidden first.
+    @objc func copyImage(_ sender: Any?) { redactingFirst { [weak self] in self?.copyImageThenClose() } }
 
     /// Copy Image; once the image is on the clipboard, the editor closes if Settings says so (see
     /// `outputFinished`). The task is for tests to await.
@@ -1211,8 +1219,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             exported(actions.recognizeText, finishes: false)   // reading its text isn't finishing the picture
         }
     }
-    @objc func saveImage(_ sender: Any?) { saveThenClose(actions.save) }
-    @objc func saveImageAs(_ sender: Any?) { saveThenClose(actions.saveAs) }
+    @objc func saveImage(_ sender: Any?) { redactingFirst { [weak self] in guard let self else { return }; saveThenClose(actions.save) } }
+    @objc func saveImageAs(_ sender: Any?) { redactingFirst { [weak self] in guard let self else { return }; saveThenClose(actions.saveAs) } }
     @objc func pinImage(_ sender: Any?) { exported(actions.pin) }
 
     /// Save or Save As; once the file is written, the editor closes if Settings says so (not when

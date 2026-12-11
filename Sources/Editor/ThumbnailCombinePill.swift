@@ -4,12 +4,15 @@ import SnaplineUI
 
 /// "Combine N…": a small pill beside a fanned-out stack of two or more cards, made of the toast's
 /// floating surface in the card's dark palette. It offers to lay the stack's captures out into one
-/// image (`ThumbnailPanel.onCombine`). It shows only while the stack is fanned out, goes with it,
-/// and never takes focus: like the cards, its window is never key.
+/// image (`ThumbnailPanel.onCombine`). A pair of cards also gets "Compare", the same pill beside it,
+/// for the Compare window (`ThumbnailPanel.onCompare`). They show only while the stack is fanned
+/// out, go with it, and never take focus: like the cards, their windows are never key.
 @MainActor
 final class ThumbnailCombinePill: NSView {
-    private static var panel: NSPanel?
-    private static var view: ThumbnailCombinePill? { panel?.contentView as? ThumbnailCombinePill }
+    /// What the pill offers.
+    enum Role { case combine, compare }
+    private static var panels: [Role: NSPanel] = [:]
+    private static func view(_ role: Role) -> ThumbnailCombinePill? { panels[role]?.contentView as? ThumbnailCombinePill }
 
     var onPress: (() -> Void)?
     var onHover: ((Bool) -> Void)?
@@ -19,15 +22,16 @@ final class ThumbnailCombinePill: NSView {
     private(set) var isHovered = false
     private var isPressed = false
     private var count = 0
+    private var role = Role.combine
 
     static let height: CGFloat = 30
     static let gap: CGFloat = 10
     static var font: NSFont { .systemFont(ofSize: 12, weight: .medium) }
 
-    static func title(_ count: Int) -> String { "Combine \(count)…" }
+    static func title(_ count: Int, role: Role = .combine) -> String { role == .compare ? "Compare" : "Combine \(count)…" }
 
-    static func size(_ count: Int) -> CGSize {
-        let text = (title(count) as NSString).size(withAttributes: [.font: font])
+    static func size(_ count: Int, role: Role = .combine) -> CGSize {
+        let text = (title(count, role: role) as NSString).size(withAttributes: [.font: font])
         return CGSize(width: (ceil(text.width) + 14 + 16 + 6 + 14).rounded(), height: height)
     }
 
@@ -48,19 +52,19 @@ final class ThumbnailCombinePill: NSView {
     }
 
     /// Shows (or moves) the pill for `count` cards at `rect` (global, the pill itself), or hides it with nil.
-    static func update(_ rect: CGRect?, count: Int, onPress: @escaping () -> Void, onHover: @escaping (Bool) -> Void) {
-        guard let rect else { hide(); return }
+    static func update(_ rect: CGRect?, count: Int, role: Role = .combine, onPress: @escaping () -> Void, onHover: @escaping (Bool) -> Void) {
+        guard let rect else { hide(role); return }
         let m = SLFloatingSurface.shadowMargin
         let frame = rect.insetBy(dx: -m, dy: -m)
-        let fresh = panel == nil
-        let p = panel ?? makePanel()
-        panel = p
-        guard let v = view else { return }
+        let fresh = panels[role] == nil
+        let p = panels[role] ?? makePanel()
+        panels[role] = p
+        guard let v = view(role) else { return }
         v.onPress = onPress
         v.onHover = onHover
         p.setFrame(frame, display: false)
         v.frame = CGRect(origin: .zero, size: frame.size)
-        v.configure(count: count)
+        v.configure(count: count, role: role)
         if fresh {
             p.alphaValue = 1
             p.orderFrontRegardless()
@@ -69,9 +73,11 @@ final class ThumbnailCombinePill: NSView {
         }
     }
 
-    static func hide() {
-        guard let p = panel, let v = view else { return }
-        panel = nil
+    /// Hides one pill, or (nil) both.
+    static func hide(_ role: Role? = nil) {
+        guard let role else { hide(.combine); hide(.compare); return }
+        guard let p = panels[role], let v = view(role) else { return }
+        panels[role] = nil
         if v.isHovered { v.onHover?(false) }
         v.onPress = nil
         v.onHover = nil
@@ -80,12 +86,15 @@ final class ThumbnailCombinePill: NSView {
 
     #if SNAPLINE_SELFTEST
     /// Self-test: the pill's window, while it shows.
-    static var windowForSelfTest: NSWindow? { panel }
+    static var windowForSelfTest: NSWindow? { panels[.combine] }
+    static var compareWindowForSelfTest: NSWindow? { panels[.compare] }
     #endif
 
     /// The pill's rect on screen (for tests).
-    static var frameOnScreen: CGRect? {
-        panel.map { $0.frame.insetBy(dx: SLFloatingSurface.shadowMargin, dy: SLFloatingSurface.shadowMargin) }
+    static var frameOnScreen: CGRect? { frameOnScreen(.combine) }
+
+    static func frameOnScreen(_ role: Role) -> CGRect? {
+        panels[role].map { $0.frame.insetBy(dx: SLFloatingSurface.shadowMargin, dy: SLFloatingSurface.shadowMargin) }
     }
 
     private static func makePanel() -> NSPanel {
@@ -121,8 +130,9 @@ final class ThumbnailCombinePill: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func configure(count: Int) {
+    private func configure(count: Int, role: Role) {
         self.count = count
+        self.role = role
         let m = SLFloatingSurface.shadowMargin
         let pill = bounds.insetBy(dx: m, dy: m)
         CATransaction.begin()
@@ -132,19 +142,20 @@ final class ThumbnailCombinePill: NSView {
         let scale = window?.backingScaleFactor ?? 2
         label.contentsScale = scale
         glyph.contentsScale = scale
-        label.string = Self.title(count)
+        label.string = Self.title(count, role: role)
         let textH = ceil(Self.font.ascender - Self.font.descender)
         glyph.frame = CGRect(x: 14, y: (pill.height - 16) / 2, width: 16, height: 16)
-        glyph.contents = Self.glyphImage(scale: scale)
+        glyph.contents = Self.glyphImage(scale: scale, role: role)
         label.frame = CGRect(x: 14 + 16 + 6, y: ((pill.height - textH) / 2).rounded(), width: pill.width - 36 - 10, height: textH)
         updateFill()
         CATransaction.commit()
-        setAccessibilityLabel("Combine \(count) captures into a layout")
+        setAccessibilityLabel(role == .compare ? "Compare these two captures" : "Combine \(count) captures into a layout")
+        setAccessibilityHelp(role == .compare ? "Opens the pair in the Compare window, older as before" : "Lays these captures out into one image")
         setAccessibilityFrame(window.map { $0.convertToScreen(convert(pill, to: nil)) } ?? .zero)
     }
 
-    /// The grid glyph, in the card's light ink.
-    private static func glyphImage(scale: CGFloat) -> CGImage? {
+    /// The grid glyph (Compare: the slider's), in the card's light ink.
+    private static func glyphImage(scale: CGFloat, role: Role) -> CGImage? {
         let px = Int(16 * scale)
         guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -153,7 +164,8 @@ final class ThumbnailCombinePill: NSView {
         // Masonry's glyph, scaled into 16 pt: the feature in miniature.
         ctx.scaleBy(x: 16 / 34, y: 16 / 34)
         ctx.translateBy(x: 0, y: 5)
-        LayoutKindPicker.glyph(for: .masonry)(ctx, CGRect(x: 0, y: 0, width: 34, height: 24), ink)
+        let draw = role == .compare ? CompareSidebar.glyph(for: .slider) : LayoutKindPicker.glyph(for: .masonry)
+        draw(ctx, CGRect(x: 0, y: 0, width: 34, height: 24), ink)
         return ctx.makeImage()
     }
 

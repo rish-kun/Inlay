@@ -15,6 +15,8 @@ public enum SLIcon: CaseIterable, Sendable {
     case lensCircle, lensRounded, connectorNone, connectorLines, connectorCone, finishRing, finishGlass
     /// Image ▸ Effects: a disc of halftone dots, full at one side and fading to nothing at the other.
     case effects
+    /// Redact Sensitive Info: a line of text with one word blacked out, and a spark for "found for you".
+    case redact
     /// Settings' Capture tab: a selection's corners round a crosshair.
     case capture
     /// The backgrounds' pictures: the desktop picture (a display on its stand), and photos from the web.
@@ -342,6 +344,13 @@ public enum SLIcon: CaseIterable, Sendable {
             s.addEllipse(in: CGRect(x: 2.75, y: 2.75, width: 14.5, height: 14.5))
             s.addEllipse(in: CGRect(x: 6.6, y: 2.75, width: 6.8, height: 14.5))
             line([(3, 10), (17, 10)])
+        case .redact:
+            line([(3, 4.5), (17, 4.5)]); line([(3, 15.5), (9.5, 15.5)])
+            rrect(3, 8.2, 10.5, 3.6, 1.2, into: f)
+            // A four-point spark: long arms, a pinched waist.
+            let c = CGPoint(x: 15, y: 13.6), r: CGFloat = 3.4, w: CGFloat = 0.85
+            poly([(c.x, c.y - r), (c.x + w, c.y - w), (c.x + r, c.y), (c.x + w, c.y + w),
+                  (c.x, c.y + r), (c.x - w, c.y + w), (c.x - r, c.y), (c.x - w, c.y - w)], into: f)
         case .capture:
             line([(2.5, 7), (2.5, 2.5), (7, 2.5)]); line([(13, 2.5), (17.5, 2.5), (17.5, 7)])
             line([(17.5, 13), (17.5, 17.5), (13, 17.5)]); line([(7, 17.5), (2.5, 17.5), (2.5, 13)])

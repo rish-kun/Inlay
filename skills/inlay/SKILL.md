@@ -13,6 +13,7 @@ command prints one JSON object, `{"ok":true,"result":{…}}` or `{"ok":false,"er
 - The screen can show private things. Ask the user before every capture, unless they asked for this one.
 - Prefer one window or a small area over a whole display.
 - Never upload, send or copy a screenshot to the clipboard unless the user asks.
+- Before sharing one, hide emails, keys and card numbers: `inlay doc redact d1` (try `--dry-run` first).
 - When done, close each document (`inlay doc close d1`) and delete the files you wrote.
 
 ## Check first

@@ -8,11 +8,13 @@ import os
 public enum OCRProcess {
     /// A request: a header line of JSON, then the raw BGRA pixels.
     struct Header: Codable, Equatable {
-        enum Kind: String, Codable { case text, words }
+        enum Kind: String, Codable { case text, words, sensitive }
         var kind: Kind
         var width: Int
         var height: Int
         var language: String?
+        /// `sensitive`: the `SensitiveKind` raw values to look for.
+        var kinds: [String]?
     }
 
     struct Reply: Codable, Equatable {
@@ -20,6 +22,9 @@ public enum OCRProcess {
         var lines: [Line] = []
         var codes: [String] = []
         var words: [CGRect] = []
+        var findings: [SensitiveFinding] = []
+        /// `sensitive`: Vision couldn't read the image (an empty `findings` then means nothing).
+        var unreadable = false
     }
 
     enum Outcome {
@@ -48,6 +53,19 @@ public enum OCRProcess {
         case .unavailable: return await Recognizer.wordBoxes(image, in: rect)
         case .failed: return []
         case .reply(let reply): return reply.words.map { $0.offsetBy(dx: r.minX, dy: r.minY) }
+        }
+    }
+
+    /// Sensitive text of `kinds` in `image` (auto-redaction), each with its padded box in image pixels.
+    /// The text travels over the helper's pipe only; nothing touches the disk. Nil when the image
+    /// couldn't be read (the helper failed, hung or Vision refused), never an empty "all clear".
+    public static func sensitiveFindings(_ image: CGImage, kinds: Set<SensitiveKind>) async -> [SensitiveFinding]? {
+        guard !kinds.isEmpty else { return [] }
+        let header = Header(kind: .sensitive, width: image.width, height: image.height, language: nil, kinds: kinds.map(\.rawValue).sorted())
+        switch await run(header, image: image, limit: .seconds(120)) {
+        case .unavailable: return await Recognizer.sensitiveFindings(image, kinds: kinds)
+        case .failed: return nil
+        case .reply(let reply): return reply.unreadable ? nil : reply.findings
         }
     }
 
@@ -194,6 +212,10 @@ public enum OCRProcess {
             return Reply(lines: r.lines.map { Reply.Line(text: $0.text, box: $0.box) }, codes: r.codes)
         case .words:
             return Reply(words: await Recognizer.wordBoxes(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)))
+        case .sensitive:
+            let kinds = Set((header.kinds ?? []).compactMap(SensitiveKind.init(rawValue:)))
+            let found = await Recognizer.sensitiveFindings(image, kinds: kinds)
+            return Reply(findings: found ?? [], unreadable: found == nil)
         }
     }
 }

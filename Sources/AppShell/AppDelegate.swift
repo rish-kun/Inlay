@@ -60,9 +60,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ThumbnailPanel.keyGrab = ThumbnailKeyGrab(
             grab: { [weak self] code, action in self?.hotkeys.registerTemporary(keyCode: code, action) },
             release: { [weak self] id in self?.hotkeys.unregisterTemporary(id) })
+        // Pins: Settings' defaults, the click-through way-back shortcut, Difference's screen snapshot.
+        PinSupport.install(hotkeys: hotkeys, settings: settings)
         // Combine… on a fanned-out stack: its captures in the layout window.
         ThumbnailPanel.onCombine = { [weak self] captures in
             self?.coordinator?.showLayout(captures.map { LayoutImage(image: $0.image, scale: $0.scale) })
+        }
+        // Compare on a fanned-out pair: older card as before, newer as after, in the Compare window.
+        ThumbnailPanel.onCompare = { [weak self] pair in
+            self?.coordinator?.openCompare(before: CompareInput(image: pair.before.image, scale: pair.before.scale),
+                                           after: CompareInput(image: pair.after.image, scale: pair.after.scale))
         }
         warmUpCapture()
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
@@ -191,6 +198,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .allInOne:
             Task { await coordinator?.performAllInOne(triggeredAt: t) }
             return
+        case .record:
+            coordinator?.recorder.hotkey()
+            return
         }
         if kind == .activeWindow || kind == .anyWindow { Task { await capture.prefetchShareableContent() } }
         Task { await coordinator?.perform(kind, triggeredAt: t) }
@@ -213,7 +223,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                         Toast.show("Capture history cleared")
                                                     },
                                                     allInOne: { [weak self] in Task { await self?.coordinator?.performAllInOne() } },
-                                                    newLayout: { [weak self] in self?.coordinator?.showLayout([]) }))
+                                                    newLayout: { [weak self] in self?.coordinator?.showLayout([]) },
+                                                    record: { [weak self] in Task { await self?.coordinator?.recorder.recordInteractively() } },
+                                                    recordFullScreen: { [weak self] in Task { await self?.coordinator?.recorder.recordScreen() } },
+                                                    captureAfter: { [weak self] in Task { await self?.coordinator?.captureAfter() } },
+                                                    compareLastTwo: { [weak self] in Task { await self?.coordinator?.compareLastTwo() } },
+                                                    guideRows: { [weak self] in StatusMenu.guideRows(self?.coordinator) },
+                                                    storeImages: { [weak self] in self?.coordinator?.showStoreImages() }))
+            if let statusMenu { coordinator?.recorder.attach(statusMenu) }
         }
     }
 

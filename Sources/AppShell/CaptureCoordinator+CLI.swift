@@ -192,6 +192,7 @@ extension CaptureCoordinator {
     /// The screen (without Inlay's own windows) in `rect`, global points on `d`.
     private func cliShoot(_ rect: CGRect, on d: DisplayInfo, cursor: Bool) async throws(CLIError) -> CGImage {
         do {
+            if let fake = CLIScreenCapture.taskRegion { return fake(rect, d) }   // a test's own fake screen
             return try await CLIScreenCapture.region(rect, d, cursor, settings.hideDesktopIcons)
         } catch {
             throw Self.cliError(error)
@@ -341,8 +342,9 @@ extension CaptureCoordinator {
             case .fullscreen:
                 let img = seconds > 0 ? try await cliShoot(d.cgBounds, on: d, cursor: cursor) : frozen
                 return CLICaptured(image: img, scale: d.scale, display: d.id, rect: d.cgBounds, mode: .fullscreen)
-            case .area, .window, .text:
+            case .area, .window, .text, .record:
                 // The timer captures the screen as it is when the count runs out, not the frozen one.
+                // (Record, picked by the human here, is taken as an area: `capture pick` returns an image.)
                 let img = seconds > 0 ? try await cliShoot(region, on: d, cursor: run.mode == .text ? false : cursor) : frozen
                 if run.mode != .text { settings.lastArea = StoredArea(cgRect: region, displayID: d.id) }
                 return CLICaptured(image: img, scale: d.scale, display: d.id, rect: region, mode: run.mode == .text ? .text : .area)

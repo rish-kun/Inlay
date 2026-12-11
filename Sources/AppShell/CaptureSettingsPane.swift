@@ -15,6 +15,10 @@ final class CaptureSettingsPane: NSView {
                                 style: .small)
     let crosshair = SLCheckbox(title: "Crosshair lines across the screen")
     let allInOneNote = SLLabel("", style: .small)
+    /// Screen recording's rows (RecordingSettingsRows.swift).
+    lazy var recording = RecordingSettingsRows(settings: settings)
+    /// New pins' defaults (PinSettingsRows.swift).
+    lazy var pins = PinSettingsRows(settings: settings)
 
     init(settings: Settings) {
         self.settings = settings
@@ -34,7 +38,7 @@ final class CaptureSettingsPane: NSView {
         crosshair.isOn = settings.crosshairLines
         let key = settings.hotkeys[.allInOne]?.displayString
         allInOneNote.text = (key.map { "\($0) opens it. " } ?? "Give it a shortcut in Hotkeys. ")
-            + "Drag for an area, or press 1–5 for Area, Window, Fullscreen, Scrolling or Text; T sets a timer, R brings back the previous area."
+            + "Drag for an area, or press 1–6 for Area, Window, Fullscreen, Scrolling, Text or Record; T sets a timer, R brings back the previous area."
     }
 
     static func paddingText(_ points: Int) -> String { points == 0 ? "None" : "\(points) pt" }
@@ -77,7 +81,7 @@ final class CaptureSettingsPane: NSView {
             [label("Area selection"), crosshair],
             [SLSeparator(), NSGridCell.emptyContentView],
             [label("All-in-One"), allInOneNote],
-        ]
+        ] + recording.rows(label: label, noteWidth: noteWidth) + pins.rows(label: label, noteWidth: noteWidth)
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 12
         grid.columnSpacing = 16
@@ -94,7 +98,8 @@ final class CaptureSettingsPane: NSView {
             }
         }
         // The all-in-one note starts level with its label.
-        grid.row(at: rows.count - 1).yPlacement = .top
+        grid.row(at: rows.firstIndex { $0.last === allInOneNote } ?? 0).yPlacement = .top
+        grid.row(at: rows.firstIndex { $0.last === recording.note } ?? 0).yPlacement = .top
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
         NSLayoutConstraint.activate([

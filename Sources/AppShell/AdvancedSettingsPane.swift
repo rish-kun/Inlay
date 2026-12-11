@@ -1,6 +1,7 @@
 import AppKit
 import Editor
 import Imaging
+import InlayProtocol
 import SnaplineUI
 
 /// Settings → Advanced: colour picking, the extended canvas, text recognition, the scrolling
@@ -44,6 +45,11 @@ final class AdvancedSettingsPane: NSView {
     /// `export PATH=…` for ~/.zprofile, shown when the link's folder isn't on the login shell's PATH.
     let pathLine = SLLabel("", style: .small)
     let copyPathLine = SLButton(title: "Copy Line")
+    /// MCP clients (Claude Desktop, Cursor, …) start `inlay mcp` themselves, from their own config;
+    /// this copies the entry they need, pointing at the CLI inside this app.
+    let mcpLabel = SLLabel("Use with MCP clients", style: .body)
+    let copyMCPConfig = SLButton(title: "Copy Config")
+    let mcpNote = SLLabel("Paste into your MCP client's settings.", style: .small)
     private let cliInstaller: CLIInstaller
     private let skillInstaller: SkillInstaller
     /// The login shell's PATH, once read (nil until then, or if it can't be).
@@ -132,6 +138,12 @@ final class AdvancedSettingsPane: NSView {
             NSPasteboard.general.setString(pathLine.text, forType: .string)
             Toast.show("Copied")
         }
+        copyMCPConfig.onPress = { [weak self] in
+            guard let self else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Self.mcpConfig(command: cliInstaller.helper.path), forType: .string)
+            Toast.show("Copied")
+        }
     }
 
     // MARK: - Command line
@@ -211,6 +223,7 @@ final class AdvancedSettingsPane: NSView {
         uninstallCLI.isHidden = linkDir == nil
         cliStatus.text = error ?? status
         cliStatus.color = error == nil ? SLTheme.info : SLTheme.statusError
+        copyMCPConfig.isEnabled = cliInstaller.helperExists
         // The PATH hint, once the login shell's PATH is known and the folder isn't on it.
         if let linkDir, let loginPath, !CLIInstaller.isOnPath(linkDir, pathValue: loginPath, home: home) {
             pathLine.text = CLIInstaller.pathLine(for: linkDir, home: home)
@@ -223,6 +236,21 @@ final class AdvancedSettingsPane: NSView {
     }
 
     private var showsPathHint = false
+
+    /// The `mcpServers` entry for an MCP client's config. The bundled CLI's own path, not the
+    /// ~/.local/bin link: clients don't expand `~`, and the link may not exist.
+    static func mcpConfig(command: String) -> String {
+        """
+        {
+          "mcpServers": {
+            "inlay": {
+              "command": \(JSON.string(command).serialized()),
+              "args": ["mcp"]
+            }
+          }
+        }
+        """
+    }
 
     private var agentSkillStatus: String {
         guard skillInstaller.hasSkill else { return "This copy of Inlay has no agent skill." }
@@ -284,7 +312,7 @@ final class AdvancedSettingsPane: NSView {
         }
         colorFormat.widthAnchor.constraint(equalToConstant: 216).isActive = true
         ocrLanguage.widthAnchor.constraint(equalToConstant: 216).isActive = true
-        for note in [historyNote, extendedNote, networkNote, commandLineNote, agentSkillNote, cliStatus, pathLine] {
+        for note in [historyNote, extendedNote, networkNote, commandLineNote, agentSkillNote, cliStatus, pathLine, mcpNote] {
             note.color = SLTheme.info
             note.maxWidth = 520 - GeneralSettingsPane.sideInset * 2 - GeneralSettingsPane.labelColumn - 16
         }
@@ -294,6 +322,8 @@ final class AdvancedSettingsPane: NSView {
         cliButtons.spacing = 10
         cliButtons.detachesHiddenViews = true
         pathLine.color = SLTheme.label
+        let mcp = NSStackView(views: [mcpLabel, copyMCPConfig])
+        mcp.spacing = 10
         let rows: [[NSView]] = [
             [label("Color format"), colorFormat],
             [label("Contrast"), contrast],
@@ -322,6 +352,8 @@ final class AdvancedSettingsPane: NSView {
             [NSGridCell.emptyContentView, cliStatus],
             [NSGridCell.emptyContentView, pathLine],
             [NSGridCell.emptyContentView, copyPathLine],
+            [NSGridCell.emptyContentView, mcp],
+            [NSGridCell.emptyContentView, mcpNote],
         ]
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 12

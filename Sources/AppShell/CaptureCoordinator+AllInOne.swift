@@ -35,6 +35,11 @@ extension CaptureCoordinator {
             let region = ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight)
             let anchor = CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY)
             switch run.mode {
+            case .record:
+                // Record: the area drawn is recorded (after the timer, if one is set).
+                overlay.hidePanels()
+                if seconds > 0, !(await countdown(seconds, on: d)) { break }
+                await recorder.startForUser(.area(region, display: d.id))
             case .scrolling:
                 overlay.hidePanels()
                 if seconds > 0, !(await countdown(seconds, on: d)) { break }
@@ -70,7 +75,8 @@ extension CaptureCoordinator {
         }
         overlay.hidePanels()   // whatever happened, the frozen screen is gone by now
         // Stored once the result is up: the write posts Settings.didChange.
-        if settings.allInOneMode != run.mode { settings.allInOneMode = run.mode }
+        // Record isn't remembered: the next All-in-One is for a screenshot again.
+        if run.mode != .record, settings.allInOneMode != run.mode { settings.allInOneMode = run.mode }
     }
 
     /// The last area captured, on its display (if that display is still connected), in its local points.
