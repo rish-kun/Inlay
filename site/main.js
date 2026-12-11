@@ -642,6 +642,17 @@
     var hovered = false, focused = false; // either one holds the name still
     var TURNS = 3;
 
+    // The pill fits the name it shows. Each name is measured on its own (they're stacked in one
+    // grid cell, left-aligned), and the pill's padding and border are added back since the page
+    // sizes boxes by their border.
+    function fit(item) {
+      var style = getComputedStyle(box);
+      var extra = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) +
+        parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+      box.style.width = Math.ceil(item.getBoundingClientRect().width + extra) + 'px';
+    }
+    function refit() { fit(items[at]); }
+
     function step() {
       if (hovered || focused || document.hidden) return;
       var from = items[at];
@@ -651,6 +662,7 @@
       from.classList.add('is-out');
       to.classList.remove('is-out');
       to.classList.add('is-on');
+      fit(to);
       setTimeout(function () { from.classList.remove('is-out'); }, 450);
       if (at === 0 && ++turns >= TURNS) stop();
     }
@@ -667,6 +679,7 @@
         item.classList.toggle('is-on', i === 0);
       });
       at = 0;
+      refit();
     }
     if (link) {
       link.addEventListener('mouseenter', function () { hovered = true; });
@@ -675,6 +688,10 @@
       link.addEventListener('focusout', function () { focused = false; });
     }
     onChange(calmQuery, function () { if (calmQuery.matches) rest(); else start(); });
+    // Widths change once the web fonts arrive and when text zoom changes the layout.
+    refit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+    window.addEventListener('resize', refit, { passive: true });
     start();
   })();
 

@@ -738,7 +738,8 @@ h2 em { display: block; }
 }
 
 /* The second promise: someone else can take the screenshot. One name at a time slides
-   through the pill; the pill is as wide as the longest name, so the sentence never moves. */
+   through the pill, and the pill's width eases to fit each name (main.js sets it; without
+   script it stays as wide as the longest name). */
 .hero-agent { margin-top: 14px; color: var(--body); font-size: 1.125rem; }
 .hero-agent a {
   display: inline-flex;
@@ -762,9 +763,11 @@ h2 em { display: block; }
   font-size: 0.9375rem;
   font-weight: 600;
   text-align: left;
+  transition: width 0.4s var(--ease);
 }
 .rot-item {
   grid-area: 1 / 1;
+  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 8px;
