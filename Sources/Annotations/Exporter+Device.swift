@@ -5,7 +5,8 @@ extension Exporter {
     /// A backdrop with a device: the fill, the device's shadow, the crop on its screen (bars of the
     /// crop's edge colour where the shapes differ), the device over it, then every annotation on top,
     /// unclipped, so one that reaches past the crop (a loupe, a lifted card) breaks out over the
-    /// device and the fill. `ctx` is y-down canvas pixels.
+    /// device and the fill, and last the spotlights' dim over the crop, as the canvas layers them
+    /// (and as the export without a device draws them). `ctx` is y-down canvas pixels.
     static func drawOnDevice(_ device: PlacedDevice, base: CGImage, picture: CGImage, document: EditorDocument, backdrop: Backdrop,
                              layout: BackdropLayout, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage?, in ctx: CGContext) {
         let canvas = CGRect(origin: .zero, size: layout.canvas)
@@ -26,8 +27,6 @@ extension Exporter {
             ctx.clip(to: shown)
             AnnotationRenderer.drawUpright(picture, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: ctx)
             ctx.restoreGState()
-            // The spotlights dim the screenshot, under the glass.
-            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
         }
         ctx.restoreGState()
         ctx.saveGState()
@@ -37,6 +36,10 @@ extension Exporter {
         ctx.saveGState()
         ctx.concatenate(toCanvas)
         AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets), clips: document.clips)
+        // The spotlights dim what the crop shows, annotations included, above everything.
+        if !shown.isNull {
+            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
+        }
         ctx.restoreGState()
         BackdropRenderer.forEachCorner(of: canvas, radius: backdrop.outerRadius * scale, in: ctx) { ctx.clear(canvas) }
     }
@@ -44,7 +47,8 @@ extension Exporter {
 
 extension Exporter {
     /// A document split for a device scene: the screenshot as the screen shows it (the crop, with
-    /// the effects and the spotlights' dim) and its annotations on their own, over the whole canvas
+    /// the effects) and its annotations on their own with the spotlights' dim over them (on the
+    /// screen when there are no others), over the whole canvas
     /// (`overlay.rect` in the screen picture's pixels, reaching past it where they do), so they can
     /// draw over the device. No backdrop, no resize. Nil if nothing of the image shows.
     public static func deviceShot(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets,
@@ -64,12 +68,18 @@ extension Exporter {
         guard let screen = context(shown.size) else { return nil }
         screen.translateBy(x: -shown.minX, y: -shown.minY)
         AnnotationRenderer.drawUpright(picture, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: screen)
-        AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: screen)
-        guard let screenImage = screen.makeImage() else { return nil }
+        // The spotlights' dim goes over the annotations, as the editor layers it: in the overlay
+        // when there is one, else on the screen.
         let drawn = document.annotations.filter { if case .spotlight = $0.shape { false } else { true } }
-        guard !drawn.isEmpty, let over = context(canvas.size) else { return (screenImage, nil) }
+        let over = drawn.isEmpty ? nil : context(canvas.size)
+        if over == nil {
+            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: screen)
+        }
+        guard let screenImage = screen.makeImage() else { return nil }
+        guard let over else { return (screenImage, nil) }
         over.translateBy(x: -canvas.minX, y: -canvas.minY)
         AnnotationRenderer.drawAll(document.annotations, in: over, scale: scale, context: RenderContext(base: base, assets: assets), clips: document.clips)
+        AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: over)
         return (screenImage, over.makeImage().map { DeviceScene.Overlay(image: $0, rect: canvas.offsetBy(dx: -shown.minX, dy: -shown.minY)) })
     }
 }

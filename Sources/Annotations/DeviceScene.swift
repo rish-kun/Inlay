@@ -180,6 +180,9 @@ public struct DeviceScene: Sendable {
         var pose: Pose
         /// The geometry's units per millimetre at a density of one pixel per millimetre (1, or the browser's points).
         var pointsPerMM: CGFloat
+        /// The shot's overlay (annotations reaching past the screen), millimetres from the device's
+        /// centre, before its tilt; nil without one.
+        var overlay: CGRect? = nil
     }
 
     private func items() -> [Item] {
@@ -190,9 +193,13 @@ public struct DeviceScene: Sendable {
             // Millimetres per pixel of this screenshot at its native density.
             let mmPerPx = kind == .browser ? Self.mmPerPoint / g.unit : 1 / g.unit
             let k = mmPerPx * max(shot.pose.scale, 0.05)
+            let overlay = shot.overlay.map { o -> CGRect in
+                let r = overlayRect(o, shot: shot, g: g)
+                return CGRect(x: (r.minX - g.size.width / 2) * k, y: (r.minY - g.size.height / 2) * k, width: r.width * k, height: r.height * k)
+            }
             return Item(kind: kind, landscape: landscape, screen: CGSize(width: screenPx.width * k, height: screenPx.height * k),
                         size: CGSize(width: g.size.width * k, height: g.size.height * k), pose: shot.pose,
-                        pointsPerMM: kind == .browser ? 1 / Self.mmPerPoint : 1)
+                        pointsPerMM: kind == .browser ? 1 / Self.mmPerPoint : 1, overlay: overlay)
         }
     }
 
@@ -207,14 +214,19 @@ public struct DeviceScene: Sendable {
             centres[i].x += items[i].pose.offset.x * items[i].size.width
             centres[i].y += items[i].pose.offset.y * items[i].size.height
         }
-        func box(_ i: Int) -> CGRect {
+        /// The device's bounds after its tilt; `overlay` adds its annotations reaching past it.
+        func box(_ i: Int, overlay: Bool = false) -> CGRect {
             let s = items[i].size
-            let corners = [CGPoint(x: -s.width / 2, y: -s.height / 2), CGPoint(x: s.width / 2, y: -s.height / 2),
-                           CGPoint(x: s.width / 2, y: s.height / 2), CGPoint(x: -s.width / 2, y: s.height / 2)]
+            var rect = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
+            if overlay, let o = items[i].overlay { rect = rect.union(o) }
+            let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                           CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
             let r = CGAffineTransform(rotationAngle: items[i].pose.tilt * .pi / 180)
             return Placement.bounds(corners.map { $0.applying(r) }).offsetBy(dx: centres[i].x, dy: centres[i].y)
         }
-        var extent = items.indices.map(box).reduce(CGRect.null) { $0.union($1) }
+        // Rising devices are cropped by the bottom edge anyway: they frame the devices alone. The
+        // other presets keep every annotation reaching past a device (a callout beside it) in the picture.
+        var extent = items.indices.map { box($0, overlay: preset != .rise) }.reduce(CGRect.null) { $0.union($1) }
         var canvas: CGRect
         if preset == .rise {
             // As tall as the devices; their top a seventh of the way down, so the bottom edge crops them.
@@ -228,7 +240,7 @@ public struct DeviceScene: Sendable {
                     items[i].size.width *= s; items[i].size.height *= s; items[i].screen.width *= s; items[i].screen.height *= s
                     centres[i] = CGPoint(x: extent.midX + (centres[i].x - extent.midX) * s, y: extent.minY + (centres[i].y - extent.minY) * s)
                 }
-                extent = items.indices.map(box).reduce(CGRect.null) { $0.union($1) }
+                extent = items.indices.map { box($0) }.reduce(CGRect.null) { $0.union($1) }
                 w = h * wanted
             }
             canvas = CGRect(x: extent.midX - w / 2, y: extent.minY - top, width: w, height: h)

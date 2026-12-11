@@ -4,8 +4,8 @@ import os
 
 /// Keeps the agent skill installed for the coding agents on this Mac: `<skills>/inlay/SKILL.md` (the
 /// short skill) and `reference.md` (the long guide), the same files `inlay describe --skill --install`
-/// writes. The app refreshes them at every launch, so a new or updated Inlay.app brings its own copy,
-/// and when the user installs the command-line tool.
+/// writes. An installed app (in /Applications or ~/Applications) refreshes them at every launch, so a
+/// new or updated Inlay.app brings its own copy; any copy does when the user installs the command-line tool.
 ///
 /// Only agents that are set up get it: Claude Code when `~/.claude` exists, Codex when `~/.codex`
 /// does. Their folders are never created. A file is written only when its text differs, and only if
@@ -72,16 +72,37 @@ struct SkillInstaller: Sendable {
         guard let skill, let reference else { return .unchanged }
         let files = [(folder.appendingPathComponent(AgentSkill.skillFile), AgentSkill.installedSkill(skill)),
                      (folder.appendingPathComponent(AgentSkill.referenceFile), AgentSkill.installedReference(reference))]
-        let existing = files.map { try? String(contentsOf: $0.0, encoding: .utf8) }
+        let existing = files.map { Self.existing($0.0) }
         // All or nothing: the short skill points at reference.md, so one without the other is no use.
-        if existing.contains(where: { $0.map { !AgentSkill.isReplaceable($0) } ?? false }) { return .keptUsersOwn }
+        // A file that's there but can't be read or decoded can't be shown to be Inlay's: it's kept.
+        if existing.contains(where: { !AgentSkill.mayWrite(over: $0) }) { return .keptUsersOwn }
         var wrote = false
-        for ((url, text), old) in zip(files, existing) where old != text {
+        for ((url, text), old) in zip(files, existing) where old != .bytes(Array(text.utf8)) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
             wrote = true
         }
         return wrote ? .installed : .unchanged
+    }
+
+    /// What's at `url`: nothing (it, or a folder above it, doesn't exist), something that can't be
+    /// read, or its bytes. A missing file and an unreadable one are never confused.
+    static func existing(_ url: URL) -> AgentSkill.Existing {
+        var st = stat()
+        if lstat(url.path, &st) != 0 { return errno == ENOENT || errno == ENOTDIR ? .absent : .unreadable }
+        guard st.st_mode & S_IFMT != S_IFDIR, let data = try? Data(contentsOf: url) else { return .unreadable }
+        return .bytes(Array(data))
+    }
+
+    /// Whether the app at `bundle` is an installed copy: in /Applications or ~/Applications (or a
+    /// folder inside either). Only an installed app refreshes the skill by itself at launch, so a
+    /// build run from a build folder (perf checks, development) never writes into agents' folders.
+    /// Installing the command-line tool and `inlay describe --skill --install` stay explicit.
+    static func isInstalledApp(_ bundle: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let path = bundle.standardizedFileURL.resolvingSymlinksInPath().path
+        guard path.hasSuffix(".app") else { return false }
+        let roots = ["/Applications", home.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("Applications").path]
+        return roots.contains { path.hasPrefix($0 + "/") }
     }
 
     /// Installs or refreshes the skill for every agent that's set up. Failures are logged, never shown:

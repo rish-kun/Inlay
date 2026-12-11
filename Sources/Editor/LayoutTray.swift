@@ -4,6 +4,11 @@ import SnaplineUI
 /// The layout window's strip of images, in layout order, then an Add tile. Drag an image sideways
 /// to move it: it lifts and follows the pointer while the others slide apart to make room, and it
 /// settles where it's let go. Hovering an image shows its remove badge.
+///
+/// It takes the keyboard as a list does: Tab reaches it, ← → move between the images (in Devices
+/// mode that picks the image, as a click does), ⌥← ⌥→ move the image itself, Delete removes it.
+/// The image under the keyboard has the focus ring; VoiceOver reads each as "Image 2 of 5,
+/// 1200 × 800", with Remove and Move actions.
 @MainActor
 final class LayoutTray: NSView {
     struct Item {
@@ -11,6 +16,8 @@ final class LayoutTray: NSView {
         let thumbnail: CGImage
         /// Width over height.
         let aspect: CGFloat
+        /// The image's own size in pixels, for VoiceOver (zero: not given).
+        var pixelSize: CGSize = .zero
     }
 
     /// The new order (item ids), after a drag.
@@ -39,6 +46,13 @@ final class LayoutTray: NSView {
     private var hovered: UUID?
     private let badge = CALayer()
     private var drag: (id: UUID, grab: CGFloat, start: CGFloat, moved: Bool, order: [UUID])?
+    /// The image the keyboard is on: the selected one while `selectable`, else one of its own.
+    private var cursorID: UUID?
+    /// The focus ring round the keyboard's image, shown while the tray has the keyboard and was
+    /// last used from it (a click selects without a ring, as lists do).
+    private let focusRing = CALayer()
+    private var keyboardActive = false { didSet { if keyboardActive != oldValue { placeFocusRing() } } }
+    private var elements: [UUID: LayoutTrayElement] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -52,6 +66,12 @@ final class LayoutTray: NSView {
         badge.isHidden = true
         badge.zPosition = 10
         layer?.addSublayer(badge)
+        focusRing.isHidden = true
+        focusRing.zPosition = 8
+        focusRing.borderWidth = 3
+        focusRing.cornerRadius = Self.radius + 3
+        focusRing.cornerCurve = .continuous
+        layer?.addSublayer(focusRing)
         setAccessibilityRole(.list)
         setAccessibilityLabel("Images in the layout")
     }
@@ -92,9 +112,11 @@ final class LayoutTray: NSView {
         }
         items = new
         if let h = hovered, !ids.contains(h) { hovered = nil }
+        if let c = cursorID, !ids.contains(c) { cursorID = nil }
         updateColors()
         place(animated: false)
         setAccessibilityValue("\(items.count) image\(items.count == 1 ? "" : "s")")
+        updateElements()
     }
 
     /// Each item's x in `order`, from the left.
@@ -128,6 +150,7 @@ final class LayoutTray: NSView {
         let end = order.last.map { (x[$0] ?? 0) + Self.width(aspect($0)) + Self.spacing } ?? Self.leading
         addTile.frame = CGRect(x: end, y: y, width: Self.height, height: Self.height)
         placeBadge()
+        placeFocusRing(animated: animated)
     }
 
     private func placeBadge() {
@@ -151,7 +174,10 @@ final class LayoutTray: NSView {
             l.sublayers?.first?.borderColor = ringed ? accent : edge
             l.sublayers?.first?.borderWidth = ringed ? 2 : 1
         }
+        focusRing.borderColor = SLTheme.cgColor(SLTheme.focusRing, in: self)
         CATransaction.commit()
+        placeFocusRing()
+        for (id, e) in elements { e.selected = selectable && id == selectedID }
         badge.contents = Self.badgeImage(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
@@ -178,6 +204,128 @@ final class LayoutTray: NSView {
             return true
         }
     }
+
+    // MARK: Keyboard
+
+    override var acceptsFirstResponder: Bool { !items.isEmpty }
+    override var canBecomeKeyView: Bool { !items.isEmpty }
+
+    override func becomeFirstResponder() -> Bool {
+        keyboardActive = true
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        keyboardActive = false
+        return true
+    }
+
+    /// The image the keyboard acts on: the selected one in Devices mode, else the last one moved
+    /// to, else the first.
+    var keyboardItem: UUID? {
+        let ids = items.map(\.id)
+        if selectable, let s = selectedID, ids.contains(s) { return s }
+        if let c = cursorID, ids.contains(c) { return c }
+        return ids.first
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !handleKey(event) { super.keyDown(with: event) }
+    }
+
+    /// ← → move between images (Home and End to the ends), ⌥← ⌥→ move the image, Delete removes
+    /// it. False for any other key.
+    @discardableResult
+    func handleKey(_ event: NSEvent) -> Bool {
+        let ids = items.map(\.id)
+        guard let current = keyboardItem, let i = ids.firstIndex(of: current) else { return false }
+        let option = event.modifierFlags.contains(.option)
+        switch event.keyCode {
+        case 123, 124:   // ← →
+            let step = event.keyCode == 123 ? -1 : 1
+            if option { move(current, by: step) } else { focus(ids[min(max(i + step, 0), ids.count - 1)]) }
+        case 115: focus(ids[0])                 // Home
+        case 119: focus(ids[ids.count - 1])     // End
+        case 51, 117:                           // Delete, Forward Delete
+            let next = i + 1 < ids.count ? ids[i + 1] : (i > 0 ? ids[i - 1] : nil)
+            onRemove?(current)
+            if let next { focus(next) }
+        default:
+            return false
+        }
+        keyboardActive = true
+        return true
+    }
+
+    /// Puts the keyboard on `id`; in Devices mode that selects it.
+    private func focus(_ id: UUID) {
+        cursorID = id
+        if selectable, id != selectedID { onSelect?(id) }
+        placeFocusRing()
+        if let l = layers[id] { scrollToVisible(l.frame.insetBy(dx: -Self.spacing, dy: 0)) }
+        if let e = elements[id] { NSAccessibility.post(element: e, notification: .focusedUIElementChanged) }
+    }
+
+    /// Moves `id` one place left or right, as a drag there would.
+    func move(_ id: UUID, by step: Int) {
+        var order = items.map(\.id)
+        guard let i = order.firstIndex(of: id), order.indices.contains(i + step) else { return }
+        order.swapAt(i, i + step)
+        items = order.compactMap { o in items.first { $0.id == o } }
+        cursorID = id
+        place(animated: true)
+        updateElements()
+        onReorder?(order)
+        if let l = layers[id] { scrollToVisible(l.frame.insetBy(dx: -Self.spacing, dy: 0)) }
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: "Image \(i + step + 1) of \(order.count)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    private func placeFocusRing(animated: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        CATransaction.setAnimationDuration(0.2)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        if keyboardActive, drag == nil, let id = keyboardItem, layers[id] != nil {
+            focusRing.frame = order(of: id).insetBy(dx: -4, dy: -4)
+            focusRing.isHidden = false
+        } else {
+            focusRing.isHidden = true
+        }
+        CATransaction.commit()
+    }
+
+    /// Where `id` sits in the current order (its frame before any lift).
+    private func order(of id: UUID) -> CGRect {
+        let x = xs(drag?.order ?? items.map(\.id))[id] ?? 0
+        let y = ((bounds.height - Self.height) / 2).rounded()
+        return CGRect(x: x, y: y, width: Self.width(aspect(id)), height: Self.height)
+    }
+
+    // MARK: Accessibility
+
+    private func updateElements() {
+        let ids = Set(items.map(\.id))
+        elements = elements.filter { ids.contains($0.key) }
+        for (n, item) in items.enumerated() {
+            let e = elements[item.id] ?? LayoutTrayElement(tray: self, id: item.id)
+            elements[item.id] = e
+            var label = "Image \(n + 1) of \(items.count)"
+            if item.pixelSize.width > 0 { label += ", \(Int(item.pixelSize.width)) × \(Int(item.pixelSize.height))" }
+            e.setAccessibilityLabel(label)
+            e.setAccessibilityFrameInParentSpace(order(of: item.id))
+            e.selected = selectable && item.id == selectedID
+        }
+        setAccessibilityChildren(items.compactMap { elements[$0.id] } + [addTile])
+    }
+
+    /// For VoiceOver's actions on an image.
+    fileprivate func accessibilityPress(_ id: UUID) {
+        cursorID = id
+        if selectable { onSelect?(id) }
+    }
+
+    fileprivate func accessibilityRemove(_ id: UUID) { onRemove?(id) }
 
     // MARK: Pointer
 
@@ -208,6 +356,10 @@ final class LayoutTray: NSView {
         let p = convert(event.locationInWindow, from: nil)
         if onBadge(p), let h = hovered { onRemove?(h); return }
         guard let id = item(at: p), let l = layers[id] else { return }
+        // A click puts the keyboard here too, without the ring.
+        window?.makeFirstResponder(self)
+        keyboardActive = false
+        cursorID = id
         drag = (id, p.x - l.frame.minX, p.x, false, items.map(\.id))
     }
 
@@ -264,6 +416,7 @@ final class LayoutTray: NSView {
         if d.moved, d.order != items.map(\.id) {
             items = d.order.compactMap { id in items.first { $0.id == id } }
             place(animated: true)
+            updateElements()
             onReorder?(d.order)
         } else {
             place(animated: true)
@@ -284,6 +437,49 @@ final class LayoutTray: NSView {
 
     @objc private func removeFromMenu(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? UUID { onRemove?(id) }
+    }
+}
+
+/// One image in the tray, for VoiceOver: pressing it picks it (Devices mode), with Remove and
+/// Move Left / Move Right actions.
+private final class LayoutTrayElement: NSAccessibilityElement, @unchecked Sendable {
+    nonisolated(unsafe) private weak var tray: LayoutTray?
+    private let id: UUID
+    nonisolated(unsafe) var selected = false
+
+    @MainActor init(tray: LayoutTray, id: UUID) {
+        self.tray = tray
+        self.id = id
+        super.init()
+        setAccessibilityParent(tray)
+        setAccessibilityRole(.image)
+        setAccessibilityRoleDescription("image")
+        let actions: [(String, @MainActor @Sendable (LayoutTray, UUID) -> Void)] = [
+            ("Remove", { t, id in t.accessibilityRemove(id) }),
+            ("Move Left", { t, id in t.move(id, by: -1) }),
+            ("Move Right", { t, id in t.move(id, by: 1) }),
+        ]
+        setAccessibilityCustomActions(actions.map { name, act in
+            NSAccessibilityCustomAction(name: name) { [weak tray] in
+                MainActor.assumeIsolated {
+                    guard let tray else { return false }
+                    act(tray, id)
+                    return true
+                }
+            }
+        })
+    }
+
+    override func isAccessibilitySelected() -> Bool { selected }
+
+    // Accessibility calls come on the main thread.
+    override func accessibilityPerformPress() -> Bool {
+        let id = id
+        return MainActor.assumeIsolated { [tray] in
+            guard let tray else { return false }
+            tray.accessibilityPress(id)
+            return true
+        }
     }
 }
 

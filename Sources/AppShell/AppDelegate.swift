@@ -1,4 +1,5 @@
 import AppKit
+import Annotations
 import Capture
 import Editor
 import Imaging
@@ -44,8 +45,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let history = CaptureHistory(directory: CaptureHistory.standardDirectory)
         coordinator?.history = history
         // Per-app styles: self-test builds leave them off too, so they never learn from (or change) the user's.
-        coordinator?.styles = AppStyles(file: AppStyles.standardFile)
-        SettingsWindowController.appStyles = coordinator?.styles
+        let styles = AppStyles(file: AppStyles.standardFile)
+        coordinator?.styles = styles
+        SettingsWindowController.appStyles = styles
+        // Background photos a style or a kept capture still uses are never pruned.
+        BackgroundStore.references.register("styles", styles.photoSource)
+        BackgroundStore.references.register("history") { [history] in history.photoIDs() }
         // Expired captures go at launch; with the setting off, any left from before go too.
         if settings.keepCaptureHistory { history.prune() } else { history.removeAll() }
         #endif
@@ -75,9 +80,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         appliedHotkeys = settings.hotkeys
         appliedHideIcon = settings.hideMenuBarIcon
         updateCommandLine()
-        // A new or updated copy of the app refreshes the agent skill it ships (off the main thread).
+        // A new or updated copy of the app refreshes the agent skill it ships (off the main thread);
+        // only an installed copy does this by itself, never a build run from a build folder.
         appliedKeepAgentSkill = settings.keepAgentSkill
-        if appliedKeepAgentSkill { refreshAgentSkill() }
+        if appliedKeepAgentSkill, SkillInstaller.isInstalledApp(Bundle.main.bundleURL) { refreshAgentSkill() }
         observers.append(NotificationCenter.default.addObserver(forName: Settings.didChange, object: settings, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         })

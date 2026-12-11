@@ -311,6 +311,29 @@ enum Tone {
         Par.each(l.count) { i in l.p[i] = clamp01((l.p[i] - low) * scale) }
     }
 
+    /// `l` given more contrast about its own middle, in place: its darkest and lightest 1.5% spread
+    /// toward 0.08…0.92 (by at most `maxGain`×), but a light picture stays light and a dark one
+    /// dark, so a pale gradient doesn't turn into a flat mid-grey.
+    static func keyed(_ l: Plane, maxGain: Float) {
+        var hist = [Int](repeating: 0, count: 256)
+        let step = max(1, l.count / 200_000)
+        var n = 0, sum: Float = 0
+        for i in stride(from: 0, to: l.count, by: step) {
+            let v = clamp01(l.p[i])
+            hist[Int(v * 255)] += 1
+            sum += v
+            n += 1
+        }
+        let cut = max(1, n * 15 / 1000)
+        var acc = 0, lo = 0, hi = 255
+        for (i, c) in hist.enumerated() { acc += c; if acc >= cut { lo = i; break } }
+        acc = 0
+        for (i, c) in hist.enumerated().reversed() { acc += c; if acc >= cut { hi = i; break } }
+        let mean = sum / Float(max(n, 1))
+        let gain = min(0.84 / max(Float(hi - lo) / 255, 0.001), maxGain)
+        Par.each(l.count) { i in l.p[i] = clamp01(mean + (l.p[i] - mean) * gain) }
+    }
+
     /// A Euclidean spot: 0 at a cell's centre rising to 1 at its corners, for print screens. Ink
     /// goes where a pixel's darkness is above it, so dots grow, touch, then leave holes.
     @inline(__always) static func spot(_ x: Float, _ y: Float, cos c: Float, sin s: Float, spacing: Float) -> Float {

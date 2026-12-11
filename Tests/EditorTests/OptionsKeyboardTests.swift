@@ -108,21 +108,23 @@ import SnaplineUI
 }
 
 @Test @MainActor func theBackdropPresetGridTakesTheKeyboard() {
-    // The grid's places: gradients 0–11 (two rows of six), colours 12–17, scenes 18–23, desktop 24
-    // beside Image File… 25, Unsplash… 26 under it, then the finishes 27–37 (None first) four to a row.
+    // The grid's places: gradients 0–11 (two rows of six), colours 12–17, scenes 18–23, the three
+    // picture tiles 24–26 (desktop, Image File…, Unsplash…), the finishes 27–37 (None first) four
+    // to a row, then the Amount slider 38.
     typealias G = BackdropPresetGrid
-    #expect(G.rows == [Array(0...5), Array(6...11), Array(12...17), Array(18...23), [24, 25], [26], Array(27...30), Array(31...34), Array(35...37)])
+    #expect(G.rows == [Array(0...5), Array(6...11), Array(12...17), Array(18...23), [24, 25, 26], Array(27...30), Array(31...34), Array(35...37), [38]])
     #expect(G.place(after: .right, from: nil, home: 3) == 3)              // the first key rings the chip in use
     #expect(G.place(after: .right, from: 5, home: 0) == 6)                // on past a row's end
     #expect(G.place(after: .left, from: 0, home: 0) == 0)
-    #expect(G.place(after: .right, from: 37, home: 0) == 37)
+    #expect(G.place(after: .right, from: 38, home: 0) == 38)
     #expect(G.place(after: .down, from: 3, home: 0) == 9)
-    #expect(G.place(after: .down, from: 21, home: 0) == 25)               // the nearest in the short picture row
-    #expect(G.place(after: .down, from: 37, home: 0) == 37)
+    #expect(G.place(after: .down, from: 21, home: 0) == 26)               // the nearest in the shorter picture row
+    #expect(G.place(after: .down, from: 37, home: 0) == 38)
+    #expect(G.place(after: .down, from: 38, home: 0) == 38)
     #expect(G.place(after: .up, from: 25, home: 0) == 19)
     #expect(G.place(after: .up, from: 2, home: 0) == 2)
-    #expect(G.place(after: .next, from: 37, home: 0) == 0)                // Tab goes round
-    #expect(G.place(after: .previous, from: 0, home: 0) == 37)
+    #expect(G.place(after: .next, from: 38, home: 0) == 0)                // Tab goes round
+    #expect(G.place(after: .previous, from: 0, home: 0) == 38)
 
     let grid = G(selected: Backdrop(fill: Backdrop.solidPresets[0]))
     var picked: [Backdrop.Fill] = []
@@ -131,15 +133,27 @@ import SnaplineUI
     #expect(grid.popoverKeyDown(key(125)) && grid.focused == 12 && grid.solids[0].showsKeyFocus)
     #expect(grid.popoverKeyDown(key(125)) && grid.focused == 18 && grid.scenes[0].showsKeyFocus)
     #expect(grid.popoverKeyDown(key(125)) && grid.focused == 24 && grid.desktop.showsKeyFocus && !grid.solids[0].showsKeyFocus)
-    #expect(grid.popoverKeyDown(key(36)) && picked == [.wallpaper(blur: 0.5)] && grid.desktop.isSelected)
+    #expect(grid.popoverKeyDown(key(36)) && picked == [.wallpaper(blur: 0.5)] && grid.desktop.isSelected && !grid.chooseImage.isSelected)
+    #expect(grid.popoverKeyDown(key(124)) && grid.focused == 25 && grid.chooseImage.showsKeyFocus)
+    #expect(grid.popoverKeyDown(key(124)) && grid.focused == 26 && grid.unsplash.showsKeyFocus)
     // ↓ to the finishes; Return gives the background a finish, and the amount slider wakes.
     var finishes: [BackgroundFinish?] = []
     grid.onFinish = { f, final in if final { finishes.append(f) } }
-    #expect(!grid.amount.isEnabled)
-    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 26 && grid.unsplash.showsKeyFocus)
-    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 27 && grid.finishes[0].showsKeyFocus)
-    #expect(grid.popoverKeyDown(key(124)) && grid.focused == 28)
+    #expect(!grid.amount.isEnabled && grid.finishName.text == "None")
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 29 && grid.finishes[2].showsKeyFocus)
+    #expect(grid.finishName.text == "Newsprint")                          // the keyboard's chip is named
+    #expect(grid.popoverKeyDown(key(123)) && grid.focused == 28)
     #expect(grid.popoverKeyDown(key(36)) && finishes == [BackgroundFinish(.risograph)] && grid.finishes[1].isSelected && grid.amount.isEnabled)
+    #expect(grid.finishName.text == "Risograph")
+    // ↓ ↓ ↓ to the Amount slider: ← → move it by 5, ⌥ by 1, each a finished change.
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 32)
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 36)
+    #expect(grid.popoverKeyDown(key(125)) && grid.focused == 38 && grid.amount.showsKeyFocus)
+    #expect(grid.popoverKeyDown(key(123)) && grid.amount.value == 95 && grid.focused == 38)
+    #expect(grid.popoverKeyDown(key(123, "", .option)) && grid.amount.value == 94)
+    #expect(grid.popoverKeyDown(key(124)) && grid.amount.value == 95)
+    #expect(finishes.last == BackgroundFinish(.risograph, amount: 95) && finishes.count == 4)
+    #expect(grid.finishName.text == "Risograph")
     // VoiceOver: a radio group of named presets, the one in use selected.
     #expect(grid.accessibilityRole() == .radioGroup)
     #expect(grid.gradients[0].accessibilityLabel() == "Coral" && grid.solids[0].accessibilityLabel() == "White")

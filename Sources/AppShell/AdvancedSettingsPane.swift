@@ -115,7 +115,7 @@ final class AdvancedSettingsPane: NSView {
             }
         }
         openAccessibility.onPress = {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            NSWorkspace.shared.open(AccessibilityPrompt.settingsURL)
         }
         allowCommandLine.onChange = { s.allowCommandLine = $0 }
         notifyOnCommandLineCapture.onChange = { s.notifyOnCommandLineCapture = $0 }

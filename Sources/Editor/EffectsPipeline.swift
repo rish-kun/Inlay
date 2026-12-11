@@ -133,7 +133,7 @@ final class EffectsPipeline {
 }
 
 /// One render's inputs, handed to the render queue. Images are immutable, so sharing them is safe.
-private struct Render: @unchecked Sendable {
+struct Render: @unchecked Sendable {
     var source: CGImage
     var effects: [ImageEffect]
     var scale: CGFloat
@@ -152,8 +152,23 @@ private struct Render: @unchecked Sendable {
     func run() -> Output {
         guard let base = downscale.map({ EffectRenderer.downscaled(source, by: $0) }) ?? source else { return Output() }
         let f = CGFloat(base.width) / CGFloat(fullWidth)
-        let image = EffectRenderer.apply(effects, to: base, scale: scale * f,
-                                         frame: CGRect(x: frame.minX * f, y: frame.minY * f, width: frame.width * f, height: frame.height * f))
+        let image = EffectRenderer.apply(Self.effects(effects, scaledBy: f), to: base, scale: scale * f, frame: Self.scaled(frame, by: f))
         return Output(source: base, image: image)
+    }
+
+    /// The effects for a picture `f` times the base's size. Lengths in points follow `scale`; the
+    /// one thing in image pixels, Focus's area, is scaled here, so a preview keeps it where the
+    /// full-size render does. (Angles, percentages and colours don't depend on size.)
+    static func effects(_ effects: [ImageEffect], scaledBy f: CGFloat) -> [ImageEffect] {
+        guard f != 1 else { return effects }
+        return effects.map { e in
+            var e = e
+            e.rect = e.rect.map { scaled($0, by: f) }
+            return e
+        }
+    }
+
+    static func scaled(_ r: CGRect, by f: CGFloat) -> CGRect {
+        CGRect(x: r.minX * f, y: r.minY * f, width: r.width * f, height: r.height * f)
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Annotations
+import Imaging
 import Testing
 import TestSupport
 @testable import Editor
@@ -98,4 +99,73 @@ private func bytes(_ image: CGImage) -> [UInt8] {
     e.editorUndo(nil)
     e.editorRedo(nil)
     #expect(e.pictureLoad == nil && e.canvas.wallpaper === shown)
+}
+
+// Review fix: Fade has three sliders; the bar used to keep controls for two and trapped on Fade.
+// Every kind, added and then picked again (as opening Effects with it selected does), lays out
+// with every control inside the bar, in light and dark, wide and narrow.
+@Test @MainActor func theBarShowsEveryKindWithAllItsSlidersInside() async {
+    #expect(EffectsBar.maxParameters == ImageEffect.Kind.allCases.map(\.parameters.count).max())
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        let e = makeEditor()
+        e.currentTool = .effects
+        let bar = e.effectsBar
+        bar.appearance = NSAppearance(named: appearance)
+        for kind in ImageEffect.Kind.allCases { bar.add(kind) }
+        #expect(e.editorDocument.effects.map(\.kind) == ImageEffect.Kind.allCases)
+        for kind in ImageEffect.Kind.allCases {
+            // Picked again from scratch: a bar configured with this kind selected.
+            let id = e.editorDocument.effects.first { $0.kind == kind }!.id
+            bar.configure(e.editorDocument.effects, select: id)
+            for width in [900.0, 600, 420] {
+                let size = bar.fit(maxWidth: width)
+                #expect(size.width <= width, "\(kind) at \(width)")
+                bar.frame = CGRect(origin: .zero, size: size)
+                bar.layoutSubtreeIfNeeded()
+                bar.layout()
+                let shown = bar.subviews.filter { !$0.isHidden }
+                #expect(shown.allSatisfy { bar.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0.frame) }, "\(kind) at \(width) clips")
+                // One labelled slider per parameter, each showing its value.
+                let sliders = bar.sliders.filter { !$0.isHidden }
+                #expect(sliders.count == kind.parameters.count, "\(kind)")
+                for (i, spec) in kind.parameters.enumerated() {
+                    #expect(bar.valueLabels[i].text == spec.text(e.editorDocument.effects.first { $0.kind == kind }![spec.parameter]))
+                }
+            }
+        }
+        // Fade's third slider (Edge) edits the angle.
+        let fade = e.editorDocument.effects.first { $0.kind == .fade }!
+        bar.configure(e.editorDocument.effects, select: fade.id)
+        bar.sliders[2].setValueFromUser(90, final: true)
+        #expect(e.editorDocument.effects.first { $0.kind == .fade }?.angle == 90)
+        await settle(e)
+    }
+}
+
+// Review fix: a slider preview of a large image renders it smaller, and Focus's area (image
+// pixels) has to shrink with it, or the sharp area jumps while dragging.
+@Test @MainActor func aPreviewOfALargeImageKeepsFocusWhereTheFullRenderHasIt() async throws {
+    var focus = ImageEffect(.focus)
+    focus.set(.amount, 0)
+    focus.set(.size, 80)   // only dims outside the area: easy to read
+    focus.rect = CGRect(x: 2800, y: 2000, width: 800, height: 600)
+    #expect(Render.effects([focus], scaledBy: 0.5)[0].rect == CGRect(x: 1400, y: 1000, width: 400, height: 300))
+    #expect(Render.effects([focus], scaledBy: 1)[0].rect == focus.rect)
+
+    // 12 MP, so the preview renders at about 4 MP (0.58×).
+    let base = TestImages.solid(width: 4000, height: 3000, rgba: (255, 255, 255, 255))
+    let pipeline = EffectsPipeline()
+    var shown: CGImage?
+    pipeline.onPicture = { shown = $0 }
+    let frame = CGRect(x: 0, y: 0, width: 4000, height: 3000)
+    pipeline.update(base: base, effects: [focus], scale: 1, frame: frame, interactive: true)
+    for _ in 0..<1000 where pipeline.isBusy { try? await Task.sleep(for: .milliseconds(10)) }
+    let preview = try #require(shown)
+    #expect(preview.width < 4000)
+    let f = CGFloat(preview.width) / 4000
+    // The area's middle stays white in the preview; a corner outside it is dimmed.
+    let inside = try #require(PixelReader.color(preview, at: CGPoint(x: 3200 * f, y: 2300 * f)))
+    let outside = try #require(PixelReader.color(preview, at: CGPoint(x: 100 * f, y: 100 * f)))
+    #expect(inside.r > 240, "the focus area moved in the preview")
+    #expect(outside.r < 200, "\(outside)")   // 80% dim, in linear light
 }

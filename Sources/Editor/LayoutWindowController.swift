@@ -165,7 +165,8 @@ public final class LayoutWindowController: NSObject, NSWindowDelegate {
         if !items.contains(where: { $0.id == selectedID }) { selectedID = items.first?.id }
         tray.selectedID = selectedID
         showSelection()
-        tray.setItems(items.map { LayoutTray.Item(id: $0.id, thumbnail: $0.thumbnail, aspect: CGFloat($0.image.image.width) / CGFloat(max($0.image.image.height, 1))) })
+        tray.setItems(items.map { LayoutTray.Item(id: $0.id, thumbnail: $0.thumbnail, aspect: CGFloat($0.image.image.width) / CGFloat(max($0.image.image.height, 1)),
+                                                  pixelSize: CGSize(width: $0.image.image.width, height: $0.image.image.height)) })
         layoutViews()
         refresh()
     }

@@ -90,6 +90,21 @@ public struct EditorDocument: Sendable {
         refreshCanvas()
     }
 
+    /// Changes an annotation as part of the last step when that step was an update of it (and
+    /// nothing has been undone since): a gesture that keeps adjusting one thing, such as
+    /// ⌥-scrolling a callout's zoom, stays one step that a single Undo takes back. Otherwise it's
+    /// a new step, as `apply(.update)`.
+    public mutating func amendLastUpdate(to new: Annotation) {
+        guard let current = annotations.first(where: { $0.id == new.id }) else { return }
+        if redoStack.isEmpty, let last = undoStack.last, !last.joined, case .update(let old, let was) = last.op, was == current {
+            replace(new)
+            undoStack[undoStack.count - 1].op = .update(old: old, new: new)
+            refreshCanvas()
+            return
+        }
+        apply(.update(old: current, new: new))
+    }
+
     /// Undoes the last step: one change, or every change of a group. Returns the last one undone.
     @discardableResult
     public mutating func undo() -> EditOp? {

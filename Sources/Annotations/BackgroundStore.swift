@@ -2,6 +2,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// Where background photos live: a folder in the app's Caches, each photo a JPEG named by a hash
@@ -12,7 +13,8 @@ import UniformTypeIdentifiers
 /// Why a copy rather than the user's own file: a capture restored next week still shows its
 /// background after the original was moved, renamed or deleted, and nothing reads outside the
 /// folder the user picked from. A photo is opened again whenever a document uses it, which keeps
-/// it fresh; ones unused for `maxAge` go when another is added. A photo that has gone draws the
+/// it fresh; ones unused for `maxAge` go when another is added, unless something kept still names
+/// them (`references`: a per-app style, a capture in history). A photo that has gone draws the
 /// plain fill, as an unreadable picture always has.
 public struct BackgroundStore: Sendable {
     public let directory: URL
@@ -65,7 +67,7 @@ public struct BackgroundStore: Sendable {
         } catch {
             throw .write(error.localizedDescription)
         }
-        prune(now: Date())
+        prune(now: Date(), keeping: Self.references.ids())
         // Written beside the final name, then moved over it: a reader never meets half a file.
         let tmp = directory.appending(path: ".\(id)-\(UUID().uuidString).jpg")
         guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
@@ -107,15 +109,19 @@ public struct BackgroundStore: Sendable {
         return image
     }
 
-    /// Removes photos not used for `maxAge`.
-    public func prune(now: Date) {
+    /// Removes photos not used for `maxAge`, except those in `kept` (ids that something kept still names).
+    public func prune(now: Date, keeping kept: Set<String> = []) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        for f in files where f.pathExtension == "jpg" {
+        for f in files where f.pathExtension == "jpg" && !kept.contains(f.deletingPathExtension().lastPathComponent) {
             let date = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
             if now.timeIntervalSince(date) > Self.maxAge { try? fm.removeItem(at: f) }
         }
     }
+
+    /// What the app keeps that names photos (per-app styles, capture history), asked each time the
+    /// store prunes. Shared by every store value (the app has one folder).
+    public static let references = PhotoReferences()
 
     private func touch(_ file: URL) {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
@@ -139,5 +145,34 @@ public struct BackgroundStore: Sendable {
         ctx.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return ctx.makeImage()
+    }
+}
+
+/// The photos things the app keeps still name, so pruning never takes one a pinned or learned
+/// per-app style or a capture in history would draw. Each owner registers a source once; sources
+/// are asked only when the store prunes (when a photo is added, off the main thread), so keeping
+/// this costs nothing at launch or idle. Thread-safe.
+public final class PhotoReferences: Sendable {
+    private let sources = OSAllocatedUnfairLock<[String: @Sendable () -> Set<String>]>(initialState: [:])
+
+    public init() {}
+
+    /// Sets (or with nil removes) the source called `owner`. A source must be safe to call from any thread.
+    public func register(_ owner: String, _ source: (@Sendable () -> Set<String>)?) {
+        sources.withLock { $0[owner] = source }
+    }
+
+    /// Every photo id any source names now.
+    public func ids() -> Set<String> {
+        let all = sources.withLock { Array($0.values) }
+        return all.reduce(into: Set<String>()) { $0.formUnion($1()) }
+    }
+}
+
+extension Backdrop {
+    /// The stored photo this backdrop's background is, if it is one.
+    public var photoID: String? {
+        if case .photo(let p) = fill { return p.id }
+        return nil
     }
 }

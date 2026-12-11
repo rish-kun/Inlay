@@ -95,3 +95,57 @@ private let phoneShot = TestImages.solid(width: 118, height: 256, rgba: (0, 0, 2
     #expect(PixelReader.color(out, at: CGPoint(x: screen.midX - 30, y: screen.midY + 60)) == RGBA8(r: 255, g: 255, b: 255, a: 255))
     #expect(PixelReader.color(out, at: CGPoint(x: 3, y: 3)) == RGBA8(r: 0, g: 255, b: 0, a: 255))
 }
+
+// Review fix: `inlay mockup` framed the devices alone, so an annotation beside the screenshot (a
+// callout) was cut off at the picture's edge. Every preset but `rise` makes room for it.
+@Test func aCalloutBesideTheScreenshotStaysInTheScene() throws {
+    // A red block to the right of the screenshot, as wide as the screenshot itself.
+    let red = TestImages.solid(width: 118, height: 60, rgba: (255, 0, 0, 255))
+    let overlay = DeviceScene.Overlay(image: red, rect: CGRect(x: 160, y: 80, width: 118, height: 60))
+    for preset in [DeviceScene.Preset.single, .sideBySide, .staircase] {
+        for tilt in [CGFloat(0), -8] {
+            let blue = TestImages.solid(width: 118, height: 256, rgba: (0, 0, 255, 255))
+            let scene = DeviceScene(shots: [.init(image: blue, device: DeviceFrame(.phone), pose: .init(tilt: tilt), overlay: overlay)],
+                                    preset: preset, background: .fill(.solid(RGBAColor(r: 1, g: 1, b: 1, a: 1))), shadow: 0, width: 800)
+            let (image, _) = try #require(scene.render())
+            // The red block's columns: some, and none at the picture's edges (it isn't cut off there).
+            let w = image.width, h = image.height
+            let sample = PixelReader.downsample(image, to: 200)
+            var redColumns: [Int] = []
+            for x in 0..<200 where (0..<200).contains(where: { y in let c = sample[y * 200 + x]; return c.r > 200 && c.g < 60 && c.b < 60 }) {
+                redColumns.append(x)
+            }
+            #expect(!redColumns.isEmpty, "\(preset) \(tilt): no callout")
+            #expect((redColumns.max() ?? 199) < 197, "\(preset) \(tilt): the callout runs off the right edge (\(w)×\(h))")
+        }
+    }
+}
+
+// Review fix: the spotlight's dim goes over the annotations on a device too (as the canvas layers
+// it, and as the export without a device draws it): an arrow outside the hole is dimmed.
+@Test func onADeviceTheSpotlightDimsAnnotationsOutsideItsHole() throws {
+    let base = TestImages.solid(width: 118, height: 256, rgba: (255, 255, 255, 255))
+    var d = EditorDocument(imageSize: CGSize(width: 118, height: 256))
+    var b = Backdrop(fill: .solid(RGBAColor(r: 0, g: 1, b: 0, a: 1)), padding: 20, shadow: 0)
+    b.device = DeviceFrame(.phone)
+    d.apply(.backdrop(old: nil, new: b))
+    d.apply(.add(Annotation(id: UUID(), shape: .spotlight(CGRect(x: 20, y: 20, width: 60, height: 60), oval: false), style: .default)))
+    d.apply(.add(Annotation(id: UUID(), shape: .rect(CGRect(x: 20, y: 180, width: 60, height: 40)),
+                            style: .init(color: .palette[0], sizeStep: 2, line: .solid, fill: .opaque))))
+    let layout = try #require(d.backdropLayout)
+    let out = try #require(Exporter.render(base: base, document: d, scale: 1))
+    func at(_ p: CGPoint) -> RGBA8? {
+        PixelReader.color(out, at: CGPoint(x: layout.content.minX + p.x - d.canvasRect.minX, y: layout.content.minY + p.y - d.canvasRect.minY))
+    }
+    // Inside the hole: the white image, undimmed. The red block outside it: dimmed like the image round it.
+    #expect(at(CGPoint(x: 50, y: 50)) == RGBA8(r: 255, g: 255, b: 255, a: 255))
+    let block = try #require(at(CGPoint(x: 50, y: 200))), image = try #require(at(CGPoint(x: 100, y: 120)))
+    #expect(image.r < 200, "the image outside the hole is dimmed")
+    #expect(block.r < 200 && abs(Int(block.r) - Int(image.r)) < 40, "the block is dimmed as much: \(block) vs \(image)")
+    // The split for a scene draws it the same way: the dim is in the overlay, over the block.
+    let shot = try #require(Exporter.deviceShot(base: base, document: d, scale: 1, assets: ImageAssets()))
+    let over = try #require(shot.overlay)
+    let o = try #require(PixelReader.color(over.image, at: CGPoint(x: 50 - over.rect.minX, y: 200 - over.rect.minY)))
+    #expect(o.r < 200 && o.a == 255)
+    #expect(PixelReader.color(shot.screen, at: CGPoint(x: 100, y: 120)) == RGBA8(r: 255, g: 255, b: 255, a: 255))
+}

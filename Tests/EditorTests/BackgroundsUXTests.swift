@@ -63,6 +63,23 @@ final class SceneUnsplash: @unchecked Sendable {
         host.addSubview(grid)
         snapshot(host, look, to: out.appending(path: "backgrounds-grid-\(name).png"))
 
+        // An Unsplash photo in use (its tile ringed, its credit shown), newsprint at 80%, and the
+        // keyboard on the Amount slider (⇧Tab from the first chip goes round to it).
+        let credit = PhotoCredit(source: "unsplash", photoID: "p1", photographer: "Mira Okafor", photographerURL: "https://unsplash.com/@u1",
+                                 photoURL: "https://unsplash.com/photos/p1")
+        let photo = Backdrop(fill: .photo(BackgroundPhoto(id: "none", width: 30, height: 20, name: "dunes", credit: credit)),
+                             backgroundFinish: BackgroundFinish(.newsprint, amount: 80))
+        let keyed = BackdropPresetGrid(selected: photo)
+        keyed.focusSelected()
+        _ = keyed.popoverKeyDown(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
+                                                  characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 48)!)
+        let host2 = NSView(frame: keyed.bounds.insetBy(dx: -8, dy: -8))
+        host2.wantsLayer = true
+        host2.layer?.backgroundColor = host.layer?.backgroundColor
+        keyed.frame.origin = CGPoint(x: 8, y: 8)
+        host2.addSubview(keyed)
+        snapshot(host2, look, to: out.appending(path: "backgrounds-grid-photo-\(name).png"))
+
         let browser = UnsplashBrowser(client: UnsplashClient(accessKey: "k", transport: SceneUnsplash().transport))
         browser.load(reset: true)
         for _ in 0..<300 where browser.tiles.isEmpty || browser.tiles.contains(where: { $0.image == nil }) {

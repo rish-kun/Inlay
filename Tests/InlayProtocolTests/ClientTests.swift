@@ -212,3 +212,55 @@ private func inlay(_ args: [String], stdin: String? = nil, cwd: String = "/tmp",
     let all = try inlay(["describe"])
     #expect(try JSON.parse(all.stdout) == Describe.document())
 }
+
+// Review fix: `describe --skill --install` keeps a SKILL.md that's there but can't be read (it
+// used to count as missing and was overwritten), as it keeps one that isn't Inlay's. Runs a copy
+// of the CLI in a fake bundle, so it finds the skill files in ../Resources; writes only to a temp folder.
+@Test func skillInstallKeepsAFileItCantRead() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cli-skill-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let helpers = root.appendingPathComponent("Inlay.app/Contents/Helpers", isDirectory: true)
+    let resources = root.appendingPathComponent("Inlay.app/Contents/Resources", isDirectory: true)
+    try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let exe = helpers.appendingPathComponent("inlay")
+    try FileManager.default.copyItem(atPath: try cliPath(), toPath: exe.path)
+    try Data("---\nname: inlay\n---\n\n# Inlay\n".utf8).write(to: resources.appendingPathComponent(AgentSkill.skillResource))
+    try Data("---\nname: inlay\n---\n\n# Inlay CLI\n".utf8).write(to: resources.appendingPathComponent(AgentSkill.referenceResource))
+    let skills = root.appendingPathComponent("skills", isDirectory: true)
+    let folder = skills.appendingPathComponent("inlay", isDirectory: true)
+    let skillFile = folder.appendingPathComponent("SKILL.md")
+
+    func install() throws -> Run {
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = ["describe", "--skill", "--install", "claude", "--dir", skills.path]
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        try p.run()
+        let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return Run(status: p.terminationStatus, stdout: String(decoding: o, as: UTF8.self), stderr: String(decoding: e, as: UTF8.self), seconds: 0)
+    }
+
+    // Unreadable: refused, untouched, nothing written beside it.
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("mine".utf8).write(to: skillFile)
+    try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: skillFile.path)
+    let refused = try install()
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: skillFile.path)
+    #expect(refused.status == ErrorCode.invalidState.exitCode, "\(refused.stdout) \(refused.stderr)")
+    #expect(try String(contentsOf: skillFile, encoding: .utf8) == "mine")
+    #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("reference.md").path))
+    // UTF-16: refused too.
+    let utf16 = try #require(("---\nname: inlay\n---\n" + AgentSkill.marker + "\n").data(using: .utf16))
+    try utf16.write(to: skillFile)
+    #expect(try install().status == ErrorCode.invalidState.exitCode)
+    #expect(try Data(contentsOf: skillFile) == utf16)
+    // Missing: installed.
+    try FileManager.default.removeItem(at: skillFile)
+    let ok = try install()
+    #expect(ok.status == 0, "\(ok.stdout) \(ok.stderr)")
+    #expect(try String(contentsOf: skillFile, encoding: .utf8).contains(AgentSkill.marker))
+}

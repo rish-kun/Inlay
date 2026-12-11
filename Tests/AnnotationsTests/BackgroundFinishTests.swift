@@ -53,7 +53,7 @@ private func sRGBBytes(_ image: CGImage, in rect: CGRect? = nil) -> [UInt8] {
     fb.backgroundFinish = BackgroundFinish(.risograph)
     finished.apply(.backdrop(old: b, new: fb))
     let layout = try #require(plain.backdropLayout)
-    for kind in [BackgroundFinish.Kind.risograph, .softBlur, .flutedGlass, .oil] {
+    for kind in [BackgroundFinish.Kind.risograph, .newsprint, .dither, .ink, .softBlur, .flutedGlass, .oil] {
         var doc = plain
         var kb = b
         kb.backgroundFinish = BackgroundFinish(kind)
@@ -211,4 +211,33 @@ private func writeSheet(_ tiles: [(String, CGImage)], to url: URL) throws {
     let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
     #expect(CGImageDestinationFinalize(dest))
+}
+
+// Review fix: pruning went by age alone, so a photo a pinned per-app style or a kept capture still
+// named was deleted after `maxAge` and drew grey. What `references` names is kept, however old.
+@Test func pruningKeepsPhotosSomethingStillUses() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "inlay-bg-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = BackgroundStore(directory: dir)
+    let kept = try store.add(data: try #require(pngData(TestImages.horizontalGradient(width: 64, height: 40))))
+    let unused = try store.add(data: try #require(pngData(TestImages.solid(width: 20, height: 20, rgba: (9, 9, 9, 255)))))
+    let old = Date().addingTimeInterval(-BackgroundStore.maxAge - 86_400)
+    for p in [kept, unused] { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: store.url(for: p.id).path) }
+
+    // By hand: only the unnamed one goes.
+    store.prune(now: Date(), keeping: [kept.id])
+    #expect(store.contains(kept) && !store.contains(unused))
+
+    // Adding a photo prunes with what the registered sources name.
+    let owner = "test-\(UUID().uuidString)"
+    BackgroundStore.references.register(owner) { [kept.id] }
+    defer { BackgroundStore.references.register(owner, nil) }
+    #expect(BackgroundStore.references.ids().contains(kept.id))
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: store.url(for: kept.id).path)
+    _ = try store.add(data: try #require(pngData(TestImages.solid(width: 30, height: 10, rgba: (200, 9, 9, 255)))))
+    #expect(store.contains(kept))
+    // Unregistered, it ages out like any other.
+    BackgroundStore.references.register(owner, nil)
+    store.prune(now: Date(), keeping: BackgroundStore.references.ids())
+    #expect(!store.contains(kept))
 }

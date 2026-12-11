@@ -635,13 +635,14 @@ final class BackdropFillWell: SLControl {
 }
 
 /// The backdrop's backgrounds, in a small grid under the fill well: twelve gradients (two rows of
-/// six), six solid colours, six scenes drawn in code, then pictures (the desktop picture, Image
-/// File…, Unsplash…), and the finishes for whichever background is in use, each chip showing it
-/// in that finish, with its amount. Picking one applies it at once and keeps the grid open, so
+/// six), six solid colours, six scenes drawn in code, then pictures (three equal tiles: the desktop
+/// picture, Image File…, Unsplash…, the one in use ringed), and the finishes for whichever
+/// background is in use, each chip showing it in that finish, its name beside the section's title
+/// (the chip under the pointer or the keyboard, else the one in use), with its amount. Picking one applies it at once and keeps the grid open, so
 /// backgrounds and finishes can be tried in turn. An image file dropped on it becomes the background.
 /// Shown in an `SLPopover`, it takes the keyboard: the arrows move a focus ring about the grid,
-/// Tab and ⇧Tab through the chips and buttons in turn, Return or Space picks; Esc (the
-/// popover's) closes. VoiceOver reads it as a radio group of the presets, by name.
+/// Tab and ⇧Tab through the chips and tiles in turn, Return or Space picks; on the Amount
+/// slider ← → move it (⌥ by 1, else by 5); Esc (the popover's) closes. VoiceOver reads it as a radio group of the presets, by name.
 @MainActor
 final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     var onPick: ((Backdrop.Fill) -> Void)?
@@ -661,9 +662,9 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     let gradients = Backdrop.gradientPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
     let solids = Backdrop.solidPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
     let scenes = Backdrop.builtinPresets.map { BackdropSwatch(fill: $0, side: BackdropPresetGrid.chip) }
-    let desktop = BackdropSwatch(fill: .wallpaper(blur: 0.5), side: BackdropPresetGrid.chip)
-    let chooseImage = SLButton(title: "Image File…")
-    let unsplash = SLButton(title: "Unsplash…")
+    let desktop = BackdropPictureTile(icon: .desktop, title: "Desktop", label: "Desktop picture", choice: true)
+    let chooseImage = BackdropPictureTile(icon: .pasteImage, title: "Image", label: "Image File…", choice: false)
+    let unsplash = BackdropPictureTile(icon: .globe, title: "Unsplash", label: "Unsplash…", choice: false)
     /// "Photo by … on Unsplash" while an Unsplash photo is the background; opens the photo's page.
     let credit = BackdropCreditLink()
     let finishes = ([nil] + BackgroundFinish.Kind.allCases).map { FinishSwatch(kind: $0) }
@@ -671,7 +672,11 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     let amountValue = SLLabel("", style: .info)
     private let amountLabel = SLLabel("Amount", style: .small)
     private let titles = ["Gradients", "Colours", "Scenes", "Picture", "Finish"].map { SLLabel($0, style: .small) }
-    var swatches: [BackdropSwatch] { gradients + solids + scenes + [desktop] }
+    /// The finish's name, right of the Finish title: the chip under the pointer or the keyboard,
+    /// else the one in use.
+    let finishName = SLLabel("", style: .small)
+    private var hoveredFinish: FinishSwatch?
+    var swatches: [BackdropSwatch] { gradients + solids + scenes }
     private(set) var backdrop: Backdrop
 
     init(selected: Backdrop) {
@@ -687,12 +692,24 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
             }
             addSubview(s)
         }
+        desktop.onPress = { [weak self] in
+            let fill = Backdrop.Fill.wallpaper(blur: 0.5)
+            self?.backdrop.fill = fill
+            self?.select(fill)
+            self?.onPick?(fill)
+        }
         for f in finishes {
             let kind = f.kind
             f.onPress = { [weak self] in self?.pickFinish(kind) }
+            f.onHover = { [weak self, weak f] on in
+                guard let self else { return }
+                if on { hoveredFinish = f } else if hoveredFinish === f { hoveredFinish = nil }
+                showFinishName()
+            }
             addSubview(f)
         }
-        chooseImage.toolTip = "Use a photo of your own, scaled to fill"
+        desktop.toolTip = "Use the desktop picture"
+        chooseImage.toolTip = "Use an image file of your own, scaled to fill"
         chooseImage.onPress = { [weak self] in self?.onChooseImage?() }
         unsplash.toolTip = "Browse photos on Unsplash (connects to the internet)"
         unsplash.onPress = { [weak self] in self?.onUnsplash?() }
@@ -705,12 +722,15 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
             onFinish?(f, final)
         }
         amountValue.color = SLTheme.label
+        amountValue.alignment = .right
+        finishName.color = SLTheme.label
+        finishName.alignment = .right
         credit.placeholder = "Or drop an image file here."
-        [chooseImage, unsplash, credit, amount, amountValue, amountLabel].forEach(addSubview)
+        [desktop, chooseImage, unsplash, credit, amount, amountValue, amountLabel, finishName].forEach(addSubview)
         titles.forEach(addSubview)
         registerForDraggedTypes([.fileURL])
         show(selected)
-        setFrameSize(Self.size(buttonHeight: chooseImage.intrinsicContentSize.height))
+        setFrameSize(Self.size())
         layoutGrid()
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
@@ -729,13 +749,16 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     }
     private static let creditHeight: CGFloat = 16
     private static let sliderHeight: CGFloat = 22
+    /// The picture tiles: three to the row, as wide as two chips and their gap.
+    static let tileHeight: CGFloat = 46
+    private static var tileWidth: CGFloat { ((gridWidth - 2 * gap) / 3).rounded(.down) }
 
-    static func size(buttonHeight: CGFloat) -> NSSize {
+    static func size() -> NSSize {
         let rows = [Backdrop.gradientPresets.count, Backdrop.solidPresets.count, Backdrop.builtinPresets.count].map { ($0 + columns - 1) / columns }
         let chipRows = rows.reduce(0, +)
         let finishRows = (BackgroundFinish.Kind.allCases.count + 1 + finishColumns - 1) / finishColumns
         var height = 2 * padding + 5 * (titleHeight + 2) + CGFloat(chipRows) * chip + CGFloat(chipRows - rows.count) * gap + 4 * 8
-        height += max(chip, buttonHeight) + gap + buttonHeight + 4 + creditHeight + 8
+        height += tileHeight + 4 + creditHeight + 8
         height += CGFloat(finishRows) * finishSize.height + CGFloat(finishRows - 1) * gap + 8 + sliderHeight
         return NSSize(width: gridWidth + 2 * padding, height: height)
     }
@@ -762,16 +785,16 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
         section(titles[1], solids)
         section(titles[2], scenes)
         title(titles[3])
-        // The desktop picture beside Image File…, then Unsplash… under that button.
-        let h = chooseImage.intrinsicContentSize.height, rowH = max(Self.chip, h)
-        desktop.frame = CGRect(x: Self.padding, y: y + (rowH - Self.chip) / 2, width: Self.chip, height: Self.chip)
-        chooseImage.frame = CGRect(x: Self.padding + Self.chip + 8, y: (y + (rowH - h) / 2).rounded(),
-                                   width: chooseImage.intrinsicContentSize.width, height: h)
-        y += rowH + Self.gap
-        unsplash.frame = CGRect(x: chooseImage.frame.minX, y: y, width: unsplash.intrinsicContentSize.width, height: h)
-        y += h + 4
+        // Three equal tiles, the last taking up any odd point so the row ends with the chips above.
+        let tw = Self.tileWidth
+        for (i, t) in [desktop, chooseImage, unsplash].enumerated() {
+            let x = Self.padding + CGFloat(i) * (tw + Self.gap)
+            t.frame = CGRect(x: x, y: y, width: i == 2 ? Self.padding + Self.gridWidth - x : tw, height: Self.tileHeight)
+        }
+        y += Self.tileHeight + 4
         credit.frame = CGRect(x: Self.padding + 2, y: y, width: Self.gridWidth - 2, height: Self.creditHeight)
         y += Self.creditHeight + 8
+        finishName.frame = CGRect(x: Self.padding + Self.gridWidth / 2, y: y, width: Self.gridWidth / 2 - 2, height: Self.titleHeight)
         title(titles[4])
         let fs = Self.finishSize
         for (i, f) in finishes.enumerated() {
@@ -789,9 +812,24 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
                                    width: vw, height: amountValue.intrinsicContentSize.height)
     }
 
-    /// Rings `fill`'s chip, if it's a preset.
+    /// Rings `fill`'s chip, if it's a preset, or the picture tile it came from.
     func select(_ fill: Backdrop.Fill) {
-        for s in swatches { s.isSelected = s.fill == fill || (s === desktop && { if case .wallpaper = fill { true } else { false } }()) }
+        for s in swatches { s.isSelected = s.fill == fill }
+        let source: BackdropPictureTile? = switch fill {
+        case .wallpaper: desktop
+        case .image: chooseImage
+        case .photo(let p): p.credit?.source == "unsplash" ? unsplash : chooseImage
+        default: nil
+        }
+        for t in [desktop, chooseImage, unsplash] { t.isSelected = t === source }
+    }
+
+    /// The name beside Finish: the chip under the pointer, else the keyboard's, else the one in use.
+    private func showFinishName() {
+        let focusedFinish = focused.flatMap { focusOrder[$0] as? FinishSwatch }
+        let chip = hoveredFinish ?? focusedFinish ?? finishes.first(where: \.isSelected)
+        finishName.text = chip?.title ?? ""
+        finishName.color = chip?.isSelected == true ? SLTheme.label : SLTheme.info
     }
 
     /// Shows `b`: its fill's chip ringed, its finish's too, the finish chips showing its
@@ -807,6 +845,7 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
         amount.value = b.backgroundFinish?.amount ?? 0
         amountValue.text = current == nil ? "" : "\(Int((b.backgroundFinish?.amount ?? 0).rounded()))%"
         if case .photo(let p) = b.fill, let c = p.credit { credit.show(c) } else { credit.show(nil) }
+        showFinishName()
     }
 
     private func pickFinish(_ kind: BackgroundFinish.Kind?) {
@@ -834,24 +873,25 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
 
     // MARK: Keyboard
 
-    /// What the keyboard moves through, in reading order: the chips, the two buttons, the finishes.
-    var focusOrder: [SLControl] { swatches + [chooseImage, unsplash] + finishes }
+    /// What the keyboard moves through, in reading order: the chips, the three picture tiles, the
+    /// finishes, the Amount slider.
+    var focusOrder: [SLControl] { swatches + [desktop, chooseImage, unsplash] + finishes + [amount] }
     /// The place in `focusOrder` with the focus ring (nil: none yet).
     private(set) var focused: Int?
 
     /// The grid's rows, as places in `focusOrder`: two of gradients, one of colours, one of
-    /// scenes, the desktop picture beside Image File…, Unsplash…, then the finishes four to a row.
+    /// scenes, the three picture tiles, the finishes four to a row, then the Amount slider.
     static var rows: [[Int]] {
         var rows: [[Int]] = [], start = 0
         for count in [Backdrop.gradientPresets.count, Backdrop.solidPresets.count, Backdrop.builtinPresets.count] {
             for r in stride(from: 0, to: count, by: columns) { rows.append(Array(start + r ..< start + min(r + columns, count))) }
             start += count
         }
-        rows.append([start, start + 1])
-        rows.append([start + 2])
+        rows.append([start, start + 1, start + 2])
         start += 3
         let finishCount = BackgroundFinish.Kind.allCases.count + 1
         for r in stride(from: 0, to: finishCount, by: finishColumns) { rows.append(Array(start + r ..< start + min(r + finishColumns, finishCount))) }
+        rows.append([start + finishCount])
         return rows
     }
 
@@ -879,16 +919,25 @@ final class BackdropPresetGrid: NSView, SLPopoverKeyHandling {
     /// Puts the focus ring on the chip in use (or the first): the grid was opened from the keyboard.
     func focusSelected() { setFocus(home) }
 
-    private var home: Int { swatches.firstIndex(where: \.isSelected) ?? 0 }
+    private var home: Int { focusOrder.firstIndex { ($0 as? BackdropSwatch)?.isSelected == true || $0 === desktop && desktop.isSelected } ?? 0 }
 
     private func setFocus(_ i: Int) {
         focused = i
         for (k, c) in focusOrder.enumerated() { c.showsKeyFocus = k == i }
+        showFinishName()
         // VoiceOver follows the ring.
         NSAccessibility.post(element: focusOrder[i], notification: .focusedUIElementChanged)
     }
 
     func popoverKeyDown(_ event: NSEvent) -> Bool {
+        // On the Amount slider (with a finish), ← and → move it: by 5, or by 1 with ⌥.
+        if let focused, focusOrder[focused] === amount, amount.isEnabled, event.keyCode == 123 || event.keyCode == 124 {
+            let step: Double = event.modifierFlags.contains(.option) ? 1 : 5, v = amount.value / step
+            // To the next step in that direction (from 97, ← gives 95 and → 100).
+            let target = event.keyCode == 123 ? ((v - 0.001).rounded(.up) - 1) * step : ((v + 0.001).rounded(.down) + 1) * step
+            amount.setValueFromUser(target, final: true)
+            return true
+        }
         let move: Move
         switch event.keyCode {
         case 123: move = .left

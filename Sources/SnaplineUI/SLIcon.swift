@@ -17,6 +17,8 @@ public enum SLIcon: CaseIterable, Sendable {
     case effects
     /// Settings' Capture tab: a selection's corners round a crosshair.
     case capture
+    /// The backgrounds' pictures: the desktop picture (a display on its stand), and photos from the web.
+    case desktop, globe
     /// Status marks for toasts: solid badges with the glyph cut out, and a spinner's arc.
     case statusSuccess, statusInfo, statusWarning, statusError, spinner
 
@@ -333,6 +335,13 @@ public enum SLIcon: CaseIterable, Sendable {
         case .returnKey:
             // "↩": down from the top right, then left to an arrowhead.
             line([(16, 3.5), (16, 12), (4.5, 12)]); line([(8.5, 8), (4.5, 12), (8.5, 16)])
+        case .desktop:
+            rrect(2.5, 3.5, 15, 10.5, 2, into: s)
+            line([(10, 14), (10, 16.5)]); line([(6.5, 16.5), (13.5, 16.5)])
+        case .globe:
+            s.addEllipse(in: CGRect(x: 2.75, y: 2.75, width: 14.5, height: 14.5))
+            s.addEllipse(in: CGRect(x: 6.6, y: 2.75, width: 6.8, height: 14.5))
+            line([(3, 10), (17, 10)])
         case .capture:
             line([(2.5, 7), (2.5, 2.5), (7, 2.5)]); line([(13, 2.5), (17.5, 2.5), (17.5, 7)])
             line([(17.5, 13), (17.5, 17.5), (13, 17.5)]); line([(7, 17.5), (2.5, 17.5), (2.5, 13)])

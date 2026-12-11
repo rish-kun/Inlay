@@ -260,3 +260,27 @@ private func coral(padding: CGFloat = 48) -> AppStyle {
     _ = try await rig.run("doc.export", ["doc": plain["doc"]!, "out": .string(out)])
     #expect(rig.styles.record(for: safari)?.finishes.last?.style.isPlain == true)
 }
+
+// Review fix: the photos styles name (pinned rules and learned finishes), from any thread, so the
+// background store never prunes one a style would draw; they come back with the file.
+@Test @MainActor func stylesNameThePhotosTheyUse() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "inlay-styles-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appending(path: "AppStyles.json")
+    func photo(_ id: String) -> AppStyle {
+        var b = Backdrop.default
+        b.fill = .photo(BackgroundPhoto(id: id, width: 10, height: 10))
+        return AppStyle(backdrop: b, effects: [])
+    }
+    let s = AppStyles(file: file)
+    let source = s.photoSource
+    #expect(source().isEmpty)
+    s.pin(photo("pinned"), for: notes)
+    s.recordFinish(photo("learned"), for: safari, doc: UUID())
+    s.recordFinish(coral(), for: safari, doc: UUID())
+    #expect(source() == ["pinned", "learned"])
+    #expect(await Task.detached { source() }.value == ["pinned", "learned"])
+    #expect(AppStyles(file: file).photoSource() == ["pinned", "learned"])
+    s.forget(notes)
+    #expect(source() == ["learned"])
+}

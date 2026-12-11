@@ -105,6 +105,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     public private(set) var baseImageChanged = false
     /// Where the base image is busy, for placing callout lenses (built on the first callout; see `calloutMap`).
     var calloutMapCache: (image: ObjectIdentifier, map: DetailMap)?
+    /// The ⌥-scroll zooming a magnifier: which, when its last event came, and whether it has made
+    /// its undo step yet (later events fold into that step).
+    var calloutZoomGesture: (id: UUID, last: TimeInterval, stepped: Bool)?
     let scale: CGFloat
     /// Pasted images and added captures, for this editor's lifetime.
     let assets = ImageAssets()
@@ -175,12 +178,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var rulerTemporary = false
     var rulerInPoints = false
     let rulerID = UUID()
-    private var gesture: ToolController?
+    private(set) var gesture: ToolController?
     /// A drag is under way.
     var hasGesture: Bool { gesture != nil }
     var selectedID: UUID?
     var pendingCrop: CGRect?
-    private var textEditor: TextEditingController?
+    private(set) var textEditor: TextEditingController?
     private var suppressRestyle = false
     /// Whether a crop was pending when the current click began (a click then just clears it).
     private var hadPendingCrop = false
@@ -427,6 +430,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvas.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         canvas.onKeyUp = { [weak self] e in self?.handleKeyUp(e) }
         canvas.onMouse = { [weak self] m in self?.handleMouse(m) }
+        canvas.onOptionScroll = { [weak self] e in
+            self?.zoomSelectedMagnifier(delta: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas, phase: e.phase,
+                                        momentum: e.momentumPhase, time: e.timestamp) ?? false
+        }
         canvas.autoscrollsDrag = { [weak self] in self?.gesture?.cropping == true }
         topBar.dragHandle.onDragStart = { [weak self] event in
             guard let self, pictureReadyForExport(), let img = exportImage() else { return }

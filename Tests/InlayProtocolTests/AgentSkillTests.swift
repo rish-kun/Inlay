@@ -48,3 +48,16 @@ private let skillSource: String = {
         }
     }
 }
+
+// Shared by the app and `describe --skill --install`: only a missing file or a readable one of
+// Inlay's is written over; an unreadable one, or one in another encoding, is kept.
+@Test func onlyMissingOrInlaysOwnFilesMayBeWrittenOver() {
+    #expect(AgentSkill.mayWrite(over: .absent))
+    #expect(!AgentSkill.mayWrite(over: .unreadable))
+    #expect(AgentSkill.mayWrite(over: .bytes(Array(AgentSkill.installedSkill("---\nname: inlay\n---\n\n# Inlay\n").utf8))))
+    #expect(!AgentSkill.mayWrite(over: .bytes(Array("My own notes\n".utf8))))
+    // UTF-16 text that says the marker still isn't Inlay's UTF-8 file.
+    let utf16 = Array(("---\nname: inlay\n---\n" + AgentSkill.marker + "\n").data(using: .utf16)!)
+    #expect(!AgentSkill.mayWrite(over: .bytes(utf16)))
+    #expect(!AgentSkill.mayWrite(over: .bytes([])))
+}

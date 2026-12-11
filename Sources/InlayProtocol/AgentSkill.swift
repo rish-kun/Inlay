@@ -38,6 +38,28 @@ public enum AgentSkill {
         existing.contains(marker) || (existing.hasPrefix("---\nname: inlay\n") && existing.contains("\n# Inlay CLI\n"))
     }
 
+    /// What's at an installed file's path before Inlay writes it.
+    public enum Existing: Equatable, Sendable {
+        /// Nothing there: Inlay may write it.
+        case absent
+        /// Something is there but couldn't be read (permissions, a folder, an I/O error), so it
+        /// can't be told apart from the user's own file.
+        case unreadable
+        /// The file's bytes, in whatever encoding it has.
+        case bytes([UInt8])
+    }
+
+    /// Whether Inlay may write over what's at the path: nothing there, or a readable file that
+    /// `isReplaceable` says is Inlay's. A file in another encoding (UTF-16, say) decodes without
+    /// the marker, so it's kept, as is one that can't be read at all.
+    public static func mayWrite(over existing: Existing) -> Bool {
+        switch existing {
+        case .absent: true
+        case .unreadable: false
+        case .bytes(let b): isReplaceable(String(decoding: b, as: UTF8.self))
+        }
+    }
+
     /// The YAML front matter (both `---` lines and the newline after the second) and the rest. No
     /// front matter: an empty first part.
     static func split(_ text: String) -> (front: String, body: String) {

@@ -84,6 +84,8 @@ public final class SLSlider: SLControl {
         NSBezierPath(ovalIn: knobRect).fill()
         ctx.restoreGState()
         SLSlider.strokeKnobEdge(knobRect)
+        // In a view that moves the keyboard's focus by hand (a popover), the ring goes round the knob.
+        drawKeyFocusRing(NSBezierPath(ovalIn: knobRect.insetBy(dx: -2, dy: -2)))
     }
 
     /// The knob's hairline edge (light mode's; see `SLTheme.sliderKnobEdge`).

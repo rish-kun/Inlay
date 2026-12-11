@@ -1,5 +1,6 @@
 import Annotations
 import Foundation
+import os
 
 // Per-app styles: the look each app's captures were last finished with, so the next capture from
 // that app starts in it. Learned from finished documents (copied, saved, pinned, dragged out,
@@ -90,6 +91,23 @@ final class AppStyles {
         if let file, let data = try? Data(contentsOf: file), let list = try? decoder.decode([AppStyleRecord].self, from: data) {
             for r in list { records[r.app.key] = r }
         }
+        updatePhotos()
+    }
+
+    /// The background photos the records name (pinned rules and kept finishes), readable from any
+    /// thread: `BackgroundStore.references` asks for them so pruning never removes a photo a style
+    /// would draw.
+    nonisolated let photos = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+    /// A source for `BackgroundStore.references.register`.
+    nonisolated var photoSource: @Sendable () -> Set<String> {
+        let photos = photos
+        return { photos.withLock { $0 } }
+    }
+
+    private func updatePhotos() {
+        let ids = Set(records.values.flatMap { r in [r.pinned].compactMap { $0 } + r.finishes.map(\.style) }.compactMap { $0.backdrop?.photoID })
+        photos.withLock { $0 = ids }
     }
 
     /// `~/Library/Application Support/<bundle id>/AppStyles.json`.
@@ -180,6 +198,7 @@ final class AppStyles {
 
     /// Written whole on each change (a few KB at most, and changes are rare: one per finished capture).
     private func save() {
+        updatePhotos()
         NotificationCenter.default.post(name: Self.didChange, object: self)
         guard let file else { return }
         let list = sorted

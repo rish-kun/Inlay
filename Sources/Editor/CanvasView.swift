@@ -754,6 +754,14 @@ final class CanvasView: NSView {
 
     var onKey: ((NSEvent) -> Bool)?
     var onKeyUp: ((NSEvent) -> Void)?
+    /// A scroll with ⌥ held: true when it was used (a selected magnifier's zoom), else it scrolls
+    /// the canvas as usual.
+    var onOptionScroll: ((NSEvent) -> Bool)?
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.option), onOptionScroll?(event) == true { return }
+        super.scrollWheel(with: event)
+    }
 
     override func keyUp(with event: NSEvent) {
         onKeyUp?(event)

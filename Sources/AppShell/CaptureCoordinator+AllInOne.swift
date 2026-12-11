@@ -89,9 +89,8 @@ extension CaptureCoordinator {
     /// A scrolling capture of `region` (global CG points): Inlay scrolls when it may (Accessibility),
     /// otherwise the user does, and the HUD says why. Esc cancels, Return finishes.
     private func scroll(_ region: CGRect, on d: DisplayInfo) async {
-        let auto = AccessibilityPrompt.isTrusted
-        await runScrollSession(region, on: d, mode: auto ? .auto(.down) : .manual, note: auto ? nil : AccessibilityPrompt.manualNote,
-                               kind: auto ? .scrolling : .manualScrolling)
+        let (plan, help) = AccessibilityPrompt.scrollPlan(.auto(.down))
+        await runScrollSession(region, on: d, mode: plan.mode, help: help, kind: plan.needsAccessibility ? .manualScrolling : .scrolling)
     }
 
     // MARK: - Window captures with padding

@@ -15,15 +15,31 @@ final class FinishSwatch: SLControl {
     init(kind: BackgroundFinish.Kind?) {
         self.kind = kind
         super.init(frame: .zero)
-        toolTip = title
+        toolTip = spokenTitle
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    var title: String { kind?.title ?? "No Finish" }
+    /// Its name beside the Finish title.
+    var title: String { kind?.title ?? "None" }
+    /// Its name on its own (tooltip, VoiceOver).
+    var spokenTitle: String { kind?.title ?? "No Finish" }
+
+    /// The pointer came onto the chip (true) or left it.
+    var onHover: ((Bool) -> Void)?
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHover?(false)
+    }
 
     override var accessibilityKind: NSAccessibility.Role? { .radioButton }
-    override func accessibilityLabel() -> String? { title }
+    override func accessibilityLabel() -> String? { spokenTitle }
     override func accessibilityValue() -> Any? { NSNumber(value: isSelected) }
     override func isAccessibilitySelected() -> Bool { isSelected }
 
@@ -100,6 +116,75 @@ final class FinishSwatch: SLControl {
         ctx.setLineWidth(1)
         ctx.setStrokeColor(SLTheme.cgColor(SLTheme.separator, in: self))
         ctx.strokePath()
+        if showsKeyFocus {
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+            ctx.setLineWidth(3)
+            ctx.setStrokeColor(SLTheme.cgColor(SLTheme.focusRing, in: self))
+            ctx.strokePath()
+        }
+        if isSelected {
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
+            ctx.setLineWidth(1.5)
+            ctx.setStrokeColor(SLTheme.cgColor(SLTheme.accent, in: self))
+            ctx.strokePath()
+        }
+    }
+}
+
+/// A picture source in the backgrounds grid: an icon over a short name in a tile as tall as a
+/// chip and a half, three to a row (the desktop picture, Image File…, Unsplash…). The source of
+/// the background in use is ringed, as a chip is. The desktop picture is a choice in the grid's
+/// radio group; the other two open a file panel or the Unsplash browser.
+@MainActor
+final class BackdropPictureTile: SLControl {
+    let icon: SLIcon
+    let title: String
+    private let label: String
+    /// A choice (radio button) rather than a button that opens something.
+    private let choice: Bool
+    var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
+
+    init(icon: SLIcon, title: String, label: String, choice: Bool) {
+        self.icon = icon
+        self.title = title
+        self.label = label
+        self.choice = choice
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var accessibilityKind: NSAccessibility.Role? { choice ? .radioButton : .button }
+    override func accessibilityLabel() -> String? { label }
+    override func accessibilityValue() -> Any? { choice ? NSNumber(value: isSelected) : nil }
+    override func isAccessibilitySelected() -> Bool { isSelected }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // The same room for the rings as the chips: the face 2 pt in, lifting 1 pt on hover.
+        let grow: CGFloat = isHovered && !isSelected ? 0 : 1
+        let face = bounds.insetBy(dx: 2 + grow, dy: 2 + grow)
+        let path = CGPath(roundedRect: face, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.addPath(path)
+        ctx.setFillColor(SLTheme.cgColor(isPressed ? SLTheme.controlPressed : SLTheme.controlFill, in: self))
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: face.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
+        ctx.setLineWidth(1)
+        ctx.setStrokeColor(SLTheme.cgColor(SLTheme.separator, in: self))
+        ctx.strokePath()
+        // The icon over the name, the pair centred in the face.
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        centred.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [.font: SLTheme.smallFont, .foregroundColor: SLTheme.label, .paragraphStyle: centred]
+        let text = NSAttributedString(string: title, attributes: attrs)
+        let ts = text.size(), side: CGFloat = 16, between: CGFloat = 3
+        let top = face.midY + (side + between + ts.height) / 2
+        icon.draw(in: CGRect(x: face.midX - side / 2, y: top - side, width: side, height: side),
+                  color: NSColor(cgColor: SLTheme.cgColor(SLTheme.label, in: self)) ?? .labelColor, context: ctx)
+        text.draw(with: CGRect(x: face.minX + 2, y: top - side - between - ts.height, width: face.width - 4, height: ts.height),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                  context: nil)
         if showsKeyFocus {
             ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
             ctx.setLineWidth(3)

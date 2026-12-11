@@ -6,9 +6,8 @@ import Foundation
 /// `DeviceScene`), so no finish can blur, tint or print over the UI being shown.
 ///
 /// Every length is a fraction of the picture's longer side, so a finish looks the same on a
-/// 720-pixel preview as on the full-size render (only finer). The print looks reuse the effects
-/// stack's own halftone and dither (`Halftone`, `Dither`); the rest are passes of our own over
-/// float planes. Deterministic: noise comes from fixed seeds.
+/// 720-pixel preview as on the full-size render (only finer). The colour halftone reuses the
+/// effects stack's own (`Halftone`); the rest are passes of our own over float planes. Deterministic: noise comes from fixed seeds.
 public enum BackgroundFinisher {
     /// The longest side a finish is worked at by default: past it, the paint and print looks cost
     /// more than they show (the result is scaled to the canvas like any background picture).
@@ -112,14 +111,51 @@ public enum BackgroundFinisher {
         pixelPass(src) { px in Halftone.apply(px, spacing: Double(max(5, 17 * unit(src))), angle: .pi / 4) }
     }
 
-    /// One-bit: the effects stack's Floyd–Steinberg dither (`Dither`) in ink and paper, after a
-    /// levels stretch so a soft photo still splits into black and white.
+    /// One-bit: Atkinson's dither (the early Mac's) in soft black ink on white, in square cells a
+    /// couple of pixels across. It passes on only three-quarters of each cell's error, so lights
+    /// and darks settle into clean paper and solid ink and midtones into an even, open texture
+    /// instead of worms; a whisper of noise keeps a smooth gradient from banding into rows. The
+    /// picture keeps its own key, so a pale background stays light and airy.
     static func dither(_ src: RGBPlanes) -> RGBPlanes? {
+        let u = unit(src), w = src.w, h = src.h
         let l = src.luma()
-        Tone.stretch(l)
-        let grey = RGBPlanes(r: l, g: l.copy(), b: l.copy())
-        let cell = max(2, Int((2.2 * unit(src)).rounded()))
-        return pixelPass(grey) { px in Dither.apply(px, palette: .mono, method: .floydSteinberg, cell: cell) }
+        Tone.keyed(l, maxGain: 2.2)
+        // A little lighter than the picture: open, airy midtones rather than a dense maze.
+        Par.each(l.count) { i in l.p[i] = pow(l.p[i], 0.8) }
+        let cell = max(2, Int((2.4 * u).rounded()))
+        let cols = (w + cell - 1) / cell, rows = (h + cell - 1) / cell
+        let small = Blur.gaussian(l, sigma: Float(cell) * 0.5)
+        var work = [Float](repeating: 0, count: cols * rows)
+        for cy in 0..<rows {
+            for cx in 0..<cols {
+                let v = small.clamped(cx * cell + cell / 2, cy * cell + cell / 2)
+                work[cy * cols + cx] = v + (Noise.hash(cx, cy, 0xD17) - 0.5) * 0.06
+            }
+        }
+        var on = [Bool](repeating: false, count: cols * rows)
+        for cy in 0..<rows {
+            for cx in 0..<cols {
+                let k = cy * cols + cx
+                let old = work[k], white = old > 0.5
+                on[k] = white
+                let e = (old - (white ? 1 : 0)) / 8
+                for (dx, dy) in [(1, 0), (2, 0), (-1, 1), (0, 1), (1, 1), (0, 2)] {
+                    let x = cx + dx, y = cy + dy
+                    if x >= 0, x < cols, y < rows { work[y * cols + x] += e }
+                }
+            }
+        }
+        let ink = SIMD3<Float>(0.12, 0.12, 0.135), paper = SIMD3<Float>(0.955, 0.952, 0.94)
+        let out = RGBPlanes(w, h), bits = on
+        Par.rows(h) { y in
+            let row = (y / cell) * cols
+            for x in 0..<w {
+                let c = bits[row + x / cell] ? paper : ink
+                let i = y * w + x
+                out.r.p[i] = c.x; out.g.p[i] = c.y; out.b.p[i] = c.z
+            }
+        }
+        return out
     }
 
     /// The planes run through a pass over 8-bit premultiplied pixels (the effects stack's format).
@@ -151,30 +187,69 @@ public enum BackgroundFinisher {
         return out
     }
 
-    /// Grey newsprint: a coarse black dot screen at 45° on off-white, the ink spread a little.
+    /// Newspaper printing: one black ink as a fine screen of round dots at 45°, each dot as big as
+    /// the tone under it (small in the lights, touching at about three-quarters, leaving small
+    /// round-cornered holes in the shadows), on warm off-white newsprint with faint fibres. The
+    /// dots' edges are a little soft and ragged where the ink spread into the paper, and the ink
+    /// lies a little heavier in places. The picture keeps its own key, so a pale background prints
+    /// as light dots rather than a mid-grey checkerboard.
     static func newsprint(_ src: RGBPlanes) -> RGBPlanes {
         let u = unit(src), w = src.w, h = src.h
-        let spacing = max(5, 13 * u)
+        let spacing = max(4, 9 * u)
         let l = src.luma()
-        Tone.stretch(l)
-        let lb = Blur.gaussian(l, sigma: spacing * 0.3)
-        let paper = paper(w, h, tint: [0.925, 0.905, 0.855], unit: u, seed: 0x4E57)
-        let ink = SIMD3<Float>(0.14, 0.13, 0.13)
+        Tone.keyed(l, maxGain: 2.2)
+        let lb = Blur.gaussian(l, sigma: spacing * 0.35)
+        let paper = paper(w, h, tint: [0.935, 0.918, 0.872], unit: u, seed: 0x4E57)
+        let ink = SIMD3<Float>(0.17, 0.165, 0.17)
         let c = cos(Float.pi / 4), s = sin(Float.pi / 4)
+        // How soft a dot's edge is, in pixels: ink spread, and never sharper than a pixel.
+        let soft = max(1, 0.9 * u)
         let out = RGBPlanes(w, h)
+        let table = dotRadius
         Par.rows(h) { y in
             for x in 0..<w {
                 let i = y * w + x
-                // Newsprint's dot gain: midtones print darker than asked.
-                let dark = pow(Tone.clamp01(1 - lb.p[i]), 0.85)
-                let t = Tone.spot(Float(x), Float(y), cos: c, sin: s, spacing: spacing)
-                let cover = Tone.clamp01((dark - t) * spacing * 0.6 + 0.5) * 0.94
+                let fx = Float(x), fy = Float(y)
+                // The pixel in screen cells; the dot is the cell's, sized by the tone at its centre.
+                let a = (fx * c + fy * s) / spacing, b = (-fx * s + fy * c) / spacing
+                let ca = a.rounded(), cb = b.rounded()
+                let da = a - ca, db = b - cb
+                let cx = (ca * c - cb * s) * spacing, cy = (ca * s + cb * c) * spacing
+                // Newsprint's dot gain: midtones print a little darker than asked; the lightest lights stay paper.
+                var tone = 1 - lb.sample(cx, cy)
+                tone = Tone.clamp01((tone - 0.035) / 0.965)
+                tone = pow(tone, 1.2) * (1.08 - 0.08 * tone)
+                let r = table[min(Int(tone * 255 + 0.5), 255)]
+                // A ragged edge: the distance wobbles by up to a pixel or so.
+                let wobble = (Noise.value(fx / (1.6 * max(u, 0.6)), fy / (1.6 * max(u, 0.6)), 0x4E58) - 0.5) * 1.1
+                let d = (da * da + db * db).squareRoot() * spacing + wobble
+                var cover = Tone.clamp01((r * spacing - d) / soft + 0.5)
+                // Uneven laydown: the press inks some patches a touch heavier.
+                cover *= 0.86 + 0.1 * Noise.fbm(fx / (70 * u), fy / (70 * u), octaves: 2, 0x4E59)
                 out.r.p[i] = paper.r.p[i] + (ink.x - paper.r.p[i]) * cover
                 out.g.p[i] = paper.g.p[i] + (ink.y - paper.g.p[i]) * cover
                 out.b.p[i] = paper.b.p[i] + (ink.z - paper.b.p[i]) * cover
             }
         }
-        return Blur.gaussian(out, sigma: 0.55 * u)
+        return Blur.gaussian(out, sigma: 0.35 * u)
+    }
+
+    /// The radius (in cells) of a round dot covering a tone 0…1 of its square cell, at 256 tones.
+    /// Past half a cell the dot is clipped by the cell's edges (where it meets its neighbours), so
+    /// coverage is the circle's area less the four segments outside the cell; inverted by bisection.
+    static let dotRadius: [Float] = (0..<256).map { k in
+        func coverage(_ r: Double) -> Double {
+            guard r > 0.5 else { return .pi * r * r }
+            let segment = r * r * acos(0.5 / r) - 0.5 * (r * r - 0.25).squareRoot()
+            return min(1, .pi * r * r - 4 * segment)
+        }
+        let target = Double(k) / 255
+        var lo = 0.0, hi = 0.7072
+        for _ in 0..<30 {
+            let mid = (lo + hi) / 2
+            if coverage(mid) < target { lo = mid } else { hi = mid }
+        }
+        return Float((lo + hi) / 2)
     }
 
     /// A two-ink risograph print: fluorescent pink and blue, separated as a printer would (the
@@ -376,7 +451,7 @@ public enum BackgroundFinisher {
     static func ink(_ src: RGBPlanes) -> RGBPlanes {
         let u = unit(src), w = src.w, h = src.h
         let l = src.luma()
-        Tone.stretch(l)
+        Tone.keyed(l, maxGain: 2.2)
         let soft = Blur.gaussian(l, sigma: 2.2 * u)
         let fine = Blur.gaussian(l, sigma: 1 * u), broad = Blur.gaussian(l, sigma: 3 * u)
         let out = RGBPlanes(w, h)
@@ -388,11 +463,15 @@ public enum BackgroundFinisher {
                 let dx = (Noise.fbm(fx / 30, fy / 30, octaves: 3, 0x1C) - 0.5) * 8 * u
                 let dy = (Noise.fbm(fx / 30 + 9, fy / 30 + 4, octaves: 3, 0x1D) - 0.5) * 8 * u
                 let dark = 1 - soft.sample(Float(x) + dx, Float(y) + dy)
-                // A wash's edge: soft, and ragged where it ran into the paper.
-                let rag = (Noise.fbm(fx / 9, fy / 9, octaves: 3, 0x1E) - 0.5) * 0.12
+                // A wash's edge: soft, and ragged where it ran into the paper (broad, gentle
+                // raggedness, so a smooth gradient reads as washes laid side by side, not grit).
+                let rag = (Noise.fbm(fx / 22, fy / 22, octaves: 3, 0x1E) - 0.5) * 0.08
                 let d = dark + rag
-                var density = 0.2 * Tone.smoothstep(0.17, 0.29, d) + 0.3 * Tone.smoothstep(0.43, 0.55, d) + 0.42 * Tone.smoothstep(0.7, 0.82, d)
-                density *= 0.93 + 0.14 * Noise.fbm(fx / 8, fy / 8, octaves: 2, 0x1F)
+                // Three dilutions with wide, soft boundaries, over a faint continuous tone.
+                let stepped = 0.2 * Tone.smoothstep(0.12, 0.34, d) + 0.3 * Tone.smoothstep(0.4, 0.62, d) + 0.42 * Tone.smoothstep(0.68, 0.9, d)
+                var density = 0.8 * stepped + 0.2 * Tone.clamp01(dark) * 0.92
+                // Pigment settling unevenly in each wash.
+                density *= 0.94 + 0.12 * Noise.fbm(fx / 14, fy / 14, octaves: 2, 0x1F)
                 let edge = broad.p[i] - fine.p[i]
                 density = max(density, Tone.smoothstep(0.025, 0.07, -edge) * 0.85)
                 let fibre = Noise.value(fx / 1.1, fy / 12, 0x20) * 0.6 + Noise.value(fx / 12, fy / 1.1, 0x21) * 0.4

@@ -117,3 +117,64 @@ private struct SkillSandbox {
     #expect(s.read(".claude/skills/inlay/SKILL.md")?.contains(AgentSkill.marker) == true)
     #expect(s.read(".claude/skills/inlay/reference.md") != nil)
 }
+
+// MARK: - Review fixes (round 16)
+
+// A file that's there but can't be read or decoded as UTF-8 can't be shown to be Inlay's: it used
+// to count as missing and was replaced.
+@Test func aSkillInAnotherEncodingOrUnreadableIsKept() throws {
+    let s = try SkillSandbox()
+    defer { s.cleanup() }
+    let folder = s.home.appendingPathComponent("skills/inlay", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let skillURL = folder.appendingPathComponent("SKILL.md")
+
+    // UTF-16 (with a BOM), even one that mentions the marker.
+    let utf16 = try #require(("---\nname: inlay\n---\n" + AgentSkill.marker + "\nMy notes.\n").data(using: .utf16))
+    try utf16.write(to: skillURL)
+    #expect(SkillInstaller.existing(skillURL) == .bytes(Array(utf16)))
+    #expect(try s.installer().install(into: folder) == .keptUsersOwn)
+    #expect(try Data(contentsOf: skillURL) == utf16)
+    #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("reference.md").path))
+
+    // Unreadable (no permissions).
+    try Data("mine".utf8).write(to: skillURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: skillURL.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: skillURL.path) }
+    #expect(SkillInstaller.existing(skillURL) == .unreadable)
+    #expect(try s.installer().install(into: folder) == .keptUsersOwn)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: skillURL.path)
+    #expect(try String(contentsOf: skillURL, encoding: .utf8) == "mine")
+
+    // A folder where the file goes.
+    try FileManager.default.removeItem(at: skillURL)
+    try FileManager.default.createDirectory(at: skillURL, withIntermediateDirectories: true)
+    #expect(SkillInstaller.existing(skillURL) == .unreadable)
+    #expect(try s.installer().install(into: folder) == .keptUsersOwn)
+
+    // Missing, or under a missing folder: absent, so it's written.
+    try FileManager.default.removeItem(at: skillURL)
+    #expect(SkillInstaller.existing(skillURL) == .absent)
+    #expect(SkillInstaller.existing(s.home.appendingPathComponent("nope/SKILL.md")) == .absent)
+    #expect(try s.installer().install(into: folder) == .installed)
+    #expect(s.read("skills/inlay/SKILL.md")?.contains(AgentSkill.marker) == true)
+}
+
+// Only an installed copy (in /Applications or ~/Applications) refreshes the skill by itself at
+// launch; a release build launched from the build folder (scripts/perf-check.sh) never does.
+@Test func onlyAnInstalledAppRefreshesTheSkillAtLaunch() {
+    let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
+    func installed(_ path: String) -> Bool { SkillInstaller.isInstalledApp(URL(fileURLWithPath: path, isDirectory: true), home: home) }
+    #expect(installed("/Applications/Inlay.app"))
+    #expect(installed("/Applications/Utilities/Inlay.app"))
+    #expect(installed("/Users/someone/Applications/Inlay.app"))
+    #expect(installed("/Users/someone/Applications/../Applications/Inlay.app"))
+    #expect(!installed("/Users/someone/Library/Caches/Snapline-build/Inlay.app"))
+    #expect(!installed("/Users/other/Applications/Inlay.app"))
+    #expect(!installed("/ApplicationsOld/Inlay.app"))
+    #expect(!installed("/Applications"))
+    #expect(!installed("/Volumes/disk/Applications/Inlay.app"))
+    #expect(!installed("/private/var/folders/x/AppTranslocation/ABC/d/Inlay.app"))
+    // The tests' own bundle isn't an installed app either.
+    #expect(!SkillInstaller.isInstalledApp(Bundle.main.bundleURL))
+}

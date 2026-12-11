@@ -36,10 +36,11 @@ final class EffectsBar: NSView, OptionsPanelContent {
     /// On or off, titled with the picked effect's name, so the row says what it sets.
     let enabledBox = SLCheckbox(title: "", isOn: true)
     let remove = SLIconButton(icon: .close, toolTip: "Remove Effect")
-    /// Up to two sliders: the most any kind has.
-    let sliders = [SLSlider(), SLSlider()]
-    private let sliderLabels = [SLLabel("", style: .small), SLLabel("", style: .small)]
-    let valueLabels = [SLLabel("", style: .info), SLLabel("", style: .info)]
+    /// The most sliders any kind has (Fade has three); the bar keeps one set of controls per slot.
+    nonisolated static let maxParameters = ImageEffect.Kind.allCases.map(\.parameters.count).max() ?? 0
+    let sliders = (0..<EffectsBar.maxParameters).map { _ in SLSlider() }
+    private let sliderLabels = (0..<EffectsBar.maxParameters).map { _ in SLLabel("", style: .small) }
+    let valueLabels = (0..<EffectsBar.maxParameters).map { _ in SLLabel("", style: .info) }
     let palette = SLDropdown(options: ImageEffect.Palette.allCases.map(\.title))
     let method = SLDropdown(options: ImageEffect.DitherMethod.allCases.map(\.title))
     /// Every value's room: the widest any slider shows, so a drag never re-flows the row.
@@ -225,7 +226,7 @@ final class EffectsBar: NSView, OptionsPanelContent {
     private var effectGroups: [Group] {
         guard let e = selected else { return [] }
         var groups = [Group(views: [enabledBox], gaps: [])]
-        for i in e.kind.parameters.indices {
+        for i in e.kind.parameters.indices where i < sliders.count {
             groups.append(Group(views: [sliderLabels[i], sliders[i], valueLabels[i]], gaps: [BackdropBar.labelGap, BackdropBar.valueGap]))
         }
         if e.kind == .dither { groups.append(Group(views: [palette, method], gaps: [8])) }

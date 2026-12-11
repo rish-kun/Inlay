@@ -81,8 +81,9 @@ enum Install {
         let folder = base + "/" + AgentSkill.folderName
         let files = [(folder + "/" + AgentSkill.skillFile, skill), (folder + "/" + AgentSkill.referenceFile, reference)]
         // Checked before anything is written, so a refusal leaves the folder as it was.
+        // A file that's there but can't be read can't be shown to be Inlay's, so it's kept too.
         for (path, _) in files {
-            if let existing = IO.readFile(path), !AgentSkill.isReplaceable(String(decoding: existing, as: UTF8.self)) {
+            if !AgentSkill.mayWrite(over: existingSkillFile(path)) {
                 throw ClientError(.invalidState, "\(path) isn't Inlay's; left it alone.",
                                   hint: "Remove it, or: inlay describe --skill --install \(agent) --dir DIR")
             }
@@ -92,5 +93,13 @@ enum Install {
             if let e = IO.writeFile(path, Array(text.utf8)) { throw ClientError(.ioError, "Couldn't write \(path): \(IO.errorText(e)).") }
         }
         return ["path": .string(files[0].0), "reference": .string(files[1].0), "agent": .string(agent), "installed": true]
+    }
+
+    /// What's at `path`: nothing (it, or a folder above it, doesn't exist), something unreadable, or its bytes.
+    static func existingSkillFile(_ path: String) -> AgentSkill.Existing {
+        var st = stat()
+        if lstat(path, &st) != 0 { return errno == ENOENT || errno == ENOTDIR ? .absent : .unreadable }
+        guard st.st_mode & S_IFMT != S_IFDIR, let bytes = IO.readFile(path) else { return .unreadable }
+        return .bytes(bytes)
     }
 }

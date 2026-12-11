@@ -316,6 +316,20 @@ final class CaptureHistory: Sendable {
         return Entry(id: id, image: image, scale: meta.scale, document: document, images: images, frame: meta.frame, source: meta.source)
     }
 
+    /// The background photos the kept entries' documents use, for `BackgroundStore.references`.
+    /// Reads only each document's backdrop, straight from disk (entries are renamed into place
+    /// whole, so a read never meets half a write); safe from any thread.
+    func photoIDs() -> Set<String> {
+        struct OnlyBackdrop: Decodable { var backdrop: Backdrop? }
+        var found = Set<String>()
+        for id in ids() {
+            let file = directory.appending(path: id).appending(path: Self.documentFile)
+            if let data = try? Data(contentsOf: file), let doc = try? JSONDecoder().decode(OnlyBackdrop.self, from: data),
+               let photo = doc.backdrop?.photoID { found.insert(photo) }
+        }
+        return found
+    }
+
     // MARK: - Files
 
     private static func readMeta(_ dir: URL) -> Meta? {

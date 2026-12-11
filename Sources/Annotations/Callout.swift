@@ -57,6 +57,23 @@ public struct MagnifierCallout: Codable, Hashable, Sendable {
     public static let zoomRange: ClosedRange<CGFloat> = 1...8
     public static func clampZoom(_ z: CGFloat) -> CGFloat { min(max(z.isFinite ? z : 2, zoomRange.lowerBound), zoomRange.upperBound) }
 
+    /// A magnifier's zoom times `factor`, as ⌥-scrolling over it does: within the zooms its kind
+    /// offers (a lift's gentle range, else the loupe's up to 8×), widened to take in where it
+    /// already is so a first step never jumps. A callout's and a loupe's lens keep their size and
+    /// show more or less; a lift keeps its detail, its card growing or shrinking about it (as a
+    /// new zoom from the options does). Nil when `shape` isn't a magnifier or nothing changes.
+    public static func zoomed(_ shape: Shape, by factor: CGFloat) -> Shape? {
+        guard case .magnifier(let c, let r, let z, let k) = shape, factor.isFinite, factor > 0 else { return nil }
+        let lift = k?.look == .lift
+        let range: ClosedRange<CGFloat> = lift ? AnnotationStyle.liftZooms[0]...AnnotationStyle.liftZooms[AnnotationStyle.liftZooms.count - 1]
+            : 1.5...zoomRange.upperBound
+        let lo = min(range.lowerBound, z), hi = max(range.upperBound, z)
+        let zoom = min(max(z * factor, lo), hi)
+        guard abs(zoom - z) > 0.0001 else { return nil }
+        if lift, let k { return .magnifier(center: c, radius: r * zoom / max(z, 0.01), zoom: zoom, callout: k) }
+        return .magnifier(center: c, radius: r, zoom: zoom, callout: k)
+    }
+
     /// Width ÷ height of the lens (and of its detail).
     public var lensAspect: CGFloat { lens == .rounded ? min(max(aspect, 0.05), 20) : 1 }
 
