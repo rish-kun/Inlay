@@ -852,6 +852,28 @@
     });
   });
 
+  // ---------- The hero icon takes a screenshot of itself: press, flash, corners, its real size
+  // in pixels beside it, and the notice. Under reduced motion only the notice shows ----------
+
+  (function iconSnap() {
+    var button = document.querySelector('.icon-snap');
+    if (!button) return;
+    var img = button.querySelector('img');
+    var size = button.querySelector('.snap-size');
+    var done = 0;
+    button.addEventListener('click', function () {
+      var px = Math.round(img.getBoundingClientRect().width * (window.devicePixelRatio || 1));
+      size.textContent = px + ' \u00d7 ' + px;
+      notify('Captured', true);
+      if (calmQuery.matches) return;
+      button.classList.remove('is-snap');
+      void button.offsetWidth; // restart when clicked again mid-way
+      button.classList.add('is-snap');
+      clearTimeout(done);
+      done = setTimeout(function () { button.classList.remove('is-snap'); }, 1700);
+    });
+  })();
+
   // ---------- "Install with your agent": copies the install prompt kept in the page ----------
 
   document.querySelectorAll('[data-agent-prompt]').forEach(function (button) {

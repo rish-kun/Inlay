@@ -396,6 +396,93 @@ h2 em { display: block; }
   filter: var(--icon-shadow);
 }
 .hero h1 { margin-top: 14px; }
+/* The hero icon takes a screenshot of itself when clicked, the way Inlay does: it presses
+   in, the shutter flashes, crop corners close on it and the size shows beside it. */
+.icon-snap {
+  position: relative;
+  display: block;
+  width: 84px;
+  height: 84px;
+  margin-inline: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.icon-snap:focus-visible { outline-offset: 6px; }
+.icon-snap picture, .icon-snap img { display: block; }
+.snap-c {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 0 solid var(--ink);
+  opacity: 0;
+  pointer-events: none;
+}
+.snap-c.tl { top: -8px; left: -8px; border-width: 2.5px 0 0 2.5px; border-top-left-radius: 7px; --dx: -10px; --dy: -10px; }
+.snap-c.tr { top: -8px; right: -8px; border-width: 2.5px 2.5px 0 0; border-top-right-radius: 7px; --dx: 10px; --dy: -10px; }
+.snap-c.bl { bottom: -8px; left: -8px; border-width: 0 0 2.5px 2.5px; border-bottom-left-radius: 7px; --dx: -10px; --dy: 10px; }
+.snap-c.br { bottom: -8px; right: -8px; border-width: 0 2.5px 2.5px 0; border-bottom-right-radius: 7px; --dx: 10px; --dy: 10px; }
+.snap-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.snap-size {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 20px);
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(34, 34, 36, 0.88);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-4px, -50%);
+  pointer-events: none;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .icon-snap img { transition: transform 0.3s var(--ease); }
+  .icon-snap:hover img { transform: scale(1.04) rotate(-2deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .icon-snap.is-snap img { animation: snap-press 0.5s var(--ease); }
+  .icon-snap.is-snap .snap-flash { animation: snap-flash 0.36s ease-out; }
+  .icon-snap.is-snap .snap-c { animation: snap-corner 1.5s var(--ease) both; }
+  .icon-snap.is-snap .snap-size { animation: snap-size 1.5s var(--ease) 0.12s both; }
+}
+@keyframes snap-press {
+  0% { transform: scale(1); }
+  30% { transform: scale(0.9); }
+  65% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+@keyframes snap-flash {
+  0% { opacity: 0; }
+  25% { opacity: 0.75; }
+  100% { opacity: 0; }
+}
+@keyframes snap-corner {
+  0% { opacity: 0; transform: translate(var(--dx), var(--dy)); }
+  22% { opacity: 0.6; transform: none; }
+  75% { opacity: 0.6; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+@keyframes snap-size {
+  0% { opacity: 0; transform: translate(-6px, -50%); }
+  18% { opacity: 1; transform: translate(0, -50%); }
+  78% { opacity: 1; transform: translate(0, -50%); }
+  100% { opacity: 0; transform: translate(0, -50%); }
+}
 .name {
   display: block;
   font-size: 1.375rem;

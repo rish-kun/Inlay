@@ -307,10 +307,15 @@
 <main id="main">
 
 <section class="hero" id="top">
-  <picture class="hero-icon">
-    <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.png">
-    <img src="assets/icon-light.png" width="84" height="84" alt="Inlay app icon">
-  </picture>
+  <button class="icon-snap" type="button" aria-label="Capture the Inlay icon">
+    <picture class="hero-icon">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.png">
+      <img src="assets/icon-light.png" width="84" height="84" alt="">
+    </picture>
+    <span class="snap-c tl" aria-hidden="true"></span><span class="snap-c tr" aria-hidden="true"></span><span class="snap-c bl" aria-hidden="true"></span><span class="snap-c br" aria-hidden="true"></span>
+    <span class="snap-flash" aria-hidden="true"></span>
+    <span class="snap-size" aria-hidden="true"></span>
+  </button>
   <h1>
     <span class="name">Inlay</span>
     <span class="promise">Capture, mark up, <em>get back to work.</em></span>
