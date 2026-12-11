@@ -32,6 +32,8 @@ final class CanvasView: NSView {
     private let shadowLayer = CALayer()
     private let shadowMask = CAShapeLayer()
     private let clipLayer = CALayer()
+    /// The backdrop's device, if it has one: its shadow and bars under the content, the device over the screenshot.
+    private let deviceLayers = CanvasDeviceLayers()
     private(set) var backdrop: Backdrop?
     /// The screenshot's plain margins, for the backdrop's Auto-balance (`EditorDocument.backdropBalance`).
     private var balance = Backdrop.Balance.zero
@@ -130,7 +132,9 @@ final class CanvasView: NSView {
         root.addSublayer(backdropLayer)
         root.addSublayer(shadowLayer)
         root.addSublayer(frameLayer)
+        root.addSublayer(deviceLayers.back)
         root.addSublayer(clipLayer)
+        contentLayer.insertSublayer(deviceLayers.front, above: imageClip)
 
         let noActions: [String: any CAAction] = ["path": NSNull(), "hidden": NSNull(), "lineWidth": NSNull(), "position": NSNull(), "bounds": NSNull()]
         // The selection is chrome over image content: the system accent (not the annotation red,
@@ -328,6 +332,8 @@ final class CanvasView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         imageLayer.contents = newImage
+        shownPicture = nil
+        imageLayer.magnificationFilter = .nearest
         hasAlpha = Self.hasAlpha(newImage)
         let full = CGRect(x: 0, y: 0, width: newImage.width, height: newImage.height)
         guard contentLayer.bounds != full else { updateFill(); updateChecker(); return }
@@ -337,6 +343,20 @@ final class CanvasView: NSView {
         previewLayer?.container.frame = full
         layoutContent()
     }
+
+    /// The screenshot as the canvas shows it: the base image under the document's effects, or the
+    /// base itself (nil). A picture smaller than the image (a preview while a slider moves) is
+    /// stretched over it, smoothly rather than in blocks. Annotations keep reading the base.
+    func setPicture(_ picture: CGImage?) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        shownPicture = picture
+        imageLayer.contents = picture ?? image
+        imageLayer.magnificationFilter = (picture.map { $0.width < image.width } ?? false) ? .linear : .nearest
+    }
+
+    /// The effected picture showing, if any (for tests).
+    private(set) var shownPicture: CGImage?
 
     /// Drops every annotation layer; the next `sync` builds them again (on a new base image).
     func removeAnnotationLayers() {
@@ -547,7 +567,8 @@ final class CanvasView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let crop = cropRect.integral, content = canvasRect
-        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale, balance: balance) }
+        let layout = backdrop.map { BackdropRenderer.layout(contentSize: content.size, backdrop: $0, scale: scale, balance: balance,
+                                                            screen: crop.intersection(contentLayer.bounds).offsetBy(dx: -content.minX, dy: -content.minY)) }
         let canvas = layout?.canvas ?? content.size
         setFrameSize(CGSize(width: canvas.width / scale, height: canvas.height / scale))
         let h = canvas.height / scale
@@ -566,8 +587,15 @@ final class CanvasView: NSView {
             imageLayer.frame = contentLayer.bounds.offsetBy(dx: -shown.minX, dy: -shown.minY)
         }
         updateFill()
+        // On a device the screen's bars show past the crop, as in the export, not the extension's fill.
+        fillLayer.isHidden = layout?.device != nil
         updateChecker()
         let root = layer!
+        deviceLayers.update(layout, backdrop: backdrop, edgeColor: shown.isNull ? nil : edgeColor(shown), bounds: bounds, scale: scale,
+                            toContent: CGPoint(x: content.minX - imageRect.minX, y: content.minY - imageRect.minY), imageClip: imageClip)
+        // On a device the content's clip would cut the device off; the screenshot has its own (the
+        // screen's mask) and the canvas already takes in every annotation.
+        clipLayer.masksToBounds = layout?.device == nil
         guard let b = backdrop, let layout else {
             backdropLayer.isHidden = true
             frameLayer.isHidden = true
@@ -583,22 +611,34 @@ final class CanvasView: NSView {
         backdropLayer.contents = nil
         backdropLayer.backgroundColor = nil
         gradientLayer.isHidden = true
-        switch b.fill {
-        case .solid(let c):
-            backdropLayer.backgroundColor = c.cgColor
-        case .gradient(let kind, let a, let c):
-            gradientLayer.isHidden = false
-            gradientLayer.colors = [a.cgColor, c.cgColor]
-            // CAGradientLayer's unit space is y-up here (the view isn't flipped).
-            switch kind {
-            case .vertical: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 1); gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
-            case .diagonal: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0, y: 1); gradientLayer.endPoint = CGPoint(x: 1, y: 0)
-            case .radial: gradientLayer.type = .radial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5); gradientLayer.endPoint = CGPoint(x: 1.2, y: 1.2)
-            }
-        case .mesh(let colors):
-            backdropLayer.contents = BackdropRenderer.meshImage(colors)
-        case .wallpaper, .image:
+        if b.needsPicture {
+            // A photo, a scene or a finish: the prepared picture (`BackgroundPicture`), as exports draw it.
             if let wallpaper { backdropLayer.contents = wallpaper } else { backdropLayer.backgroundColor = CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1) }
+        } else {
+            switch b.fill {
+            case .solid(let c):
+                backdropLayer.backgroundColor = c.cgColor
+            case .gradient(let kind, let a, let c):
+                gradientLayer.isHidden = false
+                gradientLayer.colors = [a.cgColor, c.cgColor]
+                // CAGradientLayer's unit space is y-up here (the view isn't flipped).
+                switch kind {
+                case .vertical: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 1); gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
+                case .diagonal: gradientLayer.type = .axial; gradientLayer.startPoint = CGPoint(x: 0, y: 1); gradientLayer.endPoint = CGPoint(x: 1, y: 0)
+                case .radial: gradientLayer.type = .radial; gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5); gradientLayer.endPoint = CGPoint(x: 1.2, y: 1.2)
+                }
+            case .mesh(let colors):
+                backdropLayer.contents = BackdropRenderer.meshImage(colors)
+            case .wallpaper, .image, .photo, .builtin:
+                break   // drawn from a picture, above
+            }
+        }
+        if layout.device != nil {
+            // The device brings its own corners and shadow (`deviceLayers`).
+            clipLayer.cornerRadius = 0
+            frameLayer.isHidden = true
+            shadowLayer.isHidden = true
+            return
         }
         clipLayer.cornerRadius = b.innerRadius
         frameLayer.isHidden = false
@@ -714,6 +754,14 @@ final class CanvasView: NSView {
 
     var onKey: ((NSEvent) -> Bool)?
     var onKeyUp: ((NSEvent) -> Void)?
+    /// A scroll with ⌥ held: true when it was used (a selected magnifier's zoom), else it scrolls
+    /// the canvas as usual.
+    var onOptionScroll: ((NSEvent) -> Bool)?
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.option), onOptionScroll?(event) == true { return }
+        super.scrollWheel(with: event)
+    }
 
     override func keyUp(with event: NSEvent) {
         onKeyUp?(event)

@@ -35,8 +35,11 @@ public final class ScrollSession {
     public var onProgress: ((Int) -> Void)?
     /// Why the capture stopped by itself (nil: the user finished or cancelled it).
     public private(set) var stopReason: ScrollProgress.StopReason?
-    /// Shown in the HUD in place of the usual hint (manual mode: why Inlay isn't scrolling).
+    /// Shown in the HUD in place of the usual hint.
     public var note: String?
+    /// Set when the capture fell back to manual scrolling for want of Accessibility: the HUD says
+    /// so, with a button that opens the setting.
+    public var accessibilityHelp: ScrollAccessibilityHelp?
     /// Scrolls the page instead of posting wheel events: no Accessibility, and the pointer stays
     /// put (the self-test drives its own window this way). Positive scrolls up.
     public var scrollDriver: (@MainActor (CGFloat) -> Void)?
@@ -70,7 +73,7 @@ public final class ScrollSession {
         if showsHUD {
             let hud = ScrollHUD(region: ScreenGeometry.cgToAppKit(region, primaryHeight: DisplayInfo.primaryHeight),
                                 manual: mode == .manual, status: note ?? (mode == .manual ? "Scroll the page, then click Done" : Self.autoStatus),
-                                onDone: { [weak self] in self?.finish() }, onCancel: { [weak self] in self?.cancel() })
+                                help: accessibilityHelp, onDone: { [weak self] in self?.finish() }, onCancel: { [weak self] in self?.cancel() })
             self.hud = hud
         }
         defer { hud?.close(); hud = nil }

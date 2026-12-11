@@ -311,3 +311,21 @@ import SnaplineUI
     for _ in 0..<40 where view.pillContentCount > 2 { try? await Task.sleep(for: .milliseconds(50)) }
     #expect(view.pillContentCount == 2)
 }
+
+// MARK: Action
+
+@Test func anActionSitsAtThePillsEndInAConcentricCapsuleAndHoldsTheToastLonger() throws {
+    let plain = ToastLayout.metrics(for: "Using your Safari style")
+    let m = ToastLayout.metrics(for: "Using your Safari style", action: "Undo")
+    let capsule = try #require(m.actionFrame)
+    #expect(plain.actionFrame == nil && m.size.width > plain.size.width && m.size.height == plain.size.height)
+    // As far from the pill's end as from its top and bottom: the two curves share a centre.
+    let inset = m.size.width - capsule.maxX
+    #expect(abs(inset - capsule.minY) < 0.01 && abs(inset + capsule.height / 2 - ToastLayout.cornerRadius) < 0.01)
+    // The text stops before the action; the word sits inside its capsule.
+    #expect(m.textFrame.maxX + ToastLayout.actionGap <= capsule.minX + 0.01)
+    #expect(capsule.contains(try #require(m.actionTextFrame).insetBy(dx: 0.5, dy: 0.5)))
+    // Time to reach it.
+    #expect(ToastLayout.duration(for: "Using your Safari style", kind: .info, hasAction: true)
+            == ToastLayout.duration(for: "Using your Safari style", kind: .info) + 3)
+}

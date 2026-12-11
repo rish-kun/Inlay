@@ -260,3 +260,20 @@ private extension EditorDocument.Snapshot {
     release()
     #expect(h.drain(timeout: 5))
 }
+
+// Review fix: the background photos kept captures use, for `BackgroundStore.references`.
+@Test @MainActor func historyNamesThePhotosItsDocumentsUse() async {
+    let h = tempHistory()
+    defer { try? FileManager.default.removeItem(at: h.directory) }
+    let id = h.add(TestImages.solid(width: 30, height: 20, rgba: (0, 0, 255, 255)), scale: 1)
+    var snap = document(30, 20)
+    var b = Backdrop.default
+    b.fill = .photo(BackgroundPhoto(id: "abc123", width: 10, height: 10))
+    snap.backdrop = b
+    h.save(id: id, document: snap, images: [:], base: nil)
+    _ = await load(h, .newest)   // waits for the queued writes
+    #expect(h.photoIDs() == ["abc123"])
+    h.save(id: id, document: document(30, 20), images: [:], base: nil)
+    _ = await load(h, .newest)
+    #expect(h.photoIDs().isEmpty)
+}

@@ -73,7 +73,7 @@ extension EditorWindowController {
     func exportSnapshot() -> SharedPNG {
         finishTextEditing()
         let base = baseImage, document = editorDocument, scale = scale, picture = exportPicture()
-        let extended = preferences.extendedCanvas, edges = edgeFill
+        let extended = preferences.extendedCanvas, edges = edgeFill, effected = effectsPicture
         let images = assets.snapshot(document.annotations.compactMap { if case .image(let id, _) = $0.shape { id } else { nil } })
         return SharedPNG {
             // A backdrop picture still loading is waited for here, off the main thread; one that
@@ -88,7 +88,8 @@ extension EditorWindowController {
                 case .pending: return nil
                 }
             }
-            return Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper, extended: extended, edges: edges)
+            return Exporter.render(base: base, document: document, scale: scale, assets: images, wallpaper: wallpaper, extended: extended, edges: edges,
+                                   effected: effected)
         }
     }
 

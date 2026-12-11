@@ -9,7 +9,7 @@ public enum Commands {
     public static let version = "0.2.0"
 
     /// Every command, grouped as `inlay --help` lists them.
-    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + settingsCommands + client)
+    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + layouts + mockups + prefsCommands + settingsCommands + client)
         .map(exportWording)
 
     /// `--export [PATH]` (added by `Command.init` to every editing command) overwrites its file on
@@ -51,6 +51,9 @@ public enum Commands {
         ("open", "Open an image file or the clipboard as a document."),
         ("history", "List, restore or delete kept captures."),
         ("doc", "Edit documents: annotate, crop, backdrop, preview, export, copy, save, pin."),
+        ("layout", "Combine documents and images into one: grid, masonry, row, column or stack."),
+        ("mockup", "Show screenshots on devices (laptop, phone, tablet, display, browser), together in one image."),
+        ("prefs", "Per-app styles: the look Inlay learned, or was told, for each app's captures."),
         ("settings", "Read and change app settings."),
         ("describe", "Machine-readable command reference, or the agent skill file."),
         ("batch", "Run many requests from JSON lines on stdin."),
@@ -127,6 +130,8 @@ public enum Commands {
         ResultField("capture", "history_id|null"), ResultField("doc", "doc_id"), ResultField("path", "path|null"),
         ResultField("width", "int (pixels)"), ResultField("height", "int (pixels)"), ResultField("scale", "number (pixels per point)"),
         ResultField("display", "int (index from 1, as displays list and --display use)"), ResultField("display_id", "int (CGDirectDisplayID)"), ResultField("rect", "rect (screen points)"),
+        ResultField("source_app", "{app, bundle_id}|null (the app captured from)"),
+        ResultField("style_applied", "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"),
     ]
 
     /// The flags every capture takes (spec §3.3).
@@ -143,6 +148,7 @@ public enum Commands {
         Arg("history", .bool, summary: "Keep the capture in capture history (when that setting is on); --no-history skips it.",
             default: true),
         Arg("file", .bool, summary: "Write the image file; --no-file only makes the document.", default: true),
+        Arg("style", .bool, summary: "Give the document its source app's pinned or learned style (see prefs); --no-style skips it.", default: true),
     ]
     private static let captureGroups = [ArgGroup(.atMostOne, ["stdout", "base64"])]
 
@@ -163,7 +169,7 @@ public enum Commands {
                 result: [ResultField("quitting", "bool")], mutates: true, handler: .system, launchesApp: false,
                 examples: ["inlay app quit"]),
         Command("app settings", summary: "Open the app's Settings window.",
-                args: [Arg("tab", .enum, summary: "Which tab to show.", values: ["general", "capture", "hotkeys", "advanced"],
+                args: [Arg("tab", .enum, summary: "Which tab to show.", values: ["general", "capture", "hotkeys", "styles", "advanced"],
                            default: "general")],
                 result: [ResultField("tab", "string")], mutates: true, lane: .control, handler: .system,
                 examples: ["inlay app settings --tab advanced"]),
@@ -320,10 +326,12 @@ public enum Commands {
             Arg("to", .point, summary: "End point x,y.", for: fromToTypes),
             Arg("via", .point, summary: "Control point x,y the arrow bends through.", for: ["arrow"]),
             Arg("rect", .rect, summary: "Rect x,y,w,h.", for: rectTypes),
-            Arg("at", .point, summary: "Text origin, counter or magnifier centre, or image centre x,y.", for: atTypes),
+            Arg("at", .point, summary: "Text origin, counter or magnifier centre (with --source: the lens's; default beside it), or image centre x,y.",
+                for: atTypes),
             Arg("text", .string, summary: "The text; \\n for new lines, - reads stdin.", for: ["text"], acceptsStdin: true),
             Arg("number", .int, summary: "The counter's number (default: the next one).", min: 0, max: 9999, for: ["counter"]),
-            Arg("radius", .number, summary: "Magnifier radius in pixels.", min: 4, max: 4000, for: ["magnifier"]),
+            Arg("radius", .number, summary: "Magnifier radius in pixels (a rounded lens: half its height; with --source, default from the zoom).",
+                min: 2, max: 4000, for: ["magnifier"]),
             Arg("points", .points, summary: "The stroke, \"x,y x,y …\" (at least 2 points).", minCount: 2, for: ["freehand"]),
             Arg("oval", .bool, summary: "An oval hole instead of a rectangle.", default: d(false), for: ["spotlight"]),
             // Style.
@@ -338,7 +346,18 @@ public enum Commands {
                 min: 0, max: 7, default: d(2), for: sizeTypes),
             Arg("mode", .enum, summary: "Blur/Erase mode; the -text modes cover only words and fail with no_text if there are none.",
                 values: ["blur", "blur-text", "pixelate", "pixelate-text", "erase", "erase-text"], default: d("blur"), for: ["blur"]),
-            Arg("zoom", .number, summary: "Magnifier zoom (default: from --size).", min: 1.5, max: 8, for: ["magnifier"]),
+            Arg("zoom", .number, summary: "Magnifier zoom (default: from --size; with --source and --radius, what fits; a lift's 1.15).",
+                min: 1, max: 8, for: ["magnifier"]),
+            // Zoom callouts: a magnifier whose lens shows a detail elsewhere.
+            Arg("source", .rect, summary: "Callout: the detail to magnify, x,y,w,h (an `inlay ocr` box); the lens goes beside it unless --at.",
+                for: ["magnifier"]),
+            Arg("shape", .enum, summary: "Callout lens: circle, or rounded (default for a wide or tall --source, and a lift).",
+                values: ["circle", "rounded"], for: ["magnifier"]),
+            Arg("connector", .enum, summary: "Callout tie from detail to lens (default lines).", values: ["none", "lines", "cone"], for: ["magnifier"]),
+            Arg("look", .enum, summary: "Callout finish: ring (a border in --color), glass (a glass loupe), or lift (the detail raised in place, ~1.15×).",
+                values: ["ring", "glass", "lift"], for: ["magnifier"]),
+            Arg("smooth", .bool, summary: "Smooth magnification (a callout's default; makes an --at magnifier a callout in place).", for: ["magnifier"]),
+            Arg("pixel", .bool, summary: "Show pixels as squares, like the loupe.", for: ["magnifier"]),
             Arg("units", .enum, summary: "Ruler units.", values: ["px", "pt"], default: d("px"), for: ["ruler"]),
             Arg("label", .string, summary: "Ruler label (default: the measured length, as the ruler imprints it).", for: ["ruler"]),
         ]
@@ -363,7 +382,8 @@ public enum Commands {
         ArgGroup(.all, ["rect"], for: ["rect", "oval", "highlight", "spotlight", "blur"]),
         ArgGroup(.all, ["at", "text"], for: ["text"]),
         ArgGroup(.all, ["at"], for: ["counter"]),
-        ArgGroup(.all, ["at", "radius"], for: ["magnifier"]),
+        ArgGroup(.atLeastOne, ["at", "source"], for: ["magnifier"]),
+        ArgGroup(.atMostOne, ["smooth", "pixel"], for: ["magnifier"]),
         ArgGroup(.all, ["points"], for: ["freehand"]),
         ArgGroup(.exactlyOne, ["file", "clipboard"], for: ["image"]),
         ArgGroup(.exactlyOne, ["rect", "at"], for: ["image"]),
@@ -374,8 +394,9 @@ public enum Commands {
 
     // MARK: - Backdrop flags
 
-    private static let backdropFills = ["preset", "color", "gradient", "mesh", "image", "desktop"]
-    private static let backdropLayout = ["padding", "shadow", "inset", "radius", "inner-radius", "aspect", "balance"]
+    private static let backdropFills = ["preset", "color", "gradient", "mesh", "image", "desktop", "background", "background-image", "unsplash"]
+    private static let backdropLayout = ["padding", "shadow", "inset", "radius", "inner-radius", "aspect", "balance", "device", "finish",
+                                         "background-finish", "finish-amount"]
 
     private static let backdropFlags: [Arg] = [
         Arg("preset", .enum, summary: "A preset fill.", values: backdropPresets),
@@ -388,6 +409,8 @@ public enum Commands {
         Arg("image", .path, summary: "A picture, scaled to fill (- reads stdin).", acceptsStdin: true),
         Arg("desktop", .bool, summary: "The current desktop picture.", default: false),
         Arg("blur", .number, summary: "Desktop picture blur.", min: 0, max: 1, default: 0.5, requires: ["desktop"]),
+        Arg("background", .string, summary: "A built-in scene drawn by Inlay (no download): builtin:dunes, ridges, clouds, paper, aurora or bloom."),
+        backgroundImageArg, unsplashArg, backgroundFinishArg, finishAmountArg,
         Arg("padding", .number, summary: "Points of backdrop around the screenshot.", min: 0, max: 200),
         Arg("shadow", .number, summary: "Shadow strength.", min: 0, max: 1),
         Arg("inset", .number, summary: "Points of frame in the screenshot's own edge colour.", min: 0, max: 60),
@@ -395,6 +418,9 @@ public enum Commands {
         Arg("inner-radius", .number, summary: "The screenshot's corner radius, in points.", min: 0, max: 40),
         Arg("aspect", .enum, summary: "Aspect ratio of the whole picture.", values: backdropAspects),
         Arg("balance", .bool, summary: "Auto-balance: pad unevenly so the content sits optically centred."),
+        Arg("device", .enum, summary: "Show the screenshot on a device on the fill (its crop on the screen; annotations past the crop draw over the device), or none.",
+            values: ["none"] + deviceKinds),
+        Arg("finish", .enum, summary: "The device's finish: light (silver) or dark.", values: ["light", "dark"]),
         Arg("off", .bool, summary: "Remove the backdrop (can't be combined with other backdrop flags).", default: false),
     ]
 
@@ -407,11 +433,12 @@ public enum Commands {
         Command("doc list", summary: "Open documents, including editors the human opened.",
                 result: [ResultField("docs", "[{id, source: capture|file|clipboard|history|editor, width, height, annotations, shown, can_undo, can_redo}]")],
                 handler: .doc, examples: ["inlay doc list"]),
-        Command("doc info", summary: "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop and canvas fill.",
+        Command("doc info", summary: "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop, effects and canvas fill.",
                 args: [doc()],
                 result: [ResultField("doc", "doc_id"), ResultField("source", "cli|editor"), ResultField("width", "int"),
                          ResultField("height", "int"), ResultField("scale", "number"), ResultField("crop", "rect"), ResultField("canvas", "rect"), ResultField("output_scale", "number"),
                          ResultField("output_size", "[w,h]"), ResultField("spotlight_darkness", "int"), ResultField("backdrop", "object|null"),
+                         ResultField("effects", "[effect] (see doc effects)"),
                          ResultField("extended_canvas", "string"), ResultField("annotations", "int"), ResultField("shown", "bool"),
                          ResultField("selected", "annotation_id|null"), ResultField("can_undo", "bool"), ResultField("can_redo", "bool")],
                 handler: .doc, examples: ["inlay doc info d1"]),
@@ -430,10 +457,12 @@ public enum Commands {
                            "inlay doc add d1 counter --at 300,200",
                            "inlay doc add d1 blur --rect 40,90,400,30 --mode blur-text",
                            "inlay doc add d1 highlight --rect 100,300,420,28 --color lime",
-                           "inlay doc add d1 image --file ./logo.png --at 400,300 --key logo"]),
+                           "inlay doc add d1 image --file ./logo.png --at 400,300 --key logo",
+                           "inlay doc add d1 magnifier --source 812,402,96,22 --zoom 2.5",
+                           "inlay doc add d1 magnifier --source 40,300,360,120 --look lift"]),
         Command("doc update", summary: "Change an annotation; only the fields given change. One undo step.",
                 args: [doc(), annotation()] + annotationFlags(adding: false),
-                groups: [ArgGroup(.atMostOne, ["zoom", "size"])],
+                groups: [ArgGroup(.atMostOne, ["zoom", "size"]), ArgGroup(.atMostOne, ["smooth", "pixel"])],
                 result: [ResultField("doc", "doc_id"), annotationResult], edits: true, handler: .doc,
                 examples: ["inlay doc update d1 a4 --color blue --size 4", "inlay doc update d1 a2 --to 320,200"]),
         Command("doc delete", summary: "Delete annotations (one undo step each). Ids already gone are skipped.",
@@ -499,7 +528,11 @@ public enum Commands {
                 result: [ResultField("backdrop", "object|null")], edits: true, handler: .doc,
                 examples: ["inlay doc backdrop d1 --preset sonoma --aspect 16:9 --padding 64",
                            "inlay doc backdrop d1 --gradient \"#A1C4FD,#C2E9FB\" --gradient-kind vertical",
-                           "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance", "inlay doc backdrop d1 --off"]),
+                           "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance", "inlay doc backdrop d1 --device phone --finish dark",
+                           "inlay doc backdrop d1 --background builtin:ridges --background-finish risograph",
+                           "inlay doc backdrop d1 --unsplash \"palm shadows\" --background-finish dither",
+                           "inlay doc backdrop d1 --background-image ~/Pictures/beach.jpg --background-finish watercolor --finish-amount 80",
+                           "inlay doc backdrop d1 --off"]),
         Command("doc export", summary: "Export the image a human would get from Copy or Save.",
                 args: [doc(), out(),
                        Arg("format", .enum, summary: "Image format.", values: ["png", "jpeg", "heic"], default: "png"),
@@ -587,6 +620,10 @@ public enum Commands {
         Arg("launch-at-login", .bool, summary: "Open Inlay at login.", default: false),
         Arg("notify-on-command-line-capture", .bool,
             summary: "Show a toast when a command-line capture is taken (off: command-line captures are silent).", default: false),
+        Arg("keep-agent-skill", .bool,
+            summary: "Install the agent skill for Claude Code and Codex (when set up) and refresh it at each launch.", default: true),
+        Arg("learn-app-styles", .bool,
+            summary: "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way).", default: true),
     ]
 
     public static var settingKeys: [String] { settings.map(\.name) }

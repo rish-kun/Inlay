@@ -40,6 +40,12 @@ final class ToolController {
 
     /// Image pixels the pointer may wander while still counting as held still (3 pt).
     let holdTolerance: CGFloat
+    /// The capture's pixels per point.
+    let scale: CGFloat
+    /// Where a new callout's lens may go (the canvas), so it never grows the canvas by itself.
+    var placementBounds = CGRect.null
+    /// Where the image is busy, so a new callout's lens goes over empty space.
+    var placementMap: DetailMap?
     /// Whether Shift was down at the end of the gesture (constrained shapes aren't snapped).
     private(set) var usedShift = false
     /// A ⌥-drag on an annotation: it drags out a copy (new id, a Counter renumbered) and leaves the original.
@@ -54,6 +60,7 @@ final class ToolController {
         self.style = style
         self.counterNumber = counterNumber
         holdTolerance = 3 * scale
+        self.scale = scale
     }
 
     func mouseDown(_ p: CGPoint, shift: Bool, hit: Annotation?, handle: (Annotation, Handle)? = nil, duplicate: Bool = false) -> ToolFeedback {
@@ -112,7 +119,7 @@ final class ToolController {
             return annotation().map(ToolFeedback.preview) ?? .none
         case .moving(let original, let start, _):
             gesture = .moving(original: original, start: start, current: p)
-            let moved = AnnotationEditing.moved(original, dx: p.x - start.x, dy: p.y - start.y)
+            let moved = AnnotationEditing.dragged(original, dx: p.x - start.x, dy: p.y - start.y)
             return duplicating ? .preview(moved) : .moving(moved)
         case .reshaping(let original, let handle, let origin, let start):
             return .moving(reshaped(original, handle, origin, start, p, shift: shift))
@@ -151,7 +158,7 @@ final class ToolController {
         case .moving(let original, let start, _):
             let dx = p.x - start.x, dy = p.y - start.y
             guard dx != 0 || dy != 0 else { return nil }
-            let moved = AnnotationEditing.moved(original, dx: dx, dy: dy)
+            let moved = AnnotationEditing.dragged(original, dx: dx, dy: dy)
             return duplicating ? .add(moved) : .update(old: original, new: moved)
         case .reshaping(let original, let handle, let origin, let start):
             let new = reshaped(original, handle, origin, start, p, shift: lastShift)
@@ -192,6 +199,15 @@ final class ToolController {
             case .highlighter: shape = .highlight(r)
             default: shape = .spotlight(r, oval: style.spotlightOval)
             }
+        case .magnifier where style.magnifier.mode != .loupe:
+            // Drag over the detail: a callout's lens shows it beside it, a lift raises it in place.
+            let r = rect(start, end, square: shift)
+            guard r.width >= Self.minimumSize * 2, r.height >= Self.minimumSize * 2 else { return nil }
+            let o = style.magnifier, lift = o.mode == .lift
+            let bounds = placementBounds.isNull ? r.insetBy(dx: -r.width * 4, dy: -r.height * 4) : placementBounds
+            shape = MagnifierCallout.shape(detail: r, zoom: lift ? style.liftZoom : style.magnifierZoom, lens: lift ? .rounded : o.lens,
+                                           connector: o.connector, look: lift ? .lift : o.glass ? .glass : .ring,
+                                           canvas: bounds, scale: scale, map: placementMap)
         case .magnifier:
             // Drag out from the lens centre.
             let radius = hypot(end.x - start.x, end.y - start.y)

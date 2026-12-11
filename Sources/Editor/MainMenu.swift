@@ -54,6 +54,9 @@ public enum MainMenu {
             .separator(),
             resizeItem,
             item("Rasterize", #selector(EditorWindowController.rasterize(_:)), "r", [.command, .option]),
+            .separator(),
+            item("Effects…", #selector(EditorWindowController.showEffects(_:))),
+            item("Clear Effects", #selector(EditorWindowController.clearEffects(_:))),
         ]))
         main.addItem(submenu("View", [
             item("Zoom In", #selector(EditorWindowController.zoomIn(_:)), "+"),

@@ -179,7 +179,7 @@ extension AppDelegate {
     }
 
     /// An image of `size` points at `scale`, drawn by `draw` in points (y up).
-    private static func compose(size: CGSize, scale: CGFloat, draw: (CGContext) -> Void) -> CGImage {
+    static func compose(size: CGSize, scale: CGFloat, draw: (CGContext) -> Void) -> CGImage {
         let c = CGContext(data: nil, width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded()), bitsPerComponent: 8,
                           bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.scaleBy(x: scale, y: scale)

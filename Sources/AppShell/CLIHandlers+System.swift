@@ -29,7 +29,7 @@ extension CLIHandlers {
                 return ["quitting": true]
             },
             "app.settings": { req, ctx throws(CLIError) in
-                let tabs = ["general", "capture", "hotkeys", "advanced"]
+                let tabs = ["general", "capture", "hotkeys", "styles", "advanced"]
                 let tab = req.argString("tab") ?? "general"
                 guard let index = tabs.firstIndex(of: tab) else { throw .usage("Unknown tab \(tab).") }
                 guard let hotkeys = ctx.coordinator.hotkeys else { throw .invalidState("Settings can't open yet.") }
@@ -170,6 +170,8 @@ enum CLISettings {
         case "hide-menu-bar-icon": .bool(s.hideMenuBarIcon)
         case "launch-at-login": .bool(s.launchAtLogin)
         case "notify-on-command-line-capture": .bool(s.notifyOnCommandLineCapture)
+        case "keep-agent-skill": .bool(s.keepAgentSkill)
+        case "learn-app-styles": .bool(s.learnAppStyles)
         default: .null
         }
     }
@@ -228,6 +230,8 @@ enum CLISettings {
             guard LoginItem.set(v.bool!) else { throw .internal("macOS refused to change the login item.") }
             s.launchAtLogin = v.bool!
         case "notify-on-command-line-capture": s.notifyOnCommandLineCapture = v.bool!
+        case "keep-agent-skill": s.keepAgentSkill = v.bool!
+        case "learn-app-styles": s.learnAppStyles = v.bool!
         default:
             throw .usage("Unknown setting \(key).", hint: "inlay settings list")
         }

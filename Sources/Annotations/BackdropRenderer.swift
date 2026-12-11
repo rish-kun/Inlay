@@ -3,17 +3,41 @@ import CoreGraphics
 import Imaging
 
 /// Where the screenshot sits on its backdrop, in pixels: `content` is the screenshot plus
-/// its inset frame.
+/// its inset frame. On a device, `content` is the whole canvas (the crop on the screen, with any
+/// annotations reaching past it over the device and the fill) and `device` says where the device is.
 public struct BackdropLayout: Equatable, Sendable {
     public var canvas: CGSize
     public var content: CGRect
-    public init(canvas: CGSize, content: CGRect) {
+    public var device: PlacedDevice?
+    public init(canvas: CGSize, content: CGRect, device: PlacedDevice? = nil) {
         self.canvas = canvas
         self.content = content
+        self.device = device
     }
 
-    /// The screenshot itself inside the inset frame.
-    public func image(inset: CGFloat) -> CGRect { content.insetBy(dx: inset, dy: inset) }
+    /// The screenshot itself inside the inset frame; on a device, the canvas (its inset is inside the screen).
+    public func image(inset: CGFloat) -> CGRect { device == nil ? content.insetBy(dx: inset, dy: inset) : content }
+}
+
+/// A device on the backdrop: its drawing and its top-left on the canvas (pixels).
+public struct PlacedDevice: Equatable, Sendable {
+    public var frame: DeviceFrame
+    public var geometry: DeviceGeometry
+    public var origin: CGPoint
+    public init(frame: DeviceFrame, geometry: DeviceGeometry, origin: CGPoint) {
+        self.frame = frame
+        self.geometry = geometry
+        self.origin = origin
+    }
+    /// The screen on the canvas.
+    public var screen: CGRect { geometry.screen.offsetBy(dx: origin.x, dy: origin.y) }
+    /// The device's bounds on the canvas.
+    public var bounds: CGRect { CGRect(origin: origin, size: geometry.size) }
+    /// The screen's outline on the canvas.
+    public var screenPath: CGPath {
+        var t = CGAffineTransform(translationX: origin.x, y: origin.y)
+        return DeviceRenderer.screenPath(geometry).copy(using: &t) ?? DeviceRenderer.screenPath(geometry)
+    }
 }
 
 /// Backdrop geometry and drawing, shared by export and (geometry) the canvas.
@@ -21,7 +45,13 @@ public enum BackdropRenderer {
     /// Padding and inset are points × `scale`; with Auto-balance, the sides with less plain margin
     /// in the screenshot (`balance`, image pixels) get the difference as extra padding, up to a
     /// third of the content; the aspect then grows the shorter side, the padded content centred.
-    public static func layout(contentSize: CGSize, backdrop b: Backdrop, scale: CGFloat, balance: Backdrop.Balance = .zero) -> BackdropLayout {
+    ///
+    /// On a device, `screen` (content pixels; nil: all of it) is the part that goes on its screen,
+    /// with the inset round it: the device is sized to that, and the rest of the content (annotations
+    /// reaching past the crop) lands over the device and the fill. Auto-balance doesn't apply.
+    public static func layout(contentSize: CGSize, backdrop b: Backdrop, scale: CGFloat, balance: Backdrop.Balance = .zero,
+                              screen: CGRect? = nil) -> BackdropLayout {
+        if let device = b.device { return deviceLayout(contentSize: contentSize, backdrop: b, device: device, scale: scale, screen: screen) }
         let inset = (b.inset * scale).rounded(), pad = (b.padding * scale).rounded()
         let content = CGSize(width: contentSize.width + 2 * inset, height: contentSize.height + 2 * inset)
         let e = b.autoBalance ? balance.extra : .zero
@@ -42,10 +72,69 @@ public enum BackdropRenderer {
         return BackdropLayout(canvas: canvas, content: CGRect(origin: origin, size: content))
     }
 
+    private static func deviceLayout(contentSize: CGSize, backdrop b: Backdrop, device: DeviceFrame, scale: CGFloat, screen: CGRect?) -> BackdropLayout {
+        let inset = (b.inset * scale).rounded(), pad = (b.padding * scale).rounded()
+        let all = CGRect(origin: .zero, size: contentSize)
+        let shown = screen.map { $0.integral.intersection(all) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 } ?? all
+        let need = shown.insetBy(dx: -inset, dy: -inset).size
+        let (screenSize, landscape) = DeviceRenderer.screenSize(for: device.kind, content: need)
+        let g = DeviceRenderer.geometry(device.kind, screen: screenSize, landscape: landscape, pointScale: scale)
+        // The crop in the middle of the screen (bars of its edge colour round it if the shapes differ),
+        // and the content placed round it 1:1.
+        // Whole pixels, so the screenshot is drawn 1:1, sharp (the device's own fractions don't matter:
+        // its bezel overlaps the screen's edge by a fraction of a pixel).
+        let shownOrigin = CGPoint(x: (g.screen.minX + (screenSize.width - need.width) / 2).rounded(.down) + inset,
+                                  y: (g.screen.minY + (screenSize.height - need.height) / 2).rounded(.down) + inset)
+        let contentInDevice = CGRect(origin: CGPoint(x: shownOrigin.x - shown.minX, y: shownOrigin.y - shown.minY), size: contentSize)
+        let union = CGRect(origin: .zero, size: g.size).union(contentInDevice).integral
+        let block = CGSize(width: union.width + 2 * pad, height: union.height + 2 * pad)
+        var canvas = block
+        if let ratio = b.aspect.ratio {
+            if canvas.width / canvas.height < ratio { canvas.width = (canvas.height * ratio).rounded() } else { canvas.height = (canvas.width / ratio).rounded() }
+        }
+        let offset = CGPoint(x: ((canvas.width - block.width) / 2).rounded(.down) + pad - union.minX,
+                             y: ((canvas.height - block.height) / 2).rounded(.down) + pad - union.minY)
+        return BackdropLayout(canvas: canvas, content: contentInDevice.offsetBy(dx: offset.x, dy: offset.y),
+                              device: PlacedDevice(frame: device, geometry: g, origin: offset))
+    }
+
+    /// The device's shadows on the canvas, upright, each with its rect: a soft drop shadow, and for
+    /// a laptop or display a darker one where it meets the ground. Empty with no shadow.
+    public static func deviceShadows(_ d: PlacedDevice, shadow: Double) -> [(image: CGImage, rect: CGRect)] {
+        let s = CGFloat(min(max(shadow, 0), 1))
+        guard s > 0 else { return [] }
+        let g = d.geometry, diagonal = hypot(g.size.width, g.size.height)
+        var t = CGAffineTransform(translationX: d.origin.x, y: d.origin.y)
+        let outline = DeviceRenderer.silhouette(g).copy(using: &t) ?? DeviceRenderer.silhouette(g)
+        var out: [(image: CGImage, rect: CGRect)] = []
+        if let drop = SoftShadow.image(outline, blur: diagonal * 0.035 * (0.5 + s), opacity: 0.45 * s, offset: CGSize(width: 0, height: diagonal * 0.018 * s)) {
+            out.append(drop)
+        }
+        if g.kind == .laptop || g.kind == .display {
+            let b = d.bounds, w = b.width
+            let ellipse = CGPath(ellipseIn: CGRect(x: b.midX - w * 0.48, y: b.maxY - w * 0.012, width: w * 0.96, height: w * 0.024), transform: nil)
+            if let contact = SoftShadow.image(ellipse, blur: w * 0.012, opacity: 0.45 * s) { out.append(contact) }
+        }
+        return out
+    }
+
     /// Draws the background into a y-down context whose user space is the canvas in pixels.
-    /// `wallpaper` is the picture a wallpaper or image fill shows, prepared (nil: not loaded).
+    /// `wallpaper` is the prepared picture (`BackgroundPicture`) of a backdrop that needs one: a
+    /// picture fill, a built-in scene or a finish (nil: not loaded). A scene or a finished plain
+    /// fill not given is prepared here; an unloaded picture fill draws a plain grey.
     public static func drawFill(_ b: Backdrop, layout: BackdropLayout, scale: CGFloat, wallpaper: CGImage?, in ctx: CGContext) {
         let canvas = CGRect(origin: .zero, size: layout.canvas)
+        if b.needsPicture {
+            let picture = wallpaper ?? (b.fill.isPicture ? nil : BackgroundPicture.render(b, canvas: layout.canvas, quality: .full) { nil })
+            if let picture {
+                ctx.interpolationQuality = .high
+                AnnotationRenderer.drawUpright(picture, in: aspectFill(CGSize(width: picture.width, height: picture.height), in: canvas), ctx: ctx)
+            } else {
+                ctx.setFillColor(CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1))
+                ctx.fill(canvas)
+            }
+            return
+        }
         switch b.fill {
         case .solid(let c):
             ctx.setFillColor(c.cgColor)
@@ -65,14 +154,8 @@ public enum BackdropRenderer {
         case .mesh(let colors):
             ctx.interpolationQuality = .high
             AnnotationRenderer.drawUpright(meshImage(colors), in: canvas, ctx: ctx)
-        case .wallpaper, .image:
-            if let wallpaper {
-                ctx.interpolationQuality = .high
-                AnnotationRenderer.drawUpright(wallpaper, in: aspectFill(CGSize(width: wallpaper.width, height: wallpaper.height), in: canvas), ctx: ctx)
-            } else {
-                ctx.setFillColor(CGColor(srgbRed: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1))
-                ctx.fill(canvas)
-            }
+        case .wallpaper, .image, .photo, .builtin:
+            break   // drawn from a picture, above
         }
     }
 

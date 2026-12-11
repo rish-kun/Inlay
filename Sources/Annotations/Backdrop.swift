@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Imaging
 
 /// Shottr's Backdrop: the screenshot framed on a background with padding, shadow and
 /// rounded corners. Sizes are in points (scaled by the capture's pixels per point).
@@ -11,13 +12,18 @@ public struct Backdrop: Codable, Hashable, Sendable {
         case mesh([RGBAColor])
         /// The current desktop picture, blurred 0…1.
         case wallpaper(blur: Double)
-        /// A picture the user picked (Image File…), scaled to fill the backdrop.
+        /// A picture the user picked (Image File…), scaled to fill the backdrop. Kept for documents
+        /// from before photos were copied into the background store; new picks are `.photo`.
         case image(path: String)
+        /// A background drawn in code, by `BuiltinBackground` name (an unknown name draws the first).
+        case builtin(String)
+        /// A photo copied into the background store (a file of the user's, or one from Unsplash).
+        case photo(BackgroundPhoto)
 
-        /// Fills drawn from a picture, loaded before they show.
+        /// Fills drawn from a picture read from disk, loaded before they show.
         public var isPicture: Bool {
             switch self {
-            case .wallpaper, .image: true
+            case .wallpaper, .image, .photo: true
             default: false
             }
         }
@@ -73,9 +79,16 @@ public struct Backdrop: Codable, Hashable, Sendable {
     /// plain margin on one side than the other gets that much more padding on the other side
     /// (see `Balance`).
     public var autoBalance: Bool
+    /// The screenshot shown on a device (laptop, phone…) on the fill, or nil for none. The device
+    /// replaces the screenshot's own corners and shadow; padding, aspect and the outer corners still apply.
+    public var device: DeviceFrame?
+    /// A treatment of the background alone (risograph, oil, fluted glass…), or nil for none. The
+    /// screenshot, the device and the annotations are drawn over it, untouched.
+    public var backgroundFinish: BackgroundFinish?
 
     public init(fill: Fill, padding: CGFloat = 48, shadow: Double = 0.5, inset: CGFloat = 0, outerRadius: CGFloat = 0,
-                innerRadius: CGFloat = 10, aspect: Aspect = .free, autoBalance: Bool = false) {
+                innerRadius: CGFloat = 10, aspect: Aspect = .free, autoBalance: Bool = false, device: DeviceFrame? = nil,
+                backgroundFinish: BackgroundFinish? = nil) {
         self.fill = fill
         self.padding = padding
         self.shadow = shadow
@@ -84,11 +97,13 @@ public struct Backdrop: Codable, Hashable, Sendable {
         self.innerRadius = innerRadius
         self.aspect = aspect
         self.autoBalance = autoBalance
+        self.device = device
+        self.backgroundFinish = backgroundFinish
     }
 
-    private enum CodingKeys: String, CodingKey { case fill, padding, shadow, inset, outerRadius, innerRadius, aspect, autoBalance }
+    private enum CodingKeys: String, CodingKey { case fill, padding, shadow, inset, outerRadius, innerRadius, aspect, autoBalance, device, backgroundFinish }
 
-    /// Backdrops kept before Auto-balance existed decode with it off.
+    /// Backdrops kept before Auto-balance existed decode with it off, and before devices with none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         fill = try c.decode(Fill.self, forKey: .fill)
@@ -99,6 +114,18 @@ public struct Backdrop: Codable, Hashable, Sendable {
         innerRadius = try c.decode(CGFloat.self, forKey: .innerRadius)
         aspect = try c.decode(Aspect.self, forKey: .aspect)
         autoBalance = try c.decodeIfPresent(Bool.self, forKey: .autoBalance) ?? false
+        device = try c.decodeIfPresent(DeviceFrame.self, forKey: .device)
+        backgroundFinish = try c.decodeIfPresent(BackgroundFinish.self, forKey: .backgroundFinish)
+    }
+
+    /// The background is drawn from a prepared picture (`BackgroundPicture`) rather than straight
+    /// from its colours: a picture fill, a built-in scene, or any fill with a finish.
+    public var needsPicture: Bool {
+        if backgroundFinish?.isVisible == true { return true }
+        switch fill {
+        case .wallpaper, .image, .photo, .builtin: return true
+        default: return false
+        }
     }
 
     /// How much plain margin the screenshot has on each side (image pixels): the rows and columns
@@ -143,6 +170,9 @@ public struct Backdrop: Codable, Hashable, Sendable {
 
     /// Every preset: the gradients, the solids and the desktop picture.
     public static let presets: [Fill] = gradientPresets + solidPresets + [.wallpaper(blur: 0.5)]
+
+    /// The scenes drawn in code, in the order the presets grid shows them.
+    public static let builtinPresets: [Fill] = BuiltinBackground.allCases.map { .builtin($0.rawValue) }
 
     public static let `default` = Backdrop(fill: gradientPresets[0])
 }

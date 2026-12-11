@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.2.0",
   "protocol": 1,
-  "schema_hash": "25f9f20ae9d3453c",
+  "schema_hash": "fb42798f03b5af53",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -321,6 +321,7 @@
             "general",
             "capture",
             "hotkeys",
+            "styles",
             "advanced"
           ],
           "default": "general",
@@ -597,6 +598,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -633,6 +641,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "clipped": "bool"
       },
       "mutates": true,
@@ -808,6 +818,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -857,6 +874,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "window": "{id, app, title}"
       },
       "mutates": true,
@@ -983,6 +1002,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1003,7 +1029,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1122,6 +1150,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1142,7 +1177,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1302,6 +1339,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1329,7 +1373,9 @@
         "scale": "number (pixels per point)",
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
-        "rect": "rect (screen points)"
+        "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)"
       },
       "mutates": true,
       "edits": false,
@@ -1455,6 +1501,13 @@
           "wire": "file",
           "default": true,
           "summary": "Write the image file; --no-file only makes the document."
+        },
+        {
+          "name": "style",
+          "type": "bool",
+          "wire": "style",
+          "default": true,
+          "summary": "Give the document its source app's pinned or learned style (see prefs); --no-style skips it."
         }
       ],
       "groups": [
@@ -1476,6 +1529,8 @@
         "display": "int (index from 1, as displays list and --display use)",
         "display_id": "int (CGDirectDisplayID)",
         "rect": "rect (screen points)",
+        "source_app": "{app, bundle_id}|null (the app captured from)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (the app's style, put on the document; the file is the bare capture)",
         "mode": "string",
         "text": "string (text mode only)",
         "lines": "[{text, box}] (text mode only)",
@@ -1781,7 +1836,7 @@
     {
       "name": "doc info",
       "wire": "doc.info",
-      "summary": "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop and canvas fill.",
+      "summary": "A document's size, scale, crop, canvas, output scale, spotlight darkness, backdrop, effects and canvas fill.",
       "positionals": [
         {
           "name": "doc",
@@ -1803,6 +1858,7 @@
         "output_size": "[w,h]",
         "spotlight_darkness": "int",
         "backdrop": "object|null",
+        "effects": "[effect] (see doc effects)",
         "extended_canvas": "string",
         "annotations": "int",
         "shown": "bool",
@@ -1961,7 +2017,7 @@
             "magnifier",
             "image"
           ],
-          "summary": "Text origin, counter or magnifier centre, or image centre x,y."
+          "summary": "Text origin, counter or magnifier centre (with --source: the lens's; default beside it), or image centre x,y."
         },
         {
           "name": "text",
@@ -1988,12 +2044,12 @@
           "name": "radius",
           "type": "number",
           "wire": "radius",
-          "min": 4,
+          "min": 2,
           "max": 4000,
           "for": [
             "magnifier"
           ],
-          "summary": "Magnifier radius in pixels."
+          "summary": "Magnifier radius in pixels (a rounded lens: half its height; with --source, default from the zoom)."
         },
         {
           "name": "points",
@@ -2142,12 +2198,80 @@
           "name": "zoom",
           "type": "number",
           "wire": "zoom",
-          "min": 1.5,
+          "min": 1,
           "max": 8,
           "for": [
             "magnifier"
           ],
-          "summary": "Magnifier zoom (default: from --size)."
+          "summary": "Magnifier zoom (default: from --size; with --source and --radius, what fits; a lift's 1.15)."
+        },
+        {
+          "name": "source",
+          "type": "rect",
+          "wire": "source",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout: the detail to magnify, x,y,w,h (an `inlay ocr` box); the lens goes beside it unless --at."
+        },
+        {
+          "name": "shape",
+          "type": "enum",
+          "wire": "shape",
+          "values": [
+            "circle",
+            "rounded"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout lens: circle, or rounded (default for a wide or tall --source, and a lift)."
+        },
+        {
+          "name": "connector",
+          "type": "enum",
+          "wire": "connector",
+          "values": [
+            "none",
+            "lines",
+            "cone"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout tie from detail to lens (default lines)."
+        },
+        {
+          "name": "look",
+          "type": "enum",
+          "wire": "look",
+          "values": [
+            "ring",
+            "glass",
+            "lift"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout finish: ring (a border in --color), glass (a glass loupe), or lift (the detail raised in place, ~1.15×)."
+        },
+        {
+          "name": "smooth",
+          "type": "bool",
+          "wire": "smooth",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Smooth magnification (a callout's default; makes an --at magnifier a callout in place)."
+        },
+        {
+          "name": "pixel",
+          "type": "bool",
+          "wire": "pixel",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Show pixels as squares, like the loupe."
         },
         {
           "name": "units",
@@ -2281,10 +2405,20 @@
           ]
         },
         {
-          "rule": "all",
+          "rule": "at_least_one",
           "args": [
             "at",
-            "radius"
+            "source"
+          ],
+          "for": [
+            "magnifier"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "smooth",
+            "pixel"
           ],
           "for": [
             "magnifier"
@@ -2350,7 +2484,9 @@
         "inlay doc add d1 counter --at 300,200",
         "inlay doc add d1 blur --rect 40,90,400,30 --mode blur-text",
         "inlay doc add d1 highlight --rect 100,300,420,28 --color lime",
-        "inlay doc add d1 image --file ./logo.png --at 400,300 --key logo"
+        "inlay doc add d1 image --file ./logo.png --at 400,300 --key logo",
+        "inlay doc add d1 magnifier --source 812,402,96,22 --zoom 2.5",
+        "inlay doc add d1 magnifier --source 40,300,360,120 --look lift"
       ]
     },
     {
@@ -2427,7 +2563,7 @@
             "magnifier",
             "image"
           ],
-          "summary": "Text origin, counter or magnifier centre, or image centre x,y."
+          "summary": "Text origin, counter or magnifier centre (with --source: the lens's; default beside it), or image centre x,y."
         },
         {
           "name": "text",
@@ -2454,12 +2590,12 @@
           "name": "radius",
           "type": "number",
           "wire": "radius",
-          "min": 4,
+          "min": 2,
           "max": 4000,
           "for": [
             "magnifier"
           ],
-          "summary": "Magnifier radius in pixels."
+          "summary": "Magnifier radius in pixels (a rounded lens: half its height; with --source, default from the zoom)."
         },
         {
           "name": "points",
@@ -2600,12 +2736,80 @@
           "name": "zoom",
           "type": "number",
           "wire": "zoom",
-          "min": 1.5,
+          "min": 1,
           "max": 8,
           "for": [
             "magnifier"
           ],
-          "summary": "Magnifier zoom (default: from --size)."
+          "summary": "Magnifier zoom (default: from --size; with --source and --radius, what fits; a lift's 1.15)."
+        },
+        {
+          "name": "source",
+          "type": "rect",
+          "wire": "source",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout: the detail to magnify, x,y,w,h (an `inlay ocr` box); the lens goes beside it unless --at."
+        },
+        {
+          "name": "shape",
+          "type": "enum",
+          "wire": "shape",
+          "values": [
+            "circle",
+            "rounded"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout lens: circle, or rounded (default for a wide or tall --source, and a lift)."
+        },
+        {
+          "name": "connector",
+          "type": "enum",
+          "wire": "connector",
+          "values": [
+            "none",
+            "lines",
+            "cone"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout tie from detail to lens (default lines)."
+        },
+        {
+          "name": "look",
+          "type": "enum",
+          "wire": "look",
+          "values": [
+            "ring",
+            "glass",
+            "lift"
+          ],
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Callout finish: ring (a border in --color), glass (a glass loupe), or lift (the detail raised in place, ~1.15×)."
+        },
+        {
+          "name": "smooth",
+          "type": "bool",
+          "wire": "smooth",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Smooth magnification (a callout's default; makes an --at magnifier a callout in place)."
+        },
+        {
+          "name": "pixel",
+          "type": "bool",
+          "wire": "pixel",
+          "for": [
+            "magnifier"
+          ],
+          "summary": "Show pixels as squares, like the loupe."
         },
         {
           "name": "units",
@@ -2643,6 +2847,13 @@
           "args": [
             "zoom",
             "size"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "smooth",
+            "pixel"
           ]
         }
       ],
@@ -3413,6 +3624,51 @@
           "summary": "Desktop picture blur."
         },
         {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "summary": "A built-in scene drawn by Inlay (no download): builtin:dunes, ridges, clouds, paper, aurora or bloom."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A photo of yours as the background, scaled to cover (copied into Inlay's background store, so the document keeps it if the file moves)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
+        },
+        {
           "name": "padding",
           "type": "number",
           "wire": "padding",
@@ -3475,6 +3731,30 @@
           "summary": "Auto-balance: pad unevenly so the content sits optically centred."
         },
         {
+          "name": "device",
+          "type": "enum",
+          "wire": "device",
+          "values": [
+            "none",
+            "laptop",
+            "phone",
+            "tablet",
+            "display",
+            "browser"
+          ],
+          "summary": "Show the screenshot on a device on the fill (its crop on the screen; annotations past the crop draw over the device), or none."
+        },
+        {
+          "name": "finish",
+          "type": "enum",
+          "wire": "finish",
+          "values": [
+            "light",
+            "dark"
+          ],
+          "summary": "The device's finish: light (silver) or dark."
+        },
+        {
           "name": "off",
           "type": "bool",
           "wire": "off",
@@ -3499,6 +3779,9 @@
             "mesh",
             "image",
             "desktop",
+            "background",
+            "background-image",
+            "unsplash",
             "off"
           ]
         },
@@ -3550,6 +3833,34 @@
             "off",
             "balance"
           ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "device"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "finish"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "background-finish"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "off",
+            "finish-amount"
+          ]
         }
       ],
       "result": {
@@ -3566,6 +3877,10 @@
         "inlay doc backdrop d1 --preset sonoma --aspect 16:9 --padding 64",
         "inlay doc backdrop d1 --gradient \"#A1C4FD,#C2E9FB\" --gradient-kind vertical",
         "inlay doc backdrop d1 --desktop --blur 0.8 --no-balance",
+        "inlay doc backdrop d1 --device phone --finish dark",
+        "inlay doc backdrop d1 --background builtin:ridges --background-finish risograph",
+        "inlay doc backdrop d1 --unsplash \"palm shadows\" --background-finish dither",
+        "inlay doc backdrop d1 --background-image ~/Pictures/beach.jpg --background-finish watercolor --finish-amount 80",
         "inlay doc backdrop d1 --off"
       ]
     },
@@ -3952,6 +4267,896 @@
       ]
     },
     {
+      "name": "doc effect",
+      "wire": "doc.effect",
+      "summary": "Add an effect to the screenshot, or change, remove or clear effects (one undo step). One of each type: the first call adds it with that type's defaults, later ones change only the fields given. Effects go under annotations and before the backdrop.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        },
+        {
+          "name": "type",
+          "type": "enum",
+          "values": [
+            "motion-blur",
+            "grain",
+            "dither",
+            "halftone",
+            "chromatic-aberration",
+            "vignette",
+            "focus",
+            "fade"
+          ],
+          "summary": "Effect type."
+        }
+      ],
+      "flags": [
+        {
+          "name": "amount",
+          "type": "number",
+          "wire": "amount",
+          "min": 0,
+          "max": 100,
+          "for": [
+            "motion-blur",
+            "grain",
+            "chromatic-aberration",
+            "vignette",
+            "focus",
+            "fade"
+          ],
+          "summary": "Strength: motion-blur 0–100 pt of travel, grain 0–100%, chromatic-aberration 0–20 pt of shift, vignette 0–100%, focus blur 0–40 pt, fade 0–100% gone at the edge."
+        },
+        {
+          "name": "angle",
+          "type": "number",
+          "wire": "angle",
+          "min": 0,
+          "max": 360,
+          "for": [
+            "motion-blur",
+            "halftone",
+            "chromatic-aberration",
+            "fade"
+          ],
+          "summary": "Direction in degrees, counterclockwise from pointing right (halftone: the screen's angle, 0–90; fade: the edge it fades toward, 270 = bottom, 90 = top)."
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "wire": "size",
+          "min": 0,
+          "max": 100,
+          "for": [
+            "grain",
+            "dither",
+            "halftone",
+            "vignette",
+            "focus",
+            "fade"
+          ],
+          "summary": "grain 0.5–4 pt, dither pixel 1–8 pt, halftone dot spacing 3–24 pt, vignette clear centre 0–100%, focus dim outside the area 0–80%, fade length 5–100% of the crop."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "for": [
+            "focus"
+          ],
+          "summary": "Focus: the area kept sharp, x,y,w,h in document pixels (default: the middle of the crop)."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "wire": "color",
+          "for": [
+            "fade"
+          ],
+          "summary": "Fade: what it fades into: background (transparent, so the backdrop shows through; the default), dark, black, white, or #RRGGBB."
+        },
+        {
+          "name": "palette",
+          "type": "enum",
+          "wire": "palette",
+          "values": [
+            "mono",
+            "gray",
+            "color",
+            "retro"
+          ],
+          "for": [
+            "dither"
+          ],
+          "summary": "Dither colours: mono (1-bit ink and paper), gray (4 grays), color (64 colours), retro (8 colours)."
+        },
+        {
+          "name": "method",
+          "type": "enum",
+          "wire": "method",
+          "values": [
+            "bayer",
+            "floyd-steinberg"
+          ],
+          "for": [
+            "dither"
+          ],
+          "summary": "Dithering: bayer (ordered, a regular pattern) or floyd-steinberg (error diffusion, organic)."
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "wire": "enabled",
+          "summary": "Draw the effect; --no-enabled keeps it (and its settings) in the stack without drawing it."
+        },
+        {
+          "name": "index",
+          "type": "int",
+          "wire": "index",
+          "min": 0,
+          "summary": "Its place in the stack, 0 = applied first (new effects go last, existing ones stay put)."
+        },
+        {
+          "name": "remove",
+          "type": "bool",
+          "wire": "remove",
+          "default": false,
+          "summary": "Remove this effect from the stack."
+        },
+        {
+          "name": "clear",
+          "type": "bool",
+          "wire": "clear",
+          "default": false,
+          "summary": "Remove every effect (no type)."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "exactly_one",
+          "args": [
+            "type",
+            "clear"
+          ]
+        }
+      ],
+      "scoped_by": "type",
+      "result": {
+        "effect": "effect {type, index, enabled, amount?, angle?, size?, palette?, method?, rect?, color?} | null (removed or cleared)",
+        "effects": "[effect] (the stack, in order)",
+        "existed": "bool (it was already in the stack)"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc effect d1 motion-blur --amount 20 --angle 30",
+        "inlay doc effect d1 grain --amount 35 --size 1.5",
+        "inlay doc effect d1 dither --palette gray --method floyd-steinberg --size 2",
+        "inlay doc effect d1 focus --rect 40,320,880,64 --amount 14 --size 25",
+        "inlay doc effect d1 fade --size 40 --color dark",
+        "inlay doc effect d1 grain --no-enabled",
+        "inlay doc effect d1 vignette --remove",
+        "inlay doc effect d1 --clear"
+      ]
+    },
+    {
+      "name": "doc effects",
+      "wire": "doc.effects",
+      "summary": "The document's effects stack, in the order applied.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "doc": "doc_id",
+        "effects": "[effect]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc effects d1"
+      ]
+    },
+    {
+      "name": "layout",
+      "wire": "layout",
+      "summary": "Combine documents and image files into one new document: a grid, masonry, a row, a column or a fanned stack, on a background. Returns the new document, its size and each image's frame. Documents come first, in the order given, then files.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "list": true,
+          "summary": "A document to include, as doc export would give it (annotations, crop and backdrop in). Repeat the flag or separate ids with commas."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "list": true,
+          "summary": "An image file to include. Repeat the flag or separate paths with commas."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "wire": "kind",
+          "values": [
+            "grid",
+            "masonry",
+            "row",
+            "column",
+            "stack"
+          ],
+          "default": "grid",
+          "summary": "How the images are arranged: uniform grid cells, masonry columns (each image keeps its shape; best for posts and cards), one row of equal heights, one column of equal widths, or a stack of overlapping cards."
+        },
+        {
+          "name": "columns",
+          "type": "int",
+          "wire": "columns",
+          "min": 1,
+          "max": 12,
+          "summary": "Columns for grid and masonry (default: picked from the number of images)."
+        },
+        {
+          "name": "gap",
+          "type": "number",
+          "wire": "gap",
+          "min": 0,
+          "max": 400,
+          "default": 24,
+          "summary": "Points between images (in a stack: how far each card steps back)."
+        },
+        {
+          "name": "padding",
+          "type": "number",
+          "wire": "padding",
+          "min": 0,
+          "max": 400,
+          "default": 48,
+          "summary": "Points from the images to the picture's edge."
+        },
+        {
+          "name": "radius",
+          "type": "number",
+          "wire": "radius",
+          "min": 0,
+          "max": 80,
+          "default": 12,
+          "summary": "Each image's corner radius, in points."
+        },
+        {
+          "name": "shadow",
+          "type": "number",
+          "wire": "shadow",
+          "min": 0,
+          "max": 1,
+          "default": 0.3,
+          "summary": "Each image's drop shadow."
+        },
+        {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "default": "transparent",
+          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a built-in scene builtin:NAME (dunes, ridges, clouds, paper, aurora, bloom), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A photo of yours as the background, scaled to cover (copied into Inlay's background store, so the document keeps it if the file moves)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "wire": "align",
+          "values": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "default": "center",
+          "summary": "Grid: where an image of another shape sits in its cell."
+        },
+        {
+          "name": "rotation",
+          "type": "number",
+          "wire": "rotation",
+          "min": -30,
+          "max": 30,
+          "default": 4,
+          "summary": "Stack: the backmost card's turn in degrees (clockwise); the cards between turn in proportion."
+        },
+        {
+          "name": "max-width",
+          "type": "number",
+          "wire": "max_width",
+          "min": 50,
+          "max": 20000,
+          "summary": "The widest the picture may be, in points, padding included; the images shrink to fit."
+        },
+        {
+          "name": "aspect",
+          "type": "enum",
+          "wire": "aspect",
+          "values": [
+            "auto",
+            "1:1",
+            "4:3",
+            "16:9",
+            "3:2",
+            "9:16",
+            "4:5",
+            "1.91:1"
+          ],
+          "default": "auto",
+          "summary": "Aspect ratio of the whole picture (the images centred)."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the new document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Also export the new document here (a file, or a folder for the default name)."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing --out file."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_least_one",
+          "args": [
+            "doc",
+            "file"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "background",
+            "background-image",
+            "unsplash"
+          ]
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "scale": "number (pixels per point: the largest of the inputs', lower only past the 100 MP cap)",
+        "kind": "string",
+        "columns": "int|null",
+        "tiles": "[{source: doc id or file path, rect: [x,y,w,h] pixels in the new document, rotation: degrees}] in input order",
+        "attribution": "{text, photographer, photographer_url, photo_url, source, photo_id} (with --unsplash: show it with the image)",
+        "export": "{path, width, height, bytes, format} (with --out)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay layout --file a.png,b.png --kind row --background builtin:paper --background-finish newsprint",
+        "inlay layout --doc d1 --doc d2 --doc d3 --kind masonry --columns 2 --background sonoma",
+        "inlay layout --file a.png,b.png,c.png --kind row --gap 32 --padding 64 --background \"#F4F4F6\" --out ./row.png",
+        "inlay layout --doc d1,d2,d3 --kind stack --rotation 6 --background monterey --aspect 16:9"
+      ]
+    },
+    {
+      "name": "mockup",
+      "wire": "mockup",
+      "summary": "Show screenshots on devices, together in one new document: a laptop with a phone in front of its corner, phones side by side or stepping down, a laptop, tablet and phone, one device rising from the bottom edge. Devices keep their real proportions. Documents come first, in the order given, then files; per-image flags (device, finish, tilt, perspective, scale, offset, fit) take one value for all or one per image in that order. Returns the new document and each screen's frame and corners.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "list": true,
+          "summary": "A document to show: its crop goes on the screen and its annotations draw over the device, so one reaching past the crop breaks out. Repeat the flag or separate ids with commas."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "list": true,
+          "summary": "An image file to show (e.g. an iPhone screenshot). Repeat the flag or separate paths with commas."
+        },
+        {
+          "name": "device",
+          "type": "enum",
+          "wire": "device",
+          "values": [
+            "auto",
+            "laptop",
+            "phone",
+            "tablet",
+            "display",
+            "browser"
+          ],
+          "default": "auto",
+          "list": true,
+          "summary": "The device for each image; auto picks from its shape (tall: phone, 3:4: tablet, wide: laptop)."
+        },
+        {
+          "name": "finish",
+          "type": "enum",
+          "wire": "finish",
+          "values": [
+            "light",
+            "dark"
+          ],
+          "default": "light",
+          "list": true,
+          "summary": "Light (silver) or dark devices; a browser window's title bar."
+        },
+        {
+          "name": "preset",
+          "type": "enum",
+          "wire": "preset",
+          "values": [
+            "auto",
+            "single",
+            "laptop-phone",
+            "tablet-phone",
+            "laptop-tablet-phone",
+            "side-by-side",
+            "staircase",
+            "rise"
+          ],
+          "default": "auto",
+          "summary": "The arrangement; auto picks from the devices (one: single; laptop + phone: laptop-phone; tablet + phone: tablet-phone; laptop, tablet and phone: laptop-tablet-phone; else side-by-side)."
+        },
+        {
+          "name": "tilt",
+          "type": "number",
+          "wire": "tilt",
+          "min": -30,
+          "max": 30,
+          "default": 0,
+          "list": true,
+          "summary": "Degrees each device turns, clockwise."
+        },
+        {
+          "name": "perspective",
+          "type": "enum",
+          "wire": "perspective",
+          "values": [
+            "none",
+            "left",
+            "right",
+            "back"
+          ],
+          "default": "none",
+          "list": true,
+          "summary": "A subtle 3D turn: the named side recedes."
+        },
+        {
+          "name": "scale",
+          "type": "number",
+          "wire": "scale",
+          "min": 0.2,
+          "max": 3,
+          "default": 1,
+          "list": true,
+          "summary": "Each device's size against its real one (e.g. 1.2 for a larger phone)."
+        },
+        {
+          "name": "offset",
+          "type": "points",
+          "wire": "offset",
+          "min_count": 1,
+          "summary": "Nudges, \"dx,dy dx,dy …\" one per image, in fractions of the device's own width and height (y down)."
+        },
+        {
+          "name": "fit",
+          "type": "enum",
+          "wire": "fit",
+          "values": [
+            "fill",
+            "fit"
+          ],
+          "default": "fill",
+          "list": true,
+          "summary": "fill covers the screen (a tall picture keeps its top); fit shows it whole on bars of its edge colour."
+        },
+        {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "default": "sky",
+          "summary": "transparent, a backdrop preset (coral, sonoma, … black; not desktop), a built-in scene builtin:NAME (dunes, ridges, clouds, paper, aurora, bloom), a colour #RRGGBB, or a gradient #RRGGBB,#RRGGBB."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A picture to put behind the devices, scaled to cover (instead of --background)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
+        },
+        {
+          "name": "aspect",
+          "type": "enum",
+          "wire": "aspect",
+          "values": [
+            "auto",
+            "1:1",
+            "4:3",
+            "16:9",
+            "3:2",
+            "9:16",
+            "4:5",
+            "1.91:1"
+          ],
+          "default": "auto",
+          "summary": "Aspect ratio of the picture (auto hugs the devices; rise defaults to 4:5 or wider)."
+        },
+        {
+          "name": "padding",
+          "type": "number",
+          "wire": "padding",
+          "min": 0,
+          "max": 40,
+          "default": 8,
+          "summary": "Room round the devices, in percent of their larger extent."
+        },
+        {
+          "name": "shadow",
+          "type": "number",
+          "wire": "shadow",
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "summary": "Shadow strength."
+        },
+        {
+          "name": "width",
+          "type": "int",
+          "wire": "width",
+          "min": 200,
+          "max": 12000,
+          "summary": "The picture's width in pixels (default: as sharp as the screenshots allow, at least 2400 on the long side)."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the new document in a visible editor and activate the app (otherwise it stays hidden)."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Also export the new document here (a file, or a folder for the default name)."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing --out file."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_least_one",
+          "args": [
+            "doc",
+            "file"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "background",
+            "background-image",
+            "unsplash"
+          ]
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "preset": "string (auto resolved)",
+        "devices": "[{source: doc id or file path, device, finish, frame: rect, screen: rect, screen_corners: [[x,y] ×4: top-left, top-right, bottom-right, bottom-left]}] in input order, pixels in the new document",
+        "attribution": "{text, photographer, photographer_url, photo_url, source, photo_id} (with --unsplash: show it with the image)",
+        "export": "{path, width, height, bytes, format} (with --out)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay mockup --doc d1 --file ~/Desktop/phone.png --out ./devices.png",
+        "inlay mockup --doc d1 --device laptop --background builtin:dunes --background-finish oil",
+        "inlay mockup --doc d1 --doc d2 --device laptop,phone --finish dark --background dusk",
+        "inlay mockup --file a.png,b.png,c.png --device phone --preset staircase --background monterey",
+        "inlay mockup --file phone.png --preset rise --tilt -8 --aspect 4:5",
+        "inlay mockup --doc d1 --device laptop --perspective left --background transparent"
+      ]
+    },
+    {
+      "name": "prefs list",
+      "wire": "prefs.list",
+      "summary": "Every app Inlay has a style for: learned from finished captures, or pinned as a rule. Most recently used first.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "learning": "bool (Settings ▸ Styles ▸ Learn styles per app)",
+        "apps": "[{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs list"
+      ]
+    },
+    {
+      "name": "prefs get",
+      "wire": "prefs.get",
+      "summary": "One app's styles, and the style its next capture gets.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "required": true,
+          "summary": "The app: its bundle id (com.apple.Safari) or name (Safari)."
+        }
+      ],
+      "result": {
+        "app": "{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs get --app Safari",
+        "inlay prefs get --app com.apple.Safari"
+      ]
+    },
+    {
+      "name": "prefs pin",
+      "wire": "prefs.pin",
+      "summary": "Pin a document's current look (backdrop and effects) as an app's rule: every new capture from it gets that look, whatever is learned. --app defaults to the app the document was captured from.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "The app (bundle id or name); default: the document's source app. A name Inlay hasn't seen needs the document's own app."
+        },
+        {
+          "name": "from-doc",
+          "type": "doc_id",
+          "wire": "from_doc",
+          "required": true,
+          "summary": "The document whose look to pin."
+        }
+      ],
+      "result": {
+        "app": "{app, bundle_id|null, status: pinned|learned|learning|off, style: {backdrop, effects}|null (what a new capture gets), pinned: {backdrop, effects}|null, learned: {backdrop, effects}|null, finishes: int (kept, newest last), learns: bool, updated: ISO 8601 date}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs pin --from-doc d1",
+        "inlay prefs pin --app Safari --from-doc d1"
+      ]
+    },
+    {
+      "name": "prefs forget",
+      "wire": "prefs.forget",
+      "summary": "Forget an app's styles: what was learned, its pinned rule and \"don't learn\".",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "required": true,
+          "summary": "The app: its bundle id (com.apple.Safari) or name (Safari)."
+        }
+      ],
+      "result": {
+        "app": "string",
+        "forgot": "bool (there was something to forget)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay prefs forget --app Safari"
+      ]
+    },
+    {
+      "name": "doc style",
+      "wire": "doc.style",
+      "summary": "apply: give the document an app's style (pinned, else learned) now, as one undo step, replacing its backdrop and effects. get: the document's source app, its current look and the style that app would get.",
+      "positionals": [
+        {
+          "name": "action",
+          "type": "enum",
+          "required": true,
+          "values": [
+            "apply",
+            "get"
+          ],
+          "summary": "apply or get."
+        },
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "wire": "app",
+          "summary": "Use this app's style (bundle id or name); default: the document's source app."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "doc": "doc_id",
+        "source_app": "{app, bundle_id}|null",
+        "style": "{backdrop, effects} (the document's look, after apply)",
+        "style_applied": "{app, bundle_id, source: learned|pinned}|null (apply)",
+        "app_style": "{app, bundle_id, source}|null (get: what a new capture from the source app gets)"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay doc style apply d1",
+        "inlay doc style apply d1 --app Safari",
+        "inlay doc style get d1"
+      ]
+    },
+    {
       "name": "settings list",
       "wire": "settings.list",
       "summary": "Every settable key with its type, value and default.",
@@ -4012,7 +5217,9 @@
             "keep-capture-history",
             "hide-menu-bar-icon",
             "launch-at-login",
-            "notify-on-command-line-capture"
+            "notify-on-command-line-capture",
+            "keep-agent-skill",
+            "learn-app-styles"
           ],
           "summary": "The setting."
         }
@@ -4074,7 +5281,9 @@
             "keep-capture-history",
             "hide-menu-bar-icon",
             "launch-at-login",
-            "notify-on-command-line-capture"
+            "notify-on-command-line-capture",
+            "keep-agent-skill",
+            "learn-app-styles"
           ],
           "summary": "The setting."
         },
@@ -4561,6 +5770,20 @@
       "wire": "notify_on_command_line_capture",
       "default": false,
       "summary": "Show a toast when a command-line capture is taken (off: command-line captures are silent)."
+    },
+    {
+      "name": "keep-agent-skill",
+      "type": "bool",
+      "wire": "keep_agent_skill",
+      "default": true,
+      "summary": "Install the agent skill for Claude Code and Codex (when set up) and refresh it at each launch."
+    },
+    {
+      "name": "learn-app-styles",
+      "type": "bool",
+      "wire": "learn_app_styles",
+      "default": true,
+      "summary": "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way)."
     }
   ],
   "types": {
@@ -4678,7 +5901,7 @@
             "magnifier",
             "image"
           ],
-          "description": "Text origin, counter or magnifier centre, or image centre x,y."
+          "description": "Text origin, counter or magnifier centre (with --source: the lens's; default beside it), or image centre x,y."
         },
         "text": {
           "type": "string",
@@ -4698,12 +5921,12 @@
         },
         "radius": {
           "type": "number",
-          "minimum": 4,
+          "minimum": 2,
           "maximum": 4000,
           "x-for": [
             "magnifier"
           ],
-          "description": "Magnifier radius in pixels."
+          "description": "Magnifier radius in pixels (a rounded lens: half its height; with --source, default from the zoom)."
         },
         "points": {
           "type": "array",
@@ -4831,12 +6054,73 @@
         },
         "zoom": {
           "type": "number",
-          "minimum": 1.5,
+          "minimum": 1,
           "maximum": 8,
           "x-for": [
             "magnifier"
           ],
-          "description": "Magnifier zoom (default: from --size)."
+          "description": "Magnifier zoom (default: from --size; with --source and --radius, what fits; a lift's 1.15)."
+        },
+        "source": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Callout: the detail to magnify, x,y,w,h (an `inlay ocr` box); the lens goes beside it unless --at."
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "circle",
+            "rounded"
+          ],
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Callout lens: circle, or rounded (default for a wide or tall --source, and a lift)."
+        },
+        "connector": {
+          "type": "string",
+          "enum": [
+            "none",
+            "lines",
+            "cone"
+          ],
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Callout tie from detail to lens (default lines)."
+        },
+        "look": {
+          "type": "string",
+          "enum": [
+            "ring",
+            "glass",
+            "lift"
+          ],
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Callout finish: ring (a border in --color), glass (a glass loupe), or lift (the detail raised in place, ~1.15×)."
+        },
+        "smooth": {
+          "type": "boolean",
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Smooth magnification (a callout's default; makes an --at magnifier a callout in place)."
+        },
+        "pixel": {
+          "type": "boolean",
+          "x-for": [
+            "magnifier"
+          ],
+          "description": "Show pixels as squares, like the loupe."
         },
         "units": {
           "type": "string",

@@ -106,6 +106,7 @@ enum DocHandlers {
         case .resize: "resize"
         case .rotate: "rotate"
         case .reorder: "reorder"
+        case .effects: "effects"
         }
     }
 
@@ -261,6 +262,7 @@ enum DocHandlers {
             ("crop", CLIAnnotationCodec.rect(d.cropRect)), ("canvas", CLIAnnotationCodec.rect(d.canvasRect)),
             ("output_scale", CLIAnnotationCodec.num(d.outputScale)), ("output_size", CLIAnnotationCodec.size(d.outputSize)),
             ("spotlight_darkness", JSON(d.spotlightDarkness)), ("backdrop", CLIAnnotationCodec.json(d.backdrop)),
+            ("effects", EffectHandlers.json(d.effects)),
             ("extended_canvas", .string(e.scriptExtendedCanvas == .transparent ? "transparent" : "image-background")),
             ("annotations", JSON(d.annotations.count)), ("selected", e.scriptSelectedID.map { .string(doc.annotationID($0)) } ?? .null),
             ("shown", .bool(doc.isShown)), ("can_undo", .bool(d.canUndo)), ("can_redo", .bool(d.canRedo)),
@@ -304,7 +306,10 @@ enum DocHandlers {
             let rect = try a.rect("rect"), at = try a.point("at")
             added = e.scriptInsertImage(image, sourceScale: scale, rect: rect, center: at, select: select)
         } else {
-            let made = try CLIAnnotationCodec.make(type: type, a, scale: e.scriptScale, nextCounter: e.editorDocument.nextCounterNumber)
+            let made = try CLIAnnotationCodec.make(type: type, a, scale: e.scriptScale, nextCounter: e.editorDocument.nextCounterNumber,
+                                                   canvas: e.editorDocument.canvasRect,
+                                                   map: type == "magnifier" && a.has("source") && !a.has("at") ? e.calloutMap : nil,
+                                                   image: type == "magnifier" ? e.baseImage : nil)
             do throws(ScriptError) { added = try await e.scriptAdd(made, select: select) } catch { throw DocHandlers.error(error) }
         }
         if let key { doc.keys[key] = added.id }
@@ -495,7 +500,12 @@ enum DocHandlers {
         } else {
             // The first one starts from the human's last backdrop, as picking the tool does.
             let base = e.editorDocument.backdrop ?? ctx.settings.lastBackdrop ?? .default
-            e.scriptSetBackdrop(try CLIAnnotationCodec.backdrop(base, a))
+            // Photos are read (or downloaded) first: nothing changes if that fails.
+            let bg = try await BackgroundArgs.resolve(a, builtin: true, current: base.backgroundFinish)
+            var b = try CLIAnnotationCodec.backdrop(base, a)
+            if let fill = bg.fill { b.fill = fill }
+            if let finish = bg.finish { b.backgroundFinish = finish }
+            e.scriptSetBackdrop(b)
         }
         return try await finish([("backdrop", CLIAnnotationCodec.json(e.editorDocument.backdrop))], a, doc, e)
     }
@@ -505,8 +515,10 @@ enum DocHandlers {
     static func export(_ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
         let a = DocArgs(req)
         let (doc, e) = try sessions(ctx).editor(try docRef(a))
-        return try await exportFile(doc, e, out: try a.string("out"), format: try a.string("format"), quality: try a.double("quality"),
-                                    force: try a.flag("force"), base64: try a.flag("base64"))
+        let file = try await exportFile(doc, e, out: try a.string("out"), format: try a.string("format"), quality: try a.double("quality"),
+                                        force: try a.flag("force"), base64: try a.flag("base64"))
+        e.onFinish?()   // an agent's finished picture teaches its app's style, as the human's does
+        return file
     }
 
     static func preview(_ req: Request, _ ctx: CLIContext) async throws(CLIError) -> JSON {
@@ -554,6 +566,7 @@ enum DocHandlers {
             let place = try destination(path, doc: doc, ext: resolved.fileExtension, force: force)
             let w = try await write(image, format: resolved, quality: nil, downscale: settings.downscaleRetina, scale: e.scriptScale,
                                     to: place, force: force)
+            e.onFinish?()
             return .object([("path", .string(w.url.path)), ("bytes", JSON(w.bytes)), ("format", .string(w.format.rawValue))] + pictureWarnings(e))
         }
         let folder = try a.string("dir").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? settings.saveFolder
@@ -567,6 +580,7 @@ enum DocHandlers {
             throw CLIError.io("Couldn't save the image: \(error)")
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        e.onFinish?()
         return .object([("path", .string(url.path)), ("bytes", JSON(bytes ?? 0)),
                         ("format", .string(url.pathExtension.lowercased() == "jpg" ? "jpeg" : url.pathExtension.lowercased()))]
                        + pictureWarnings(e))

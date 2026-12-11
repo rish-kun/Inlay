@@ -55,30 +55,51 @@ enum Install {
 
     // MARK: - Skill file
 
-    /// `../Resources/inlay-skill.md` next to this binary's real path (spec §5).
-    static func skillPath() -> String? {
+    /// `../Resources/<name>` next to this binary's real path (spec §5): the long guide by default.
+    static func skillPath(_ name: String = AgentSkill.referenceResource) -> String? {
         guard let exe = IO.executablePath() else { return nil }
-        return Paths.absolute(IO.dirname(exe) + "/../Resources/inlay-skill.md", cwd: "/", home: nil)
+        return Paths.absolute(IO.dirname(exe) + "/../Resources/" + name, cwd: "/", home: nil)
     }
 
-    static func readSkill() throws(ClientError) -> [UInt8] {
-        guard let path = skillPath(), let bytes = IO.readFile(path) else {
-            throw ClientError(.notFound, "The skill file isn't next to this inlay (\(skillPath() ?? "?")).",
-                              hint: "Run the inlay inside Inlay.app, or read docs/agents/inlay-skill.md in the repository")
+    static func readSkill(_ name: String = AgentSkill.referenceResource) throws(ClientError) -> [UInt8] {
+        guard let path = skillPath(name), let bytes = IO.readFile(path) else {
+            throw ClientError(.notFound, "The skill file isn't next to this inlay (\(skillPath(name) ?? "?")).",
+                              hint: "Run the inlay inside Inlay.app, or read skills/inlay/SKILL.md in the repository")
         }
         return bytes
     }
 
-    /// Writes the skill into `<dir>/inlay/SKILL.md`, where dir defaults to the agent's skills folder.
+    /// Writes the short skill into `<dir>/inlay/SKILL.md` and the long guide beside it as
+    /// reference.md, where dir defaults to the agent's skills folder. A file there that Inlay didn't
+    /// write is left alone, as `install` leaves a link that isn't Inlay's.
     static func installSkill(agent: String, dir: String?, home: String?) throws(ClientError) -> JSON {
-        let bytes = try readSkill()
+        let skill = AgentSkill.installedSkill(String(decoding: try readSkill(AgentSkill.skillResource), as: UTF8.self))
+        let reference = AgentSkill.installedReference(String(decoding: try readSkill(), as: UTF8.self))
         guard let base = dir ?? home.map({ $0 + (agent == "codex" ? "/.codex/skills" : "/.claude/skills") }) else {
             throw ClientError(.usage, "HOME isn't set; give --dir.")
         }
-        let folder = base + "/inlay"
+        let folder = base + "/" + AgentSkill.folderName
+        let files = [(folder + "/" + AgentSkill.skillFile, skill), (folder + "/" + AgentSkill.referenceFile, reference)]
+        // Checked before anything is written, so a refusal leaves the folder as it was.
+        // A file that's there but can't be read can't be shown to be Inlay's, so it's kept too.
+        for (path, _) in files {
+            if !AgentSkill.mayWrite(over: existingSkillFile(path)) {
+                throw ClientError(.invalidState, "\(path) isn't Inlay's; left it alone.",
+                                  hint: "Remove it, or: inlay describe --skill --install \(agent) --dir DIR")
+            }
+        }
         if let e = IO.makeDirectories(folder) { throw ClientError(.ioError, "Couldn't create \(folder): \(IO.errorText(e)).") }
-        let path = folder + "/SKILL.md"
-        if let e = IO.writeFile(path, bytes) { throw ClientError(.ioError, "Couldn't write \(path): \(IO.errorText(e)).") }
-        return ["path": .string(path), "agent": .string(agent), "installed": true]
+        for (path, text) in files {
+            if let e = IO.writeFile(path, Array(text.utf8)) { throw ClientError(.ioError, "Couldn't write \(path): \(IO.errorText(e)).") }
+        }
+        return ["path": .string(files[0].0), "reference": .string(files[1].0), "agent": .string(agent), "installed": true]
+    }
+
+    /// What's at `path`: nothing (it, or a folder above it, doesn't exist), something unreadable, or its bytes.
+    static func existingSkillFile(_ path: String) -> AgentSkill.Existing {
+        var st = stat()
+        if lstat(path, &st) != 0 { return errno == ENOENT || errno == ENOTDIR ? .absent : .unreadable }
+        guard st.st_mode & S_IFMT != S_IFDIR, let bytes = IO.readFile(path) else { return .unreadable }
+        return .bytes(bytes)
     }
 }

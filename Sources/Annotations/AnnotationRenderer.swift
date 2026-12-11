@@ -49,7 +49,10 @@ public enum AnnotationRenderer {
             ctx.interpolationQuality = .high
             drawUpright(img, in: r, ctx: ctx)
             return
-        case .magnifier(let c, let radius, let zoom):
+        case .magnifier(let c, let radius, let zoom, let callout?):
+            drawCallout(a, center: c, radius: radius, zoom: zoom, callout: callout, in: ctx, scale: scale, base: context?.base)
+            return
+        case .magnifier(let c, let radius, let zoom, nil):
             let lens = CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius)
             if let base = context?.base {
                 ctx.saveGState()

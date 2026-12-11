@@ -580,7 +580,7 @@ private let maxHeight = main.height - 2 * EditorWindowSizing.screenInset
     defer { e.window?.orderOut(nil) }
     let window = e.window!
     let frame = window.frame
-    for tool in Tool.allCases where tool != .backdrop {
+    for tool in Tool.allCases where tool != .backdrop && tool != .effects {   // those two show their own panels
         e.currentTool = tool
         #expect(window.frame == frame && window.minSize.height == EditorWindowSizing.minSize.height, "\(tool)")
         guard tool.showsOptions else { #expect(e.builtOptionsPanel?.isHidden != false); continue }

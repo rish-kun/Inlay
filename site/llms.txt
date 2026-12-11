@@ -4,8 +4,8 @@
 
 - Price and license: free and open source under the MIT License. No trial, no paid tier and no account.
 - Requirements: macOS 26 (Tahoe) or later.
-- Size: about 5 MB; around 25 MB of memory while sitting ready in the menu bar; 0% CPU at idle.
-- Privacy: Inlay makes no network connections. Captures stay on your Mac until you paste, save or drag them somewhere.
+- Size: about 7 MB; around 25 MB of memory while sitting ready in the menu bar; 0% CPU at idle.
+- Privacy: Inlay makes no network connections unless you browse Unsplash for a background, and then only while you're browsing or applying a photo. Captures stay on your Mac until you paste, save or drag them somewhere.
 - Version: 0.2.0. Built by a student, in the open, inspired by Shottr and CleanShot X.
 
 ## For AI agents
@@ -16,13 +16,14 @@ What the agent gets, and what you keep:
 
 - Even behind other windows: it captures another app's window in the background without bringing it forward, even when something else is sitting on top of it.
 - Edits the way you would: arrows, labels, numbered steps, blur and a backdrop, through the same editor you use. It can preview the result before handing it over.
+- The newer features too: layouts, effects, device frames, zoom callouts, photo backgrounds and per-app styles all work from the `inlay` command line.
 - Quiet by default: no flashes, sounds or focus changes while you work. A small dot on the menu-bar icon is the only sign an agent is running a command.
-- You stay in control: off until you switch it on, and one switch turns it off again. Only your Mac user account can connect: no network, no account. Nothing reaches your clipboard or opens a window unless it's asked for.
+- You stay in control: off until you switch it on, and one switch turns it off again. Only your Mac user account can connect, never over the network, and there's no account. Nothing reaches your clipboard or opens a window unless it's asked for. `--unsplash` is the only flag that goes online.
 
 Set your agent up in three steps:
 
 1. Switch it on. Off by default. Open Settings ▸ Advanced ▸ Command line, turn on Allow command-line control and click Install Command-Line Tool. If Settings shows a PATH line, copy it into your shell profile, then reopen your agent's terminal.
-2. Give your agent the skill. `inlay describe --skill` prints a ready-made skill file. Install it with `inlay describe --skill --install claude` or `inlay describe --skill --install codex`.
+2. Give your agent the skill. Claude Code and Codex get it by themselves: Inlay installs a small skill into their skills folders and keeps it up to date. For another agent, `inlay describe --skill` prints a ready-made skill file. To install it by hand, use `inlay describe --skill --install claude` or `inlay describe --skill --install codex`.
 3. Just ask, in your own words. For example: "Take a screenshot of the Safari window, blur the email and save it to my Desktop."
 
 Example session (illustrative): asked to screenshot the Settings page in Safari, number two steps and point at a button, an agent runs:
@@ -46,11 +47,32 @@ inlay doc preview last --out ./check.png                          # look before 
 inlay ocr --doc last --copy                                       # read text, copy if asked
 ```
 
+Layouts, device shots, effects, zoom callouts, photo backgrounds and per-app styles (`d1`, `d2` and so on are the documents your captures return; `last` works in place of one):
+
+```sh
+inlay layout --doc d1,d2,d3,d4,d5 --kind masonry --columns 3 --gap 24 --padding 64 \
+  --radius 16 --shadow 0.35 --background monterey          # → d6, with each tile's rect
+inlay mockup --doc d1 --doc d2 --out ./devices.png       # auto: laptop + phone in front of its corner
+inlay doc effect d1 grain --amount 35 --size 1.5         # %; grain size in pt
+inlay doc effect d1 focus --rect 40,320,880,64 --amount 14 --size 25   # blur (pt) and dim (%) everything but that row
+inlay doc effect d1 fade --size 40 --color dark                        # fade the bottom 40% into dark
+inlay doc add d1 magnifier --source 812,402,96,22 --zoom 2.5   # lens placed beside it, on the canvas
+inlay doc backdrop d1 --background builtin:ridges --background-finish risograph   # dunes ridges clouds paper aurora bloom
+inlay doc backdrop d1 --unsplash "palm shadows" --background-finish dither         # palm shadows printed as a one-bit dither
+inlay prefs list                             # every app with a style: pinned, learned, learning or off
+```
+
 ## What it does
 
-- Capture: an area, a window (with or without its shadow), the full screen, or a whole scrolling page. `⇧⌘6` opens the All-in-One bar with a self-timer; a single shortcut repeats the last area.
+- Capture: an area, a window (with or without its shadow), the full screen, or a whole scrolling page. `⇧⌘6` opens the All-in-One bar with a self-timer; a single shortcut repeats the last area. If automatic scrolling needs Accessibility, Inlay says so clearly, with a button to open the setting.
 - Annotate: straight, curved or double arrows; plain, outlined or pill text; outlined or filled shapes; highlighter, spotlight, numbered steps, blur and pixelate (including text-only blur), magnifier and ruler; crop and rotate.
 - Backdrop: frame a shot on a gradient, a solid colour, your wallpaper or your own image, in aspect ratios like 16:9 and 1:1.
+- Layouts: combine several captures into one image as a grid, masonry (great for a collage of tweets), row, column, fanned stack or set of devices. Start from Combine on the capture cards or New Layout… in the menu bar.
+- Effects: motion blur, grain, dither, halftone, colour fringe and vignette, plus Focus (blur everything except one area) and Fade (dissolve toward an edge). Non-destructive and undoable; arrows and text stay sharp.
+- Device frames: show captures on a laptop, phone, tablet, display or browser window, alone or together (a laptop with a phone in front, a staircase of phones), with tilt and perspective.
+- Zoom callouts: magnify a detail in a glass loupe or a lens beside it, or lift a card out of the screenshot.
+- Photo backgrounds and finishes: built-in scenes, your own photos or Unsplash, shown with the photographer's credit. Print the background as a risograph, newsprint or halftone, repaint it in oil, watercolour or ink, or set it behind fluted glass. The finish never touches your screenshot.
+- Per-app styles: Inlay learns the backdrop and effects you use for each app and starts the next capture from that app the same way, with Undo. Pin or forget styles in Settings.
 - Share: every capture lands on a small corner card. Hover to copy or save, drag it into any app, or swipe it away.
 - Pin: keep a capture above every other window.
 - Text and QR: recognize text (OCR) and QR codes, and pick any colour as HEX, RGB or OKLCH.

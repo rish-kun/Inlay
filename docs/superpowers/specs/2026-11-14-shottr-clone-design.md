@@ -65,7 +65,7 @@ Measured on the user's Mac, Apple Silicon, release build:
 | Selection drag | Display refresh rate (60 Hz on both of the user's screens); no full-screen redraws |
 | Editor open with a 5K capture | ≤ 200 ms; memory ≈ capture size + ≤ 40 MB |
 | After the editor closes | Memory returns to within 5 MB of idle |
-| App bundle size | ≤ 5 MB |
+| App bundle size | ≤ 10 MB (raised from 5 MB in round 16) |
 | Disk writes per capture | Only the file(s) the user asked for; nothing in temp when not saving |
 
 Rules that follow from the macshot review:

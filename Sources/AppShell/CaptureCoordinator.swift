@@ -22,6 +22,9 @@ public final class CaptureCoordinator {
     /// so they never keep captures), and which entry each editor shows.
     var history: CaptureHistory?
     private var historyIDs: [ObjectIdentifier: String] = [:]
+    /// Per-app styles (AppStyles.swift; set by the app, like `history`): nil in tests and self-test
+    /// builds unless they bring their own store, so nothing they do is learned.
+    var styles: AppStyles?
     /// Bumped by each Restore Previous or step load, and by Clear: a load that comes back after
     /// a newer one, or after the history was cleared, does nothing.
     private var historyGeneration = 0
@@ -47,6 +50,8 @@ public final class CaptureCoordinator {
 
     // Seams: every capture passes through these, so tests can stand in for the screen.
     var screenCaptureGranted: @MainActor () -> Bool = { Permissions.screenCaptureGranted }
+    /// The app under the middle of a captured rect (global CG points), for per-app styles.
+    var sourceAppIn: @MainActor (CGRect) -> SourceApp? = { CaptureCoordinator.sourceApp(centredIn: $0) }
     var releaseHUDs: @MainActor () async -> Void = { await CaptureCoordinator.dismissHUDs() }
     /// Puts an editor on screen (at `frame` when restoring), or brings one already open forward;
     /// tests keep them off screen so they never take the keyboard from other tests.
@@ -103,7 +108,7 @@ public final class CaptureCoordinator {
             case .fullscreen:
                 let d = DisplayInfo.containingMouse()
                 let cap = try await capture.captureDisplay(d, showsCursor: cursor)
-                await deliver(cap.image, scale: d.scale, kind: kind)
+                await deliver(cap.image, scale: d.scale, kind: kind, source: sourceAppIn(d.cgBounds))
             case .area, .anyWindow:
                 await runOverlay(kind == .area ? .area : .window, kind: kind, cursor: cursor, triggeredAt: triggeredAt)
             case .activeWindow:
@@ -113,21 +118,21 @@ public final class CaptureCoordinator {
                     return
                 }
                 let shot = try await windowImage(w.id, kind: kind)
-                await deliver(shot.image, scale: shot.scale, kind: kind)
+                await deliver(shot.image, scale: shot.scale, kind: kind, source: Self.sourceApp(pid: w.ownerPID))
             case .repeatArea:
                 guard let last = settings.lastArea, let d = DisplayInfo.all().first(where: { $0.id == last.displayID }) else {
                     await runOverlay(.area, kind: .area, cursor: cursor, triggeredAt: triggeredAt)
                     return
                 }
                 let img = try await capture.captureRect(cgRect: last.cgRect, display: d, showsCursor: cursor)
-                await deliver(img, scale: d.scale, kind: kind)
+                await deliver(img, scale: d.scale, kind: kind, source: sourceAppIn(last.cgRect))
             case .scrolling, .scrollingUp, .manualScrolling:
                 await runScrolling(kind, triggeredAt: triggeredAt)
             case .delayed:
                 guard await countdown(3) else { return }   // Esc cancels
                 let d = DisplayInfo.containingMouse()
                 let cap = try await capture.captureDisplay(d, showsCursor: cursor)
-                await deliver(cap.image, scale: d.scale, kind: kind)
+                await deliver(cap.image, scale: d.scale, kind: kind, source: sourceAppIn(d.cgBounds))
             }
         } catch {
             handle(error)
@@ -137,8 +142,11 @@ public final class CaptureCoordinator {
     private func runOverlay(_ mode: OverlayMode, kind: CaptureKind, cursor: Bool, triggeredAt: ContinuousClock.Instant) async {
         switch await selectOnScreen(mode, cursor, triggeredAt, true) {
         case .area(let img, let d, let localRect, let end):
+            // Read while the frozen screen (Inlay's own, so passed over) still covers the windows.
+            let source = sourceAppIn(Self.globalRect(localRect, on: d))
             // The card or editor goes up under the frozen screen, which then leaves in one step.
-            await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY))
+            await deliver(img, scale: d.scale, kind: kind, anchor: CGPoint(x: end.x + d.appKitFrame.minX, y: end.y + d.appKitFrame.minY),
+                          source: source)
             overlay.hidePanels()
             // Stored once the result is up: the write posts Settings.didChange, which others handle.
             let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
@@ -146,7 +154,7 @@ public final class CaptureCoordinator {
         case .window(let id):
             do {
                 let shot = try await windowImage(id, kind: .anyWindow)
-                await deliver(shot.image, scale: shot.scale, kind: .anyWindow)
+                await deliver(shot.image, scale: shot.scale, kind: .anyWindow, source: Self.sourceApp(ofWindow: id))
             } catch {
                 handle(error)
             }
@@ -159,22 +167,16 @@ public final class CaptureCoordinator {
 
     /// Select an area, then capture it while the page scrolls (Inlay scrolls in auto
     /// modes; the user does in manual mode). Esc cancels, Return finishes. Without Accessibility,
-    /// auto modes explain that once, then fall back to manual scrolling (the HUD says why).
+    /// auto modes fall back to manual scrolling, every time with the HUD saying why and offering
+    /// to open the setting; once allowed, the next capture scrolls.
     private func runScrolling(_ kind: CaptureKind, triggeredAt: ContinuousClock.Instant) async {
-        var mode: ScrollMode = switch kind {
+        let requested: ScrollMode = switch kind {
         case .scrollingUp: .auto(.up)
         case .manualScrolling: .manual
         default: .auto(.down)
         }
-        var note: String?
-        if mode != .manual, !AccessibilityPrompt.isTrusted {
-            guard AccessibilityPrompt.hasExplained else {
-                AccessibilityPrompt.show { [weak self] in Task { await self?.perform(.manualScrolling) } }
-                return
-            }
-            mode = .manual
-            note = AccessibilityPrompt.manualNote
-        }
+        let (plan, help) = AccessibilityPrompt.scrollPlan(requested)
+        let mode = plan.mode
         let d: DisplayInfo, localRect: CGRect
         switch await selectOnScreen(.area, false, triggeredAt, false) {
         case .area(_, let display, let rect, _): (d, localRect) = (display, rect)
@@ -183,23 +185,23 @@ public final class CaptureCoordinator {
         }
         let global = localRect.offsetBy(dx: d.appKitFrame.minX, dy: d.appKitFrame.minY)
         let region = ScreenGeometry.appKitToCG(global, primaryHeight: DisplayInfo.primaryHeight)
-        await runScrollSession(region, on: d, mode: mode, note: note, kind: mode == .manual && kind != .manualScrolling ? .manualScrolling : kind)
+        await runScrollSession(region, on: d, mode: mode, help: help, kind: mode == .manual && kind != .manualScrolling ? .manualScrolling : kind)
     }
 
     /// Films `region` (global CG points) while the page scrolls, then delivers the stitched image.
     /// Esc cancels, Return finishes; a capture that stopped short of the page's end says why.
-    func runScrollSession(_ region: CGRect, on d: DisplayInfo, mode: ScrollMode, note: String?, kind: CaptureKind) async {
+    func runScrollSession(_ region: CGRect, on d: DisplayInfo, mode: ScrollMode, help: ScrollAccessibilityHelp?, kind: CaptureKind) async {
         // Let the overlay leave the screen before filming starts.
         try? await Task.sleep(for: .milliseconds(150))
         let session = ScrollSession(region: region, display: d, mode: mode, maxHeight: settings.scrollMaxHeight, speed: settings.scrollSpeed)
-        session.note = note
+        session.accessibilityHelp = help
         let keys = [hotkeys?.registerTemporary(keyCode: 53) { session.cancel() },
                     hotkeys?.registerTemporary(keyCode: 36) { session.finish() }].compactMap { $0 }
         let outcome = await session.run()
         keys.forEach { hotkeys?.unregisterTemporary($0) }
         switch outcome {
         case .image(let img, let scale):
-            await deliver(img, scale: scale, kind: kind)
+            await deliver(img, scale: scale, kind: kind, source: sourceAppIn(region))
             switch session.stopReason {
             case .maxHeight: Toast.show("Stopped at the \(settings.scrollMaxHeight.formatted()) px limit")
             case .lostTrack: Toast.show("Stopped where the page stopped lining up")
@@ -306,7 +308,8 @@ public final class CaptureCoordinator {
     }
 
     /// `anchor`: where an area selection ended (global AppKit points); the thumbnail appears there.
-    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil) async {
+    /// `source`: the app it was captured from, for per-app styles (CaptureCoordinator+Styles).
+    func deliver(_ image: CGImage, scale: CGFloat, kind: CaptureKind, anchor: CGPoint? = nil, source: SourceApp? = nil) async {
         #if SNAPLINE_SELFTEST
         FlowTrace.mark("deliver \(image.width)x\(image.height)")
         lastDeliveredForSelfTest = (CGSize(width: image.width, height: image.height), scale, kind)
@@ -316,7 +319,7 @@ public final class CaptureCoordinator {
         // One PNG encode, made by whichever of history, Copy and Save gets to it first.
         let png = SharedPNG(image)
         // Only queues the write: encoding runs on the history's own background queue.
-        let historyID = keptHistory?.add(image, scale: scale, png: png)
+        let historyID = keptHistory?.add(image, scale: scale, png: png, source: source)
         // Present first; encoding for copy/save runs afterwards so it never delays the editor.
         defer {
             // After this turn, so loading the sound never holds up the card's first frame.
@@ -328,13 +331,14 @@ public final class CaptureCoordinator {
         }
         switch plan.present {
         case .editor:
-            let editor = openEditor(image, scale: scale, historyID: historyID)
+            let editor = openEditor(image, scale: scale, historyID: historyID, source: source)
+            autoApplyStyle(to: editor, announce: true)
             if kind.isScrolling { editor.beginTrim() }
         case .thumbnail:
             ThumbnailPanel.show(image: image, scale: scale, anchor: anchor, hide: settings.thumbnailHide, autoClose: settings.thumbnailAutoClose,
                                 stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save,
-                                                     trims: kind.isScrolling))
+                                                     trims: kind.isScrolling, source: source))
         case .none:
             break
         }
@@ -345,14 +349,16 @@ public final class CaptureCoordinator {
     /// copied or saved automatically. Copy, Save, Recognize Text and a drag-out use it.
     /// `trims`: Edit opens the editor ready to trim the capture's ends (a scrolling capture).
     func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG? = nil, used: Bool = false,
-                     trims: Bool = false) -> ThumbnailActions {
+                     trims: Bool = false, source: SourceApp? = nil) -> ThumbnailActions {
         let usedFlag = Flag()
         usedFlag.on = used
         let png = png ?? SharedPNG(image)
         return ThumbnailActions(
             edit: { [weak self] in
-                let editor = self?.openEditor(image, scale: scale, historyID: historyID)
-                if trims { editor?.beginTrim() }
+                guard let self else { return }
+                let editor = openEditor(image, scale: scale, historyID: historyID, source: source)
+                autoApplyStyle(to: editor, announce: true)
+                if trims { editor.beginTrim() }
             },
             copy: { [pasteboard] in
                 usedFlag.on = true
@@ -380,8 +386,10 @@ public final class CaptureCoordinator {
     /// `historyID`: the Restore Previous Capture entry the editor shows, kept with its document on
     /// close; `restoring`: that document, brought back; `frame`: where its window last was.
     @discardableResult
+    /// `source`: the app it was captured from (per-app styles; the caller applies the app's style).
     func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
-                    restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil) -> EditorWindowController {
+                    restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil,
+                    source: SourceApp? = nil) -> EditorWindowController {
         let actions = EditorActions(
             copy: { [pasteboard] png in PasteboardWriter.shared.write(png, to: pasteboard) },
             save: { [weak self] img in
@@ -410,8 +418,10 @@ public final class CaptureCoordinator {
         let key = ObjectIdentifier(editor)
         if let (document, images) = restoring { editor.restore(document, images: images) }
         historyIDs[key] = historyID
+        trackStyles(editor, source: source)
         editor.onClose = { [weak self, weak editor] in
             guard let self else { return }
+            if let editor { untrackStyles(editor) }
             editors[key] = nil
             if let id = historyIDs.removeValue(forKey: key), let editor { keep(editor, as: id) }
         }
@@ -425,7 +435,7 @@ public final class CaptureCoordinator {
         guard let history = keptHistory else { return }
         let state = editor.historyState()
         history.save(id: id, document: state.document, images: state.images, base: editor.baseImageChanged ? editor.baseImage : nil,
-                     frame: editor.window?.frame)
+                     frame: editor.window?.frame, source: editor.sourceApp)
     }
 
     // MARK: - Restore Previous Capture
@@ -478,7 +488,8 @@ public final class CaptureCoordinator {
             presentEditor(open, nil, true)
             return
         }
-        openEditor(entry.image, scale: entry.scale, historyID: entry.id, restoring: entry.document.map { ($0, entry.images) }, frame: entry.frame)
+        openEditor(entry.image, scale: entry.scale, historyID: entry.id, restoring: entry.document.map { ($0, entry.images) }, frame: entry.frame,
+                   source: entry.source)
     }
 
     /// Settings' and the status menu's Clear Capture History (and turning the setting off): every

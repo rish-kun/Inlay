@@ -61,6 +61,8 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     public var spotlightOval = false
     /// Blur/Erase tool mode.
     public var conceal: ConcealMode = .blur
+    /// Magnifier tool: callout, lift or loupe, and a callout's lens.
+    public var magnifier = MagnifierOptions()
 
     public init(color: RGBAColor, sizeStep: Int, line: LineStyle, fill: FillMode, arrow: ArrowKind = .straight, text: TextStyle = .plain) {
         self.color = color
@@ -71,7 +73,7 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
         self.text = text
     }
 
-    private enum CodingKeys: String, CodingKey { case color, sizeStep, line, fill, arrow, text, spotlightOval, conceal }
+    private enum CodingKeys: String, CodingKey { case color, sizeStep, line, fill, arrow, text, spotlightOval, conceal, magnifier }
 
     /// Styles kept before arrow kinds, text styles, spotlight shapes or blur modes existed (capture
     /// history, copied annotations) decode with those at their defaults.
@@ -85,6 +87,7 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
         text = try c.decodeIfPresent(TextStyle.self, forKey: .text) ?? .plain
         spotlightOval = try c.decodeIfPresent(Bool.self, forKey: .spotlightOval) ?? false
         conceal = try c.decodeIfPresent(ConcealMode.self, forKey: .conceal) ?? .blur
+        magnifier = try c.decodeIfPresent(MagnifierOptions.self, forKey: .magnifier) ?? MagnifierOptions()
     }
 
     /// Whether rect/oval interiors are painted.
@@ -104,4 +107,12 @@ public struct AnnotationStyle: Codable, Hashable, Sendable {
     /// Magnifier zoom for the size step.
     public var magnifierZoom: CGFloat { Self.magnifierZooms[step] }
     private static let magnifierZooms: [CGFloat] = [1.5, 2, 2.5, 3, 4, 5, 6, 8]
+    /// A lift's zoom for the size step: it raises a card only a little.
+    public var liftZoom: CGFloat { Self.liftZooms[step] }
+    public static let liftZooms: [CGFloat] = [1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5]
+    /// The size step whose zoom (a lift's, or else a magnifier's) is nearest `zoom`.
+    public static func step(nearestZoom zoom: CGFloat, lift: Bool) -> Int {
+        let table = lift ? liftZooms : magnifierZooms
+        return table.indices.min { abs(table[$0] - zoom) < abs(table[$1] - zoom) } ?? 2
+    }
 }

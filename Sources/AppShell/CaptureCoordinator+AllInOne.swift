@@ -26,7 +26,7 @@ extension CaptureCoordinator {
             if seconds > 0, !(await countdown(seconds)) { break }
             do {
                 let shot = try await windowImage(id, kind: .anyWindow)
-                await deliver(shot.image, scale: shot.scale, kind: .anyWindow)
+                await deliver(shot.image, scale: shot.scale, kind: .anyWindow, source: Self.sourceApp(ofWindow: id))
             } catch {
                 handle(error)
             }
@@ -56,13 +56,13 @@ extension CaptureCoordinator {
                     do {
                         let img = kind == .fullscreen ? try await capture.captureDisplay(d, showsCursor: cursor).image
                             : try await capture.captureRect(cgRect: region, display: d, showsCursor: cursor)
-                        await deliver(img, scale: d.scale, kind: kind)
+                        await deliver(img, scale: d.scale, kind: kind, source: sourceAppIn(region))
                     } catch {
                         handle(error)
                     }
                 } else {
                     // As an area capture: the result goes up under the frozen screen, which then leaves in one step.
-                    await deliver(frozen, scale: d.scale, kind: kind, anchor: anchor)
+                    await deliver(frozen, scale: d.scale, kind: kind, anchor: anchor, source: sourceAppIn(region))
                     overlay.hidePanels()
                 }
                 if kind == .area { settings.lastArea = StoredArea(cgRect: region, displayID: d.id) }
@@ -89,9 +89,8 @@ extension CaptureCoordinator {
     /// A scrolling capture of `region` (global CG points): Inlay scrolls when it may (Accessibility),
     /// otherwise the user does, and the HUD says why. Esc cancels, Return finishes.
     private func scroll(_ region: CGRect, on d: DisplayInfo) async {
-        let auto = AccessibilityPrompt.isTrusted
-        await runScrollSession(region, on: d, mode: auto ? .auto(.down) : .manual, note: auto ? nil : AccessibilityPrompt.manualNote,
-                               kind: auto ? .scrolling : .manualScrolling)
+        let (plan, help) = AccessibilityPrompt.scrollPlan(.auto(.down))
+        await runScrollSession(region, on: d, mode: plan.mode, help: help, kind: plan.needsAccessibility ? .manualScrolling : .scrolling)
     }
 
     // MARK: - Window captures with padding

@@ -219,6 +219,10 @@ public final class ThumbnailPanel {
 
     /// How Return and Esc are grabbed; set once at launch.
     public static var keyGrab: ThumbnailKeyGrab?
+    /// Combine…: lays the stack's captures (oldest first) out into one image. Set by the app; while
+    /// it's nil a fanned-out stack offers nothing more.
+    public static var onCombine: (@MainActor (_ captures: [(image: CGImage, scale: CGFloat)]) -> Void)?
+    private static let combineKey = ObjectIdentifier(ThumbnailCombinePill.self)
     /// The short claim's timer, the long-press, the tooltips and auto-close run on this; tests move it by hand.
     static var clock = ThumbnailClock.system
     /// Whether Inlay has Accessibility access (tests replace it).
@@ -241,6 +245,9 @@ public final class ThumbnailPanel {
     private let host: ThumbnailHost
     private let view: ThumbnailView
     private let actions: ThumbnailActions
+    /// The capture itself, for Combine….
+    private let image: CGImage
+    private let scale: CGFloat
     private let hide: ThumbnailHide
     private var claim: ThumbnailKeyClaim
     /// Hot key ids by key code.
@@ -364,6 +371,8 @@ public final class ThumbnailPanel {
     public static var windowForSelfTest: NSWindow? { cards.last?.panel }
     /// Self-test: the front card itself on screen (its window adds a margin for the shadow).
     public static var cardFrameForSelfTest: CGRect? { cards.last?.home }
+    /// Self-test: the Combine… pill's window, while it shows.
+    public static var combinePillWindowForSelfTest: NSWindow? { ThumbnailCombinePill.windowForSelfTest }
     /// Self-test: every card's window and card rect, oldest first.
     public static var stackForSelfTest: [(window: NSWindow, card: CGRect)] { cards.map { ($0.panel, $0.home) } }
     /// Self-test: the pointer over the front card (its hover overlay and close badge show), or off every card.
@@ -442,6 +451,7 @@ public final class ThumbnailPanel {
         hovering = []
         collapseTimer?.cancel()
         collapseTimer = nil
+        ThumbnailCombinePill.hide()
     }
 
     /// Before a capture: every card off the screen at once (so none is in the capture), its hot keys
@@ -455,6 +465,7 @@ public final class ThumbnailPanel {
         expanded = false
         hovering = []
         collapseTimer?.cancel()
+        ThumbnailCombinePill.hide()
         for card in cards {
             card.pauseCountdown()
             card.send(.tearDown)
@@ -501,6 +512,8 @@ public final class ThumbnailPanel {
         FlowTrace.mark("thumbnail init")
         #endif
         self.actions = actions
+        self.image = image
+        self.scale = scale
         self.hide = hide
         claim = ThumbnailKeyClaim(hide: hide)
         let imageSize = CGSize(width: image.width, height: image.height)
@@ -808,6 +821,7 @@ public final class ThumbnailPanel {
     /// Puts every card where the stack's state says: the front one at its place, the older ones
     /// behind it (or fanned out), animating there unless `animated` is false or Reduce Motion is on.
     static func relayout(animated: Bool) {
+        defer { updateCombine() }
         guard let front = cards.last, !hidden else { return }
         let newestFirst = Array(cards.reversed())
         let sizes = newestFirst.map(\.home.size)
@@ -820,6 +834,24 @@ public final class ThumbnailPanel {
             card.host.setPeekZone(k == 0 && cards.count > 1 ? direction : nil)
             if k > 0 { card.panel.order(.below, relativeTo: newestFirst[k - 1].panel.windowNumber) }
         }
+    }
+
+    /// Shows Combine… beside a fanned-out stack of two or more cards, or takes it away.
+    private static func updateCombine() {
+        guard let onCombine, expanded, !hidden, cards.count > 1, let front = cards.last else {
+            ThumbnailCombinePill.hide()
+            return
+        }
+        let column = cards.reduce(CGRect.null) { $0.union($1.home) }
+        let size = ThumbnailCombinePill.size(cards.count)
+        let rect = ThumbnailCombinePill.place(size: size, column: column, up: direction == .up, visibleFrame: front.visibleFrame)
+        ThumbnailCombinePill.update(rect, count: cards.count, onPress: {
+            let captures = cards.map { (image: $0.image, scale: $0.scale) }
+            hovering.remove(combineKey)
+            expanded = false
+            relayout(animated: true)
+            onCombine(captures)
+        }, onHover: { inside in setHovering(combineKey, inside) })
     }
 
     /// Moves the card to `slot`. `frontRect`: the front card's rect when this one is tucked behind
