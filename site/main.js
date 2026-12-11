@@ -642,14 +642,16 @@
     var hovered = false, focused = false; // either one holds the name still
     var TURNS = 3;
 
-    // The pill fits the name it shows. Each name is measured on its own (they're stacked in one
-    // grid cell, left-aligned), and the pill's padding and border are added back since the page
-    // sizes boxes by their border.
+    // The pill fits the name it shows. The names share one grid cell, so each is measured by its
+    // contents (the logo and the text), not its box, which the cell may stretch; the pill's
+    // padding and border are added back since the page sizes boxes by their border.
+    var range = document.createRange();
     function fit(item) {
       var style = getComputedStyle(box);
       var extra = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) +
         parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
-      box.style.width = Math.ceil(item.getBoundingClientRect().width + extra) + 'px';
+      range.selectNodeContents(item);
+      box.style.width = Math.ceil(range.getBoundingClientRect().width + extra) + 'px';
     }
     function refit() { fit(items[at]); }
 
