@@ -19,7 +19,6 @@ What the agent gets, and what you keep:
 - The newer features too: layouts, effects, device frames, zoom callouts, photo backgrounds and per-app styles all work from the `inlay` command line.
 - Recording, redaction and more: screen recording, automatic redaction, see-through pins, guides and store images work from `inlay` as well.
 - Checks its own work: after changing a UI, an agent can compare before and after with `inlay capture after` and `inlay diff`.
-- MCP too: Claude Desktop, Cursor and other MCP apps can use Inlay directly through `inlay mcp`. Copy the config from Settings ▸ Advanced. The same switch turns it off.
 - Quiet by default: no flashes, sounds or focus changes while you work. A small dot on the menu-bar icon is the only sign an agent is running a command.
 - You stay in control: off until you switch it on, and one switch turns it off again. Only your Mac user account can connect, never over the network, and there's no account. Nothing reaches your clipboard or opens a window unless it's asked for. `--unsplash` is the only flag that goes online.
 
@@ -80,7 +79,6 @@ inlay guide start --title "Turn on dark mode"                # one guide is on a
 inlay guide add --doc d1 --caption "Open Appearance in the sidebar."
 inlay guide export --format markdown --out ./dark-mode       # a folder: guide.md + images/step-01.png …
 inlay store-image --doc d1 --preset x --device laptop --background sonoma --caption "Screenshots, finished" --out ./x.png
-inlay mcp                                                    # what an MCP app runs to reach Inlay
 ```
 
 ## What it does

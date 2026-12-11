@@ -1,6 +1,6 @@
 // `inlay`: parse → check against the command table → send one request to the running app → print
-// the reply (spec §1, §3). Foundation-free, for a ~2 ms start. `describe`, `batch`, `install`,
-// `uninstall` and `mcp` run here; every other command is answered by the app.
+// the reply (spec §1, §3). Foundation-free, for a ~2 ms start. `describe`, `batch`, `install` and
+// `uninstall` run here; every other command is answered by the app.
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -26,7 +26,6 @@ var output = Output(options: options)
     do throws(ClientError) {
         switch invocation.command.wire {
         case "describe": return try describe(invocation)
-        case "mcp": return MCPStdio.run(socket: socketPath(), home: home)
         case "install", "uninstall":
             let dir = invocation.args["dir"]?.string ?? Paths.absolute("~/.local/bin", cwd: "/", home: home)
             let result = invocation.command.wire == "install" ? try Install.install(dir: dir) : try Install.uninstall(dir: dir)

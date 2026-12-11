@@ -299,16 +299,6 @@ Exits 3, 4, 5 and 8 need the user: ask instead of retrying.
 shows one command with every flag, type, default and example; `inlay <noun> --help` is the readable
 form.
 
-## MCP
-
-`inlay mcp` serves the same commands to MCP clients (stdio, JSON-RPC). Each app command is a tool
-named by its words with underscores (`capture_window`, `doc_add`, `doc_preview`), with arguments
-named as on the wire (`window_id`, `max_side`) and points and rects as JSON arrays (`[x,y]`,
-`[x,y,w,h]`). Paths must be absolute. `doc_preview` returns the image itself, so you can look at it;
-so do captures and `doc_export` with `base64: true`. Only `app_launch` starts the app. Not offered
-over MCP: `app quit`, `history clear`, and the CLI's own `describe`, `batch`, `install` and
-`uninstall`. Errors come back as tool errors with the same `code`, `message` and `hint`.
-
 ## Recording
 
 `inlay record start` records the screen to an MP4 and answers at once with an id; `inlay record

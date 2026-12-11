@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.3.0",
   "protocol": 1,
-  "schema_hash": "a63f42efbf9f3902",
+  "schema_hash": "65f2c586569c7dca",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -7000,24 +7000,6 @@
       "timeout_s": 30,
       "examples": [
         "inlay uninstall"
-      ]
-    },
-    {
-      "name": "mcp",
-      "wire": "mcp",
-      "summary": "Run as a Model Context Protocol server on stdin/stdout, for MCP clients: each app command is a tool (capture_window, doc_add, …). Started by the client, from its MCP config.",
-      "positionals": [],
-      "flags": [],
-      "result": {},
-      "mutates": false,
-      "edits": false,
-      "needs_app": false,
-      "interactive": false,
-      "lane": "queue",
-      "gated": false,
-      "timeout_s": 300,
-      "examples": [
-        "inlay mcp"
       ]
     }
   ],

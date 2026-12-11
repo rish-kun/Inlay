@@ -65,7 +65,6 @@ public enum Commands {
         ("batch", "Run many requests from JSON lines on stdin."),
         ("install", "Link the CLI into ~/.local/bin (or --dir)."),
         ("uninstall", "Remove the link install made."),
-        ("mcp", "Serve MCP clients (Claude Desktop, Cursor, Zed, …) on stdin/stdout."),
     ]
 
     // MARK: - Global flags (client-only)
@@ -681,10 +680,6 @@ public enum Commands {
                 args: [Arg("dir", .path, summary: "Folder of the link.", default: "~/.local/bin")],
                 result: [ResultField("removed", "bool"), ResultField("path", "path")],
                 mutates: true, handler: .client, launchesApp: false, gated: false, examples: ["inlay uninstall"]),
-        // The tools are the app commands above (MCP.swift); only app_launch launches the app.
-        Command("mcp", summary: "Run as a Model Context Protocol server on stdin/stdout, for MCP clients: each app command is a tool (capture_window, doc_add, …). Started by the client, from its MCP config.",
-                handler: .client, launchesApp: false, gated: false, timeoutSeconds: WireLimits.longTimeoutSeconds,
-                examples: ["inlay mcp"]),
     ]
 
     // MARK: - Schema hash

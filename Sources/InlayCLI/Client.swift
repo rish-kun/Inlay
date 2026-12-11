@@ -72,16 +72,6 @@ final class Connection {
     let fd: Int32
     private var buffer: [UInt8] = []
 
-    /// Another fd to read while waiting for the app: `inlay mcp` keeps reading stdin during a call,
-    /// so it can answer pings and notice a cancellation. Throwing from `onReadable` abandons the
-    /// request, and the closed socket tells the app to cancel it.
-    struct Watch {
-        var fd: Int32
-        var onReadable: () throws(ClientError) -> Void
-    }
-
-    var watch: Watch?
-
     private init(fd: Int32) { self.fd = fd }
     deinit { close(fd) }
 
@@ -119,16 +109,14 @@ final class Connection {
             let now = IO.nowMs()
             guard now < deadline else { throw timeoutMessage() }
             let remaining = Int32(min(deadline - now, UInt64(Int32.max)))
-            // poll skips entries whose fd is negative: no interrupt pipe yet, or nothing to watch.
-            var fds = [pollfd(fd: fd, events: Int16(events), revents: 0), pollfd(fd: Interrupt.readFD, events: Int16(POLLIN), revents: 0),
-                       pollfd(fd: watch?.fd ?? -1, events: Int16(POLLIN), revents: 0)]
-            let n = poll(&fds, 3, remaining)
+            var fds = [pollfd(fd: fd, events: Int16(events), revents: 0), pollfd(fd: Interrupt.readFD, events: Int16(POLLIN), revents: 0)]
+            let count: nfds_t = Interrupt.readFD >= 0 ? 2 : 1
+            let n = poll(&fds, count, remaining)
             if n < 0 {
                 if errno == EINTR { continue }
                 throw ClientError(.ioError, "Waiting for the app failed: \(IO.errorText()).")
             }
-            if fds[1].revents != 0 { throw .interrupted }
-            if let watch, fds[2].revents != 0 { try watch.onReadable() }
+            if count == 2, fds[1].revents != 0 { throw .interrupted }
             if fds[0].revents != 0 { return }
         }
     }

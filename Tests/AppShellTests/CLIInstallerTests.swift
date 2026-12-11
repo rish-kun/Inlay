@@ -173,23 +173,6 @@ private struct Sandbox {
     #expect(!settings.allowCommandLine)
 }
 
-@Test @MainActor func advancedPaneCopiesAnMCPConfigForTheBundledCLI() throws {
-    let s = try Sandbox()
-    defer { s.cleanup() }
-    let pane = AdvancedSettingsPane(settings: freshSettings(), cliInstaller: s.installer, readLoginPath: nil)
-    #expect(pane.copyMCPConfig.isEnabled)
-    // A path with a space and a quote still makes valid JSON.
-    let text = AdvancedSettingsPane.mcpConfig(command: "/Apps/My \"Inlay\".app/Contents/Helpers/inlay")
-    let config = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-    let inlay = (config["mcpServers"] as? [String: Any])?["inlay"] as? [String: Any]
-    #expect(inlay?["command"] as? String == "/Apps/My \"Inlay\".app/Contents/Helpers/inlay")
-    #expect(inlay?["args"] as? [String] == ["mcp"])
-
-    let bare = try Sandbox(withHelper: false)
-    defer { bare.cleanup() }
-    #expect(!AdvancedSettingsPane(settings: freshSettings(), cliInstaller: bare.installer, readLoginPath: nil).copyMCPConfig.isEnabled)
-}
-
 @Test @MainActor func advancedPaneFitsItsWidthWithBothCommandLineButtons() throws {
     let s = try Sandbox()
     defer { s.cleanup() }
