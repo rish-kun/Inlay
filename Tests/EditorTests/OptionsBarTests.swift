@@ -40,11 +40,13 @@ import Annotations
     let narrower = bar.fit(maxWidth: wide.width - 1)
     #expect(!bar.concealMode.showsTitles && bar.rows == 1 && narrower.width == icons)
     #expect(bar.fit(maxWidth: wide.width).width == wide.width && bar.concealMode.showsTitles)
-    // Narrower than the icons: a second row, the slider above the modes.
+    // Narrower than the icons: a second row, the slider above the modes (round 17: with Redact
+    // after the modes on their row).
     let two = bar.fit(maxWidth: icons - 1)
     bar.frame = CGRect(origin: .zero, size: two)
     bar.layout()
     #expect(bar.rows == 2 && two.width <= icons - 1 && !bar.clipsControls)
     #expect(bar.sizeSlider.frame.minY > bar.concealMode.frame.maxY)
+    #expect(abs(bar.redact.frame.midY - bar.concealMode.frame.midY) < 1 && bar.redact.frame.minX > bar.concealMode.frame.maxX)
     #expect(two.height == 2 * OptionsBar.rowHeight + OptionsBar.rowSpacing)
 }

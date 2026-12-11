@@ -13,7 +13,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private let window: NSWindow
     private let tabs = SLTabBar(items: [(icon: .gear, title: "General"), (icon: .capture, title: "Capture"), (icon: .keyboard, title: "Hotkeys"),
-                                        (icon: .backdrop, title: "Styles"), (icon: .advanced, title: "Advanced")])
+                                        (icon: .backdrop, title: "Styles"), (icon: .redact, title: "Privacy"), (icon: .advanced, title: "Advanced")])
     private let header = Header()
     private let titleLabel = SLLabel("Settings", style: .title)
     private let settings = Settings.shared
@@ -94,6 +94,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case 1: CaptureSettingsPane(settings: settings)
         case 2: HotkeysSettingsPane(settings: settings, hotkeys: hotkeys)
         case 3: StylesSettingsPane(settings: settings, styles: Self.appStyles)
+        case 4: PrivacySettingsPane(settings: settings)
         default: AdvancedSettingsPane(settings: settings, clearHistory: Self.clearCaptureHistory)
         }
         p.translatesAutoresizingMaskIntoConstraints = false

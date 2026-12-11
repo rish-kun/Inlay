@@ -19,6 +19,9 @@ public struct ThumbnailActions {
     public var pin: @MainActor () -> Void
     /// The capture was dragged out of the card (as a file).
     public var dragOut: @MainActor () -> Void
+    /// What a drag-out drops instead of the capture: the capture redacted first (Settings ▸
+    /// Privacy), or nil from the task when it couldn't be checked. Nil: the capture as it is.
+    public var dragContent: (@MainActor () -> Task<CGImage?, Never>)?
     public var close: @MainActor () -> Void
     public init(edit: @escaping @MainActor () -> Void, copy: @escaping @MainActor () -> Void,
                 save: @escaping @MainActor () -> Void, ocr: @escaping @MainActor () -> Void = {},
@@ -223,6 +226,10 @@ public final class ThumbnailPanel {
     /// it's nil a fanned-out stack offers nothing more.
     public static var onCombine: (@MainActor (_ captures: [(image: CGImage, scale: CGFloat)]) -> Void)?
     private static let combineKey = ObjectIdentifier(ThumbnailCombinePill.self)
+    /// Compare: a fanned-out pair (older as before, newer as after) in the Compare window. Set by
+    /// the app; while it's nil a pair offers Combine only.
+    public static var onCompare: (@MainActor (_ pair: (before: (image: CGImage, scale: CGFloat), after: (image: CGImage, scale: CGFloat))) -> Void)?
+    private static let compareKey = ObjectIdentifier(ThumbnailCombinePill.Role.self)
     /// The short claim's timer, the long-press, the tooltips and auto-close run on this; tests move it by hand.
     static var clock = ThumbnailClock.system
     /// Whether Inlay has Accessibility access (tests replace it).
@@ -373,6 +380,8 @@ public final class ThumbnailPanel {
     public static var cardFrameForSelfTest: CGRect? { cards.last?.home }
     /// Self-test: the Combine… pill's window, while it shows.
     public static var combinePillWindowForSelfTest: NSWindow? { ThumbnailCombinePill.windowForSelfTest }
+    /// Self-test: the Compare pill's window (a fanned-out pair), while it shows.
+    public static var comparePillWindowForSelfTest: NSWindow? { ThumbnailCombinePill.compareWindowForSelfTest }
     /// Self-test: every card's window and card rect, oldest first.
     public static var stackForSelfTest: [(window: NSWindow, card: CGRect)] { cards.map { ($0.panel, $0.home) } }
     /// Self-test: the pointer over the front card (its hover overlay and close badge show), or off every card.
@@ -544,7 +553,7 @@ public final class ThumbnailPanel {
         view.onDragOut = { [weak view] event in
             guard let view else { return }
             actions.dragOut()
-            DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event)
+            DragOutSession.begin(image: image, fileName: fileName(), from: view, event: event, content: actions.dragContent?())
         }
         view.onAction = { [weak self] action in self?.perform(action) }
         view.onHover = { [weak self] inside in self?.hoverChanged(inside) }
@@ -845,13 +854,37 @@ public final class ThumbnailPanel {
         let column = cards.reduce(CGRect.null) { $0.union($1.home) }
         let size = ThumbnailCombinePill.size(cards.count)
         let rect = ThumbnailCombinePill.place(size: size, column: column, up: direction == .up, visibleFrame: front.visibleFrame)
-        ThumbnailCombinePill.update(rect, count: cards.count, onPress: {
+        let compareSize = ThumbnailCombinePill.size(2, role: .compare)
+        let pair = cards.count == 2 && onCompare != nil
+        // A pair gets Compare beside Combine: the two side by side, centred where Combine alone
+        // would be, or (beside the column, where there's no width to spare) one above the other.
+        var combineRect = rect, compareRect: CGRect?
+        if pair {
+            let past = rect.minY >= column.maxY || rect.maxY <= column.minY
+            if past {
+                let total = size.width + ThumbnailCombinePill.gap + compareSize.width
+                combineRect.origin.x = (column.midX - total / 2).rounded()
+                compareRect = CGRect(x: combineRect.maxX + ThumbnailCombinePill.gap, y: rect.minY, width: compareSize.width, height: compareSize.height)
+            } else {
+                let dy = (size.height + ThumbnailCombinePill.gap) * (direction == .up ? -1 : 1)
+                compareRect = CGRect(x: rect.minX, y: rect.minY + dy, width: compareSize.width, height: compareSize.height)
+            }
+        }
+        ThumbnailCombinePill.update(combineRect, count: cards.count, onPress: {
             let captures = cards.map { (image: $0.image, scale: $0.scale) }
             hovering.remove(combineKey)
             expanded = false
             relayout(animated: true)
             onCombine(captures)
         }, onHover: { inside in setHovering(combineKey, inside) })
+        ThumbnailCombinePill.update(compareRect, count: 2, role: .compare, onPress: {
+            guard cards.count == 2, let onCompare else { return }
+            let pair = (before: (image: cards[0].image, scale: cards[0].scale), after: (image: cards[1].image, scale: cards[1].scale))
+            hovering.remove(compareKey)
+            expanded = false
+            relayout(animated: true)
+            onCompare(pair)
+        }, onHover: { inside in setHovering(compareKey, inside) })
     }
 
     /// Moves the card to `slot`. `frontRect`: the front card's rect when this one is tucked behind

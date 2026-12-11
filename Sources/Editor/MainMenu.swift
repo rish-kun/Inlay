@@ -23,6 +23,8 @@ public enum MainMenu {
             item("Open From Clipboard", Selector(("openFromClipboard:")), "v", [.command, .shift]),
             item("Previous Capture", #selector(EditorWindowController.previousCapture(_:)), "["),
             item("Next Capture", #selector(EditorWindowController.nextCapture(_:)), "]"),
+            // This document against the one open behind it, in the Compare window (the app answers it).
+            item("Compare With Previous Window", Selector(("compareOpenDocuments:"))),
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ]))
@@ -57,6 +59,8 @@ public enum MainMenu {
             .separator(),
             item("Effects…", #selector(EditorWindowController.showEffects(_:))),
             item("Clear Effects", #selector(EditorWindowController.clearEffects(_:))),
+            .separator(),
+            item("Redact Sensitive Info", #selector(EditorWindowController.redactSensitiveInfo(_:)), "b", [.command, .shift]),
         ]))
         main.addItem(submenu("View", [
             item("Zoom In", #selector(EditorWindowController.zoomIn(_:)), "+"),

@@ -244,6 +244,10 @@ enum CLIScreenCapture {
         rect, display, cursor, hideIcons throws(CaptureError) in try await captureRegion(rect, display: display, cursor: cursor, hideDesktopIcons: hideIcons)
     }
 
+    /// A fake screen for one task's work only (tests): unlike swapping `region`, tests running
+    /// side by side can't replace each other's.
+    @TaskLocal static var taskRegion: (@MainActor @Sendable (_ rect: CGRect, _ display: DisplayInfo) -> CGImage)?
+
     private static func screenshot(_ filter: SCContentFilter, _ config: SCScreenshotConfiguration) async throws -> SCScreenshotOutput {
         try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
     }

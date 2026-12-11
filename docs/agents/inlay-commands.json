@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.3.0",
   "protocol": 1,
-  "schema_hash": "fb42798f03b5af53",
+  "schema_hash": "a63f42efbf9f3902",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -4151,7 +4151,7 @@
     {
       "name": "doc pin",
       "wire": "doc.pin",
-      "summary": "Pin the image on screen in a floating window.",
+      "summary": "Pin the image on screen in a floating window (see pin for changing it after).",
       "positionals": [
         {
           "name": "doc",
@@ -4160,9 +4160,25 @@
           "summary": "Document id (d<N>) or last."
         }
       ],
-      "flags": [],
+      "flags": [
+        {
+          "name": "opacity",
+          "type": "number",
+          "wire": "opacity",
+          "min": 0.1,
+          "max": 1,
+          "summary": "How opaque the pin is, 0.1 to 1. Default: Settings ▸ Capture ▸ Pins (100% at first)."
+        },
+        {
+          "name": "click-through",
+          "type": "bool",
+          "wire": "click_through",
+          "summary": "The pin ignores the mouse, so clicks reach the app under it. Default: Settings ▸ Capture ▸ Pins (off at first). The human gets it back with ⌥⌘P or by holding ⌘ over it."
+        }
+      ],
       "result": {
-        "pinned": "bool"
+        "pinned": "bool",
+        "pin": "pin id (p<N>)"
       },
       "mutates": true,
       "edits": false,
@@ -4172,7 +4188,8 @@
       "gated": true,
       "timeout_s": 30,
       "examples": [
-        "inlay doc pin d1"
+        "inlay doc pin d1",
+        "inlay doc pin d1 --opacity 0.5 --click-through"
       ]
     },
     {
@@ -4483,6 +4500,84 @@
       ]
     },
     {
+      "name": "doc redact",
+      "wire": "doc.redact",
+      "summary": "Find sensitive text (emails, phone numbers, card numbers, API keys and tokens, IP addresses, IBANs, street addresses, links; names on request) with on-device OCR and hide each one under its own blur, pixelate or solid-fill conceal, as one undo step. Text already hidden by a conceal is reported, not covered twice. Previews are masked (\"sk-…9f2a\"); results never include a whole secret.",
+      "positionals": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "required": true,
+          "summary": "Document id (d<N>) or last."
+        }
+      ],
+      "flags": [
+        {
+          "name": "kinds",
+          "type": "enum",
+          "wire": "kinds",
+          "values": [
+            "email",
+            "phone",
+            "card",
+            "key",
+            "ip",
+            "iban",
+            "address",
+            "link",
+            "name",
+            "all"
+          ],
+          "list": true,
+          "summary": "What to look for, comma-separated, or all (names included). Default: the kinds on in Settings ▸ Privacy (everything but names at first)."
+        },
+        {
+          "name": "style",
+          "type": "enum",
+          "wire": "style",
+          "values": [
+            "blur",
+            "pixelate",
+            "solid"
+          ],
+          "summary": "How to hide it: blur, pixelate or solid (filled with the colour around it). Default: Settings ▸ Privacy's style, else the Blur tool's mode."
+        },
+        {
+          "name": "dry-run",
+          "type": "bool",
+          "wire": "dry_run",
+          "default": false,
+          "summary": "Report what would be hidden without changing the document."
+        },
+        {
+          "name": "export",
+          "type": "path",
+          "wire": "export",
+          "value_optional": true,
+          "summary": "Export right after the edit, to PATH (overwritten on each step, no --force needed) or the default output directory; the result gains `export`."
+        }
+      ],
+      "result": {
+        "findings": "[{kind, text_preview (masked), rect, annotation: annotation_id|null, already_hidden: bool}] in reading order, rects in document pixels",
+        "added": "[annotation_id] (none with --dry-run)",
+        "count": "int (findings)",
+        "dry_run": "bool"
+      },
+      "mutates": true,
+      "edits": true,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 120,
+      "examples": [
+        "inlay doc redact d1",
+        "inlay doc redact d1 --dry-run",
+        "inlay doc redact d1 --kinds email,key,card --style pixelate",
+        "inlay doc redact d1 --kinds all --style solid"
+      ]
+    },
+    {
       "name": "layout",
       "wire": "layout",
       "summary": "Combine documents and image files into one new document: a grid, masonry, a row, a column or a fanned stack, on a background. Returns the new document, its size and each image's frame. Documents come first, in the order given, then files.",
@@ -4713,6 +4808,387 @@
         "inlay layout --doc d1 --doc d2 --doc d3 --kind masonry --columns 2 --background sonoma",
         "inlay layout --file a.png,b.png,c.png --kind row --gap 32 --padding 64 --background \"#F4F4F6\" --out ./row.png",
         "inlay layout --doc d1,d2,d3 --kind stack --rotation 6 --background monterey --aspect 16:9"
+      ]
+    },
+    {
+      "name": "diff",
+      "wire": "diff",
+      "summary": "Compare a before and an after image: changed pixels as boxes, the changed percentage, and whether they're identical. Each side is a document (d<N>, last), a kept capture (latest, latest~N, an id) or, with --file, an image file. Optionally makes a comparison picture (--mode) or opens the Compare window (--open).",
+      "positionals": [
+        {
+          "name": "before",
+          "type": "string",
+          "summary": "The before image: d<N>, last, latest, latest~N or a history id. Leave out to use the first --file."
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "summary": "The after image, likewise. Leave out to use a --file."
+        }
+      ],
+      "flags": [
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "list": true,
+          "max_count": 2,
+          "summary": "An image file, filling in the before (then the after) not given as a positional. Repeat for both."
+        },
+        {
+          "name": "threshold",
+          "type": "int",
+          "wire": "threshold",
+          "min": 0,
+          "max": 255,
+          "default": 24,
+          "summary": "A pixel changed when a channel moved by more than this (0–255). The default ignores antialiasing and colour noise; 0 reports every changed bit."
+        },
+        {
+          "name": "min-area",
+          "type": "int",
+          "wire": "min_area",
+          "min": 1,
+          "max": 1000000,
+          "default": 8,
+          "summary": "Drop regions with fewer changed pixels than this (specks)."
+        },
+        {
+          "name": "merge",
+          "type": "int",
+          "wire": "merge",
+          "min": 0,
+          "max": 500,
+          "default": 8,
+          "summary": "Changes this many pixels apart or closer join into one region (a changed line of text is one box)."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "wire": "align",
+          "values": [
+            "top-left",
+            "center",
+            "scale"
+          ],
+          "default": "top-left",
+          "summary": "How images of different sizes line up: from the top-left, centred, or the after image scaled to the before's size."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "wire": "mode",
+          "values": [
+            "side",
+            "stacked",
+            "slider",
+            "difference",
+            "onion"
+          ],
+          "summary": "Also make a comparison picture as a new document: side by side, stacked, a slider still, the difference highlighted, or an onion-skin blend."
+        },
+        {
+          "name": "labels",
+          "type": "bool",
+          "wire": "labels",
+          "default": true,
+          "summary": "Caption the picture Before and After (side, stacked, slider, onion)."
+        },
+        {
+          "name": "position",
+          "type": "number",
+          "wire": "position",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "summary": "Slider: where the divider sits, 0 (all after) to 1 (all before), from the left."
+        },
+        {
+          "name": "opacity",
+          "type": "number",
+          "wire": "opacity",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "summary": "Onion skin: the after image's opacity over the before."
+        },
+        {
+          "name": "background",
+          "type": "enum",
+          "wire": "background",
+          "values": [
+            "light",
+            "dark",
+            "transparent"
+          ],
+          "default": "light",
+          "summary": "Behind side-by-side and stacked pictures."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the comparison picture here (a file, or a folder for the default name); implies --mode side unless given."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing --out or --gif file."
+        },
+        {
+          "name": "gif",
+          "type": "path",
+          "wire": "gif",
+          "summary": "Also write the slider sweeping across and back as a looping GIF (at most 960 px)."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the comparison document in a visible editor (with --mode)."
+        },
+        {
+          "name": "open",
+          "type": "bool",
+          "wire": "open",
+          "default": false,
+          "summary": "Open the pair in the Compare window for the human, in --mode (default slider), and activate the app."
+        }
+      ],
+      "result": {
+        "before": "string (the ref given)",
+        "after": "string",
+        "width": "int (comparison canvas, pixels)",
+        "height": "int",
+        "before_size": "[w,h] pixels",
+        "after_size": "[w,h] pixels",
+        "changed_percent": "number (changed pixels in the regions, % of the canvas, 3 decimals)",
+        "changed_pixels": "int",
+        "regions": "[{x, y, w, h, pixels}] canvas pixels from the top-left (the before image's pixels when sizes match and --align top-left), top to bottom",
+        "identical": "bool (no regions and the same size)",
+        "size_mismatch": "bool",
+        "threshold": "int",
+        "min_area": "int",
+        "merge": "int",
+        "align": "string",
+        "compare_doc": "doc_id (with --mode: the comparison picture, a new hidden document; doc preview shows it)",
+        "compare_size": "[w,h] (with --mode)",
+        "export": "{path, width, height, bytes, format} (with --out)",
+        "gif": "{path, width, height, frames} (with --gif)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay diff d1 d2",
+        "inlay diff latest~1 latest --threshold 40 --min-area 20",
+        "inlay diff --file before.png --file after.png --mode difference --out ./diff.png",
+        "inlay diff d1 --file after.png --mode slider --position 0.4 --gif ./sweep.gif",
+        "inlay diff d1 d2 --open"
+      ]
+    },
+    {
+      "name": "capture after",
+      "wire": "capture.after",
+      "summary": "Capture the same area (or window) as an earlier capture again, quietly, and compare: the new document plus the diff against the earlier one. The earlier capture is --of, else the latest one taken this run.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "of",
+          "type": "string",
+          "wire": "of",
+          "summary": "The earlier capture: its document (d<N>, last) or kept capture id (latest, latest~N, an id). Default: the latest capture this run."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the new capture here (default: <doc>-<n>.png in the output directory)."
+        },
+        {
+          "name": "file",
+          "type": "bool",
+          "wire": "file",
+          "default": true,
+          "summary": "Write the new capture's image file; --no-file only makes the document."
+        },
+        {
+          "name": "delay",
+          "type": "duration",
+          "wire": "delay",
+          "min": 0,
+          "max": 60,
+          "default": 0,
+          "summary": "Wait this many seconds first (for a page to settle)."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default": false,
+          "summary": "Include the pointer."
+        },
+        {
+          "name": "history",
+          "type": "bool",
+          "wire": "history",
+          "default": true,
+          "summary": "Keep the capture in capture history (when that setting is on)."
+        },
+        {
+          "name": "compare-out",
+          "type": "path",
+          "wire": "compare_out",
+          "summary": "Write the comparison picture here (implies --mode difference unless given)."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite existing --out, --compare-out or --gif files."
+        },
+        {
+          "name": "gif",
+          "type": "path",
+          "wire": "gif",
+          "summary": "Also write a slider sweep GIF of the pair."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Open the new capture in a visible editor."
+        },
+        {
+          "name": "open",
+          "type": "bool",
+          "wire": "open",
+          "default": false,
+          "summary": "Open the pair in the Compare window for the human."
+        },
+        {
+          "name": "threshold",
+          "type": "int",
+          "wire": "threshold",
+          "min": 0,
+          "max": 255,
+          "default": 24,
+          "summary": "A pixel changed when a channel moved by more than this (0–255). The default ignores antialiasing and colour noise; 0 reports every changed bit."
+        },
+        {
+          "name": "min-area",
+          "type": "int",
+          "wire": "min_area",
+          "min": 1,
+          "max": 1000000,
+          "default": 8,
+          "summary": "Drop regions with fewer changed pixels than this (specks)."
+        },
+        {
+          "name": "merge",
+          "type": "int",
+          "wire": "merge",
+          "min": 0,
+          "max": 500,
+          "default": 8,
+          "summary": "Changes this many pixels apart or closer join into one region (a changed line of text is one box)."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "wire": "align",
+          "values": [
+            "top-left",
+            "center",
+            "scale"
+          ],
+          "default": "top-left",
+          "summary": "How images of different sizes line up: from the top-left, centred, or the after image scaled to the before's size."
+        },
+        {
+          "name": "mode",
+          "type": "enum",
+          "wire": "mode",
+          "values": [
+            "side",
+            "stacked",
+            "slider",
+            "difference",
+            "onion"
+          ],
+          "summary": "Also make a comparison picture as a new document: side by side, stacked, a slider still, the difference highlighted, or an onion-skin blend."
+        },
+        {
+          "name": "labels",
+          "type": "bool",
+          "wire": "labels",
+          "default": true,
+          "summary": "Caption the picture Before and After (side, stacked, slider, onion)."
+        },
+        {
+          "name": "position",
+          "type": "number",
+          "wire": "position",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "summary": "Slider: where the divider sits, 0 (all after) to 1 (all before), from the left."
+        },
+        {
+          "name": "opacity",
+          "type": "number",
+          "wire": "opacity",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "summary": "Onion skin: the after image's opacity over the before."
+        },
+        {
+          "name": "background",
+          "type": "enum",
+          "wire": "background",
+          "values": [
+            "light",
+            "dark",
+            "transparent"
+          ],
+          "default": "light",
+          "summary": "Behind side-by-side and stacked pictures."
+        }
+      ],
+      "result": {
+        "capture": "history_id|null",
+        "doc": "doc_id (the new capture)",
+        "path": "path|null",
+        "rect": "rect (screen points captured)",
+        "window": "{id, app, title} (when the earlier capture was a window)",
+        "before": "{doc, capture} (the earlier capture compared against)",
+        "diff": "{width, height, before_size, after_size, changed_percent, changed_pixels, regions, identical, size_mismatch, …} as diff gives",
+        "compare_doc": "doc_id (with --mode: the comparison picture, a new hidden document; doc preview shows it)",
+        "compare_size": "[w,h] (with --mode)",
+        "export": "{path, width, height, bytes, format} (with --out)",
+        "gif": "{path, width, height, frames} (with --gif)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay capture after",
+        "inlay capture after --of d1 --mode difference",
+        "inlay capture after --of latest~1 --no-file --threshold 32 --compare-out ./diff.png"
       ]
     },
     {
@@ -4986,6 +5462,1046 @@
       ]
     },
     {
+      "name": "guide start",
+      "wire": "guide.start",
+      "summary": "Start a guide: from now on each capture the human takes becomes its next step (agents add theirs with guide add). One guide is on at a time.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "title",
+          "type": "string",
+          "wire": "title",
+          "summary": "The guide's title (default: \"Guide, <date>\")."
+        }
+      ],
+      "result": {
+        "guide": "{id, title, active: bool, steps: [{number, caption, width, height}], updated: ISO 8601}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide start --title \"Turn on dark mode\""
+      ]
+    },
+    {
+      "name": "guide add",
+      "wire": "guide.add",
+      "summary": "Add a step: a document as exported (annotations, crop and backdrop in), an image file, or the last capture. Goes to the guide that's on.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "summary": "The document to add (last: the one used most recently)."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "summary": "An image file to add."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "wire": "caption",
+          "summary": "The step's caption, e.g. \"Click Share, then Copy Link.\""
+        },
+        {
+          "name": "guide",
+          "type": "string",
+          "wire": "guide",
+          "summary": "A kept guide's id (g-…), from guide list. Default: the guide that's on, else the most recent."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "doc",
+            "file"
+          ]
+        }
+      ],
+      "result": {
+        "guide": "string (id)",
+        "step": "{number, caption, width, height}",
+        "steps": "int"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide add --doc d1 --caption \"Open Settings from the menu bar.\"",
+        "inlay guide add --caption \"Click Done.\"",
+        "inlay guide add --file ~/Desktop/step.png"
+      ]
+    },
+    {
+      "name": "guide list",
+      "wire": "guide.list",
+      "summary": "The guide that's on (or --guide's) with its steps, and every kept guide.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "guide",
+          "type": "string",
+          "wire": "guide",
+          "summary": "A kept guide's id (g-…), from guide list. Default: the guide that's on, else the most recent."
+        }
+      ],
+      "result": {
+        "guide": "{id, title, active: bool, steps: [{number, caption, width, height}], updated: ISO 8601}|null",
+        "guides": "[{id, title, steps: int, active: bool, updated}] most recent first"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide list",
+        "inlay guide list --guide g-1a2b3c4d"
+      ]
+    },
+    {
+      "name": "guide caption",
+      "wire": "guide.caption",
+      "summary": "Set a step's caption.",
+      "positionals": [
+        {
+          "name": "step",
+          "type": "int",
+          "required": true,
+          "min": 1,
+          "summary": "The step's number, from 1."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "required": true,
+          "summary": "The caption (\"\" clears it)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "guide",
+          "type": "string",
+          "wire": "guide",
+          "summary": "A kept guide's id (g-…), from guide list. Default: the guide that's on, else the most recent."
+        }
+      ],
+      "result": {
+        "guide": "string (id)",
+        "step": "{number, caption, width, height}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide caption 2 \"Choose Appearance in the sidebar.\""
+      ]
+    },
+    {
+      "name": "guide export",
+      "wire": "guide.export",
+      "summary": "Export a guide: one tall image (title, numbered steps with captions, screenshots on cards of one width), a Markdown folder (guide.md and images/step-01.png …), or a PDF.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "required": true,
+          "values": [
+            "image",
+            "markdown",
+            "pdf"
+          ],
+          "summary": "image, markdown or pdf."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "required": true,
+          "summary": "The file (image: .png/.jpg; pdf: .pdf) or, for markdown, the folder to make."
+        },
+        {
+          "name": "pdf-layout",
+          "type": "enum",
+          "wire": "pdf_layout",
+          "values": [
+            "pages",
+            "flow"
+          ],
+          "default": "pages",
+          "summary": "PDF: each step on its own page, or steps flowing down the pages."
+        },
+        {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "summary": "Image: a backdrop behind the guide's sheet: a preset (coral, sonoma, …), builtin:NAME, #RRGGBB or #RRGGBB,#RRGGBB (default: none, a plain page)."
+        },
+        {
+          "name": "guide",
+          "type": "string",
+          "wire": "guide",
+          "summary": "A kept guide's id (g-…), from guide list. Default: the guide that's on, else the most recent."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file (markdown: replace the folder's guide.md and images)."
+        }
+      ],
+      "result": {
+        "guide": "string (id)",
+        "format": "string",
+        "path": "string",
+        "steps": "int",
+        "width": "int (image)",
+        "height": "int (image)",
+        "pages": "int (pdf)",
+        "files": "[string] (markdown: guide.md and the pictures)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide export --format image --out ~/Desktop/guide.png",
+        "inlay guide export --format markdown --out ~/Desktop/dark-mode",
+        "inlay guide export --format pdf --pdf-layout flow --out ./guide.pdf",
+        "inlay guide export --format image --background sonoma --out ./guide.png"
+      ]
+    },
+    {
+      "name": "guide end",
+      "wire": "guide.end",
+      "summary": "Stop adding captures to the guide that's on. The guide is kept for later export.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "guide": "{id, title, active: bool, steps: [{number, caption, width, height}], updated: ISO 8601}|null (null: none was on)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay guide end"
+      ]
+    },
+    {
+      "name": "store-image",
+      "wire": "store-image",
+      "summary": "Make App Store or social images at their exact pixel size: each screenshot on a device (or a framed card) with a headline and subline above or below, on a background, optionally with the brand kit's colours, type, logo and watermark. Several inputs make a batch with one look, numbered files. Documents come first, then files.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "list": true,
+          "summary": "A document to use (its crop, with annotations drawn over). Repeat or separate ids with commas."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "list": true,
+          "summary": "An image file to use (e.g. a simulator screenshot). Repeat or separate paths with commas."
+        },
+        {
+          "name": "preset",
+          "type": "string",
+          "wire": "preset",
+          "required": true,
+          "summary": "The size: appstore-6.9 (1320×2868), appstore-6.5 (1284×2778), ipad-13 (2064×2752), mac (2880×1800), x (1600×900), linkedin (1200×627), producthunt (1270×760), og (1200×630), or WxH (200 to 8000 each)."
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "wire": "caption",
+          "summary": "The headline (up to three lines; it shrinks to fit)."
+        },
+        {
+          "name": "subcaption",
+          "type": "string",
+          "wire": "subcaption",
+          "summary": "The line under the headline, quieter."
+        },
+        {
+          "name": "caption-position",
+          "type": "enum",
+          "wire": "caption_position",
+          "values": [
+            "top",
+            "bottom"
+          ],
+          "default": "top",
+          "summary": "Words above or below the device."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "wire": "align",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "default": "center",
+          "summary": "How the words align."
+        },
+        {
+          "name": "weight",
+          "type": "enum",
+          "wire": "weight",
+          "values": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold",
+            "heavy"
+          ],
+          "default": "bold",
+          "summary": "The headline's weight."
+        },
+        {
+          "name": "caption-size",
+          "type": "number",
+          "wire": "caption_size",
+          "min": 12,
+          "max": 600,
+          "summary": "The headline's size in pixels (default: picked from the canvas, about 7% of its short side)."
+        },
+        {
+          "name": "caption-color",
+          "type": "string",
+          "wire": "caption_color",
+          "default": "auto",
+          "summary": "The words' colour #RRGGBB, or auto (white or near-black, whichever reads on the background)."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "wire": "font",
+          "summary": "A font family installed on the Mac, e.g. \"Avenir Next\" (default: the system font)."
+        },
+        {
+          "name": "device",
+          "type": "enum",
+          "wire": "device",
+          "values": [
+            "auto",
+            "none",
+            "phone",
+            "tablet",
+            "laptop",
+            "display",
+            "browser"
+          ],
+          "default": "auto",
+          "summary": "The device the screenshot is shown on; auto picks from its shape; none shows it as a framed card."
+        },
+        {
+          "name": "finish",
+          "type": "enum",
+          "wire": "finish",
+          "values": [
+            "light",
+            "dark"
+          ],
+          "default": "light",
+          "summary": "Light (silver) or dark device."
+        },
+        {
+          "name": "background",
+          "type": "string",
+          "wire": "background",
+          "summary": "A backdrop preset (coral, sonoma, …), builtin:NAME (dunes, ridges, clouds, paper, aurora, bloom), #RRGGBB, or #RRGGBB,#RRGGBB (default: the brand's colours with --brand, else sky)."
+        },
+        {
+          "name": "background-image",
+          "type": "path",
+          "wire": "background_image",
+          "summary": "A photo of yours as the background, scaled to cover (copied into Inlay's background store, so the document keeps it if the file moves)."
+        },
+        {
+          "name": "unsplash",
+          "type": "string",
+          "wire": "unsplash",
+          "summary": "An Unsplash photo as the background: a search (\"palm shadows\" takes the top landscape result), id:PHOTO_ID, or a photo's unsplash.com link. The only flag that connects to the network; the reply's attribution must be shown with the image."
+        },
+        {
+          "name": "background-finish",
+          "type": "enum",
+          "wire": "background_finish",
+          "values": [
+            "none",
+            "risograph",
+            "newsprint",
+            "halftone",
+            "dither",
+            "oil",
+            "watercolor",
+            "ink",
+            "fluted-glass",
+            "cinematic",
+            "soft-blur"
+          ],
+          "summary": "A finish for the background only (never the screenshot, device or annotations): risograph, newsprint, halftone, dither (one-bit), oil, watercolor, ink (ink wash), fluted-glass, cinematic (a film grade), soft-blur, or none."
+        },
+        {
+          "name": "finish-amount",
+          "type": "number",
+          "wire": "finish_amount",
+          "min": 0,
+          "max": 100,
+          "summary": "How strongly the background finish shows, 0–100 (each finish has its own default)."
+        },
+        {
+          "name": "brand",
+          "type": "bool",
+          "wire": "brand",
+          "default": false,
+          "summary": "Use the brand kit (inlay brand get): its colours as the background, its font, weight, caption colour and placement where no flag says otherwise, and its logo and watermark."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "A file (one input; several get -1, -2 … before the extension) or a folder ending in / (files named store-01-PRESET.png …). Default: the output folder."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite existing files."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_least_one",
+          "args": [
+            "doc",
+            "file"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "background",
+            "background-image",
+            "unsplash"
+          ]
+        }
+      ],
+      "result": {
+        "preset": "string",
+        "width": "int (pixels)",
+        "height": "int (pixels)",
+        "images": "[{source: doc id or file path, path, bytes, device, headline: rect|null, device_frame: rect}] in input order",
+        "attribution": "{text, photographer, photographer_url, photo_url, source, photo_id} (with --unsplash: show it with the images)"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 120,
+      "examples": [
+        "inlay store-image --file home.png --preset appstore-6.9 --caption \"Plan your week in minutes\" --subcaption \"Every task in one calm timeline\" --out ./store/",
+        "inlay store-image --doc d1 --preset x --device laptop --background sonoma --caption \"Screenshots, finished\" --out ./x.png",
+        "inlay store-image --file a.png,b.png,c.png --preset appstore-6.5 --brand --caption \"Your week, sorted\" --out ./shots/",
+        "inlay store-image --doc d2 --preset og --device none --caption-position bottom --align left --caption \"Inlay 0.4\"",
+        "inlay store-image --file mac.png --preset 1920x1080 --background builtin:dunes --background-finish risograph"
+      ]
+    },
+    {
+      "name": "brand get",
+      "wire": "brand.get",
+      "summary": "The brand kit store-image --brand uses (Settings): colours, logo, type, caption style, watermark.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "brand": "{colors: [#RRGGBB], logo: path|null, logo_corner, font: string|null, weight: string|null, caption_color: #RRGGBB|null, align: string|null, caption_position: string|null, watermark: string|null, watermark_opacity: number}"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay brand get"
+      ]
+    },
+    {
+      "name": "brand set",
+      "wire": "brand.set",
+      "summary": "Change the brand kit; flags not given keep their value. Colours are a list (the first two make the brand background); a logo file is copied into Inlay's folder.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "colors",
+          "type": "string",
+          "wire": "colors",
+          "summary": "Up to five colours, \"#RRGGBB,#RRGGBB\" (\"\" clears them)."
+        },
+        {
+          "name": "logo",
+          "type": "path",
+          "wire": "logo",
+          "summary": "A logo image (PNG with transparency is best); none removes it."
+        },
+        {
+          "name": "logo-corner",
+          "type": "enum",
+          "wire": "logo_corner",
+          "values": [
+            "none",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right"
+          ],
+          "summary": "Where the logo sits."
+        },
+        {
+          "name": "font",
+          "type": "string",
+          "wire": "font",
+          "summary": "A font family (\"\" for the system font)."
+        },
+        {
+          "name": "weight",
+          "type": "enum",
+          "wire": "weight",
+          "values": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold",
+            "heavy"
+          ],
+          "summary": "The headline's weight."
+        },
+        {
+          "name": "caption-color",
+          "type": "string",
+          "wire": "caption_color",
+          "summary": "The words' colour #RRGGBB, or auto."
+        },
+        {
+          "name": "align",
+          "type": "enum",
+          "wire": "align",
+          "values": [
+            "left",
+            "center",
+            "right"
+          ],
+          "summary": "How the words align."
+        },
+        {
+          "name": "caption-position",
+          "type": "enum",
+          "wire": "caption_position",
+          "values": [
+            "top",
+            "bottom"
+          ],
+          "summary": "Words above or below the device."
+        },
+        {
+          "name": "watermark",
+          "type": "string",
+          "wire": "watermark",
+          "summary": "A small line of text in a bottom corner, e.g. a URL (\"\" removes it)."
+        },
+        {
+          "name": "watermark-opacity",
+          "type": "number",
+          "wire": "watermark_opacity",
+          "min": 0,
+          "max": 1,
+          "summary": "How strongly the watermark shows, 0 to 1."
+        },
+        {
+          "name": "reset",
+          "type": "bool",
+          "wire": "reset",
+          "default": false,
+          "summary": "Start from an empty kit before applying the other flags."
+        }
+      ],
+      "result": {
+        "brand": "{colors: [#RRGGBB], logo: path|null, logo_corner, font: string|null, weight: string|null, caption_color: #RRGGBB|null, align: string|null, caption_position: string|null, watermark: string|null, watermark_opacity: number}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay brand set --colors \"#0B1B3F,#3A5BD9\" --font \"Avenir Next\" --weight heavy",
+        "inlay brand set --logo ~/Desktop/logo.png --logo-corner top-left --watermark example.com --watermark-opacity 0.4",
+        "inlay brand set --reset"
+      ]
+    },
+    {
+      "name": "record start",
+      "wire": "record.start",
+      "summary": "Start recording the screen to an MP4 and answer at once with the recording's id: a whole display (the pointer's by default), an area (--rect, or --from/--to; with --display N relative to that display) or one window (--window-id, from windows list). Inlay's own windows are never in it. Stops by itself after --max-seconds.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "display",
+          "type": "int",
+          "wire": "display",
+          "keywords": [
+            "main",
+            "mouse"
+          ],
+          "min": 1,
+          "summary": "The display: main, mouse, an index from 1 (displays list) or a CGDirectDisplayID; with --rect/--from/--to, they're read relative to its top-left."
+        },
+        {
+          "name": "rect",
+          "type": "rect",
+          "wire": "rect",
+          "summary": "Area x,y,w,h in points (global, or relative to --display)."
+        },
+        {
+          "name": "from",
+          "type": "point",
+          "wire": "from",
+          "requires": [
+            "to"
+          ],
+          "summary": "One corner X,Y of the area; with --to."
+        },
+        {
+          "name": "to",
+          "type": "point",
+          "wire": "to",
+          "requires": [
+            "from"
+          ],
+          "summary": "The opposite corner X,Y; with --from. Any order."
+        },
+        {
+          "name": "window-id",
+          "type": "int",
+          "wire": "window_id",
+          "min": 0,
+          "summary": "Record this window alone (its id from windows list); it follows the window when it moves."
+        },
+        {
+          "name": "fps",
+          "type": "int",
+          "wire": "fps",
+          "min": 5,
+          "max": 60,
+          "default": 30,
+          "summary": "Frames per second."
+        },
+        {
+          "name": "codec",
+          "type": "enum",
+          "wire": "codec",
+          "values": [
+            "h264",
+            "hevc"
+          ],
+          "default": "h264",
+          "summary": "h264 plays everywhere; hevc makes smaller files."
+        },
+        {
+          "name": "cursor",
+          "type": "bool",
+          "wire": "cursor",
+          "default": true,
+          "summary": "Show the pointer."
+        },
+        {
+          "name": "clicks",
+          "type": "bool",
+          "wire": "clicks",
+          "default": false,
+          "summary": "Draw a ring at each mouse click."
+        },
+        {
+          "name": "keys",
+          "type": "bool",
+          "wire": "keys",
+          "default": false,
+          "summary": "Show shortcuts pressed (⌘C, ⇧⌘4, Return…; never typed text) in a pill at the bottom. Needs Accessibility; without it the recording has none and `warnings` says so."
+        },
+        {
+          "name": "audio",
+          "type": "enum",
+          "wire": "audio",
+          "values": [
+            "none",
+            "mic",
+            "system",
+            "both"
+          ],
+          "default": "none",
+          "summary": "Sound to record: the system's output, the microphone (asks for access the first time), both, or none."
+        },
+        {
+          "name": "max-seconds",
+          "type": "duration",
+          "wire": "max_seconds",
+          "min": 1,
+          "max": 3600,
+          "default": 120,
+          "summary": "Stop by itself after this many seconds of recording; `record stop` then collects it."
+        },
+        {
+          "name": "show",
+          "type": "bool",
+          "wire": "show",
+          "default": false,
+          "summary": "Show the recording controls (and an outline round an area) on screen; otherwise nothing shows but the menu-bar icon."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "rect",
+            "from",
+            "window-id"
+          ]
+        },
+        {
+          "rule": "at_most_one",
+          "args": [
+            "window-id",
+            "display"
+          ]
+        }
+      ],
+      "result": {
+        "id": "string (r<N>)",
+        "target": "{kind: display|area|window, rect (global points), display, window_id|null}",
+        "width": "int (video pixels)",
+        "height": "int (video pixels)",
+        "fps": "int",
+        "audio": "none|mic|system|both (what is actually recorded)",
+        "keys": "bool (shortcuts are shown)",
+        "clicks": "bool",
+        "max_seconds": "number",
+        "warnings": "[string]"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay record start",
+        "inlay record start --rect 100,120,1280,720 --clicks --keys",
+        "inlay record start --window-id 4242 --max-seconds 30",
+        "inlay record start --display 2 --audio system --fps 60"
+      ]
+    },
+    {
+      "name": "record stop",
+      "wire": "record.stop",
+      "summary": "Stop the recording (the running one, or ID) and write it: --out PATH (a file or a folder), else the output directory. --gif also writes a GIF beside it. A recording that already ended (its --max-seconds, or the user stopped it) is collected the same way.",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "string",
+          "summary": "The recording's id (r<N>); default: the agent's running recording, else the last one that ended."
+        }
+      ],
+      "flags": [
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write the MP4 here (default: <id>-<n>.mp4 in the output directory); a .gif PATH with --gif names the GIF instead."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite existing files."
+        },
+        {
+          "name": "gif",
+          "type": "bool",
+          "wire": "gif",
+          "default": false,
+          "summary": "Also write a GIF (looping forever) beside the MP4."
+        },
+        {
+          "name": "gif-fps",
+          "type": "int",
+          "wire": "gif_fps",
+          "min": 10,
+          "max": 30,
+          "default": 15,
+          "requires": [
+            "gif"
+          ],
+          "summary": "The GIF's frames per second."
+        },
+        {
+          "name": "gif-width",
+          "type": "int",
+          "wire": "gif_width",
+          "min": 16,
+          "max": 4096,
+          "default": 640,
+          "requires": [
+            "gif"
+          ],
+          "summary": "The GIF's width in pixels (height follows; never wider than the video)."
+        }
+      ],
+      "result": {
+        "id": "string",
+        "path": "path (the MP4)",
+        "duration": "number (seconds, pauses left out)",
+        "bytes": "int",
+        "width": "int",
+        "height": "int",
+        "has_audio": "bool",
+        "stopped_by": "agent|user|max-seconds",
+        "gif": "{path, bytes, frames, width, height, fps}|null"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 300,
+      "examples": [
+        "inlay record stop",
+        "inlay record stop r1 --out ./demo.mp4",
+        "inlay record stop --gif --gif-width 480 --out ./clips/"
+      ]
+    },
+    {
+      "name": "record status",
+      "wire": "record.status",
+      "summary": "Is anything being recorded? The running recording (an agent's or the user's) and the ended ones waiting for record stop.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "recording": "bool",
+        "current": "{id, state: recording|paused|ended, origin: agent|user, elapsed (s), max_seconds|null, target: {kind: display|area|window, rect (global points), display, window_id|null}}|null",
+        "waiting": "[string] (ids to collect with record stop)"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay record status"
+      ]
+    },
+    {
+      "name": "record cancel",
+      "wire": "record.cancel",
+      "summary": "Stop the agent's recording without keeping it (or drop an ended one by ID). The user's own recordings are never touched.",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "string",
+          "summary": "The recording's id; default: the agent's running recording."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "cancelled": "bool",
+        "id": "string|null"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay record cancel",
+        "inlay record cancel r2"
+      ]
+    },
+    {
+      "name": "pin list",
+      "wire": "pin.list",
+      "summary": "Pinned images on screen, oldest first.",
+      "positionals": [],
+      "flags": [],
+      "result": {
+        "pins": "[{id (p<N>), frame: rect (global points, top-left of the main display, y down), opacity (0.1 to 1), click_through: bool, locked: bool, difference: bool, zoom}]"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay pin list"
+      ]
+    },
+    {
+      "name": "pin set",
+      "wire": "pin.set",
+      "summary": "Change a pin: its opacity, click-through, position (its top-left, in global points), lock or Difference (shown as its difference from the screen under it, so what lines up goes black; needs Screen Recording).",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "summary": "Pin id (p<N>), from pin list or doc pin."
+        }
+      ],
+      "flags": [
+        {
+          "name": "opacity",
+          "type": "number",
+          "wire": "opacity",
+          "min": 0.1,
+          "max": 1,
+          "summary": "How opaque, 0.1 to 1."
+        },
+        {
+          "name": "click-through",
+          "type": "bool",
+          "wire": "click_through",
+          "summary": "Ignore the mouse (--click-through), or take it again (--no-click-through)."
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "wire": "x",
+          "requires": [
+            "y"
+          ],
+          "summary": "Left edge in global points; with --y."
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "wire": "y",
+          "requires": [
+            "x"
+          ],
+          "summary": "Top edge in global points (y down); with --x."
+        },
+        {
+          "name": "locked",
+          "type": "bool",
+          "wire": "locked",
+          "summary": "Fix its position against drags, arrow keys and scroll zoom (--locked), or free it (--no-locked). --x/--y still move it."
+        },
+        {
+          "name": "difference",
+          "type": "bool",
+          "wire": "difference",
+          "summary": "Show the difference from what's under it (--difference), or the image again (--no-difference)."
+        }
+      ],
+      "result": {
+        "pin": "{id (p<N>), frame: rect (global points, top-left of the main display, y down), opacity (0.1 to 1), click_through: bool, locked: bool, difference: bool, zoom}"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay pin set p1 --opacity 0.5",
+        "inlay pin set p1 --click-through",
+        "inlay pin set p1 --no-click-through",
+        "inlay pin set p1 --x 120 --y 80 --locked",
+        "inlay pin set p1 --difference"
+      ]
+    },
+    {
+      "name": "pin close",
+      "wire": "pin.close",
+      "summary": "Close a pin, or all of them.",
+      "positionals": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "keywords": [
+            "all"
+          ],
+          "summary": "Pin id (p<N>), or all."
+        }
+      ],
+      "flags": [],
+      "result": {
+        "closed": "[pin id]"
+      },
+      "mutates": true,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 30,
+      "examples": [
+        "inlay pin close p1",
+        "inlay pin close all"
+      ]
+    },
+    {
       "name": "prefs list",
       "wire": "prefs.list",
       "summary": "Every app Inlay has a style for: learned from finished captures, or pinned as a rule. Most recently used first.",
@@ -5219,7 +6735,9 @@
             "launch-at-login",
             "notify-on-command-line-capture",
             "keep-agent-skill",
-            "learn-app-styles"
+            "learn-app-styles",
+            "pin-opacity",
+            "pin-click-through"
           ],
           "summary": "The setting."
         }
@@ -5283,7 +6801,9 @@
             "launch-at-login",
             "notify-on-command-line-capture",
             "keep-agent-skill",
-            "learn-app-styles"
+            "learn-app-styles",
+            "pin-opacity",
+            "pin-click-through"
           ],
           "summary": "The setting."
         },
@@ -5480,6 +7000,24 @@
       "timeout_s": 30,
       "examples": [
         "inlay uninstall"
+      ]
+    },
+    {
+      "name": "mcp",
+      "wire": "mcp",
+      "summary": "Run as a Model Context Protocol server on stdin/stdout, for MCP clients: each app command is a tool (capture_window, doc_add, …). Started by the client, from its MCP config.",
+      "positionals": [],
+      "flags": [],
+      "result": {},
+      "mutates": false,
+      "edits": false,
+      "needs_app": false,
+      "interactive": false,
+      "lane": "queue",
+      "gated": false,
+      "timeout_s": 300,
+      "examples": [
+        "inlay mcp"
       ]
     }
   ],
@@ -5784,6 +7322,22 @@
       "wire": "learn_app_styles",
       "default": true,
       "summary": "Learn the look each app's captures are finished with and start the next in it (pinned styles apply either way)."
+    },
+    {
+      "name": "pin-opacity",
+      "type": "int",
+      "wire": "pin_opacity",
+      "min": 10,
+      "max": 100,
+      "default": 100,
+      "summary": "A new pin's opacity, in percent."
+    },
+    {
+      "name": "pin-click-through",
+      "type": "bool",
+      "wire": "pin_click_through",
+      "default": false,
+      "summary": "New pins let clicks through to the app under them."
     }
   ],
   "types": {

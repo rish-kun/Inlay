@@ -172,3 +172,45 @@ private struct Sandbox {
     #expect(!blocked.installCLI.isEnabled && blocked.cliStatus.text == "~/.local/bin/inlay exists and isn't Inlay's.")
     #expect(!settings.allowCommandLine)
 }
+
+@Test @MainActor func advancedPaneCopiesAnMCPConfigForTheBundledCLI() throws {
+    let s = try Sandbox()
+    defer { s.cleanup() }
+    let pane = AdvancedSettingsPane(settings: freshSettings(), cliInstaller: s.installer, readLoginPath: nil)
+    #expect(pane.copyMCPConfig.isEnabled)
+    // A path with a space and a quote still makes valid JSON.
+    let text = AdvancedSettingsPane.mcpConfig(command: "/Apps/My \"Inlay\".app/Contents/Helpers/inlay")
+    let config = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    let inlay = (config["mcpServers"] as? [String: Any])?["inlay"] as? [String: Any]
+    #expect(inlay?["command"] as? String == "/Apps/My \"Inlay\".app/Contents/Helpers/inlay")
+    #expect(inlay?["args"] as? [String] == ["mcp"])
+
+    let bare = try Sandbox(withHelper: false)
+    defer { bare.cleanup() }
+    #expect(!AdvancedSettingsPane(settings: freshSettings(), cliInstaller: bare.installer, readLoginPath: nil).copyMCPConfig.isEnabled)
+}
+
+@Test @MainActor func advancedPaneFitsItsWidthWithBothCommandLineButtons() throws {
+    let s = try Sandbox()
+    defer { s.cleanup() }
+    let pane = AdvancedSettingsPane(settings: freshSettings(), cliInstaller: s.installer, readLoginPath: nil)
+    // Both buttons, as when the link points at another copy of Inlay.
+    pane.installCLI.isHidden = false
+    pane.uninstallCLI.isHidden = false
+    // In a window, as Settings shows it, so the grid lays out at the pane's own width.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 900), styleMask: [.titled], backing: .buffered, defer: true)
+    window.contentView = pane
+    pane.layoutSubtreeIfNeeded()
+    #expect((pane.installCLI.superview as? NSStackView)?.orientation == .vertical)
+    let limit = pane.bounds.maxX - GeneralSettingsPane.sideInset + 1
+    func check(_ v: NSView) {
+        if v is NSControl, !v.isHiddenOrHasHiddenAncestor {
+            let f = v.convert(v.bounds, to: pane)
+            #expect(f.maxX <= limit, "\(type(of: v)) \((v as? NSButton)?.title ?? "") ends at \(f.maxX), past \(limit)")
+        }
+        v.subviews.forEach(check)
+    }
+    check(pane)
+    let install = pane.installCLI.convert(pane.installCLI.bounds, to: pane), uninstall = pane.uninstallCLI.convert(pane.uninstallCLI.bounds, to: pane)
+    #expect(install.width > 0 && uninstall.width > 0 && !install.intersects(uninstall))
+}

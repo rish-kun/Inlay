@@ -13,27 +13,48 @@ final class DragOutFile: @unchecked Sendable {
 
     /// How long a drop waits for the encode (only a stuck one takes this long).
     static let dropWait: TimeInterval = 5
+    /// How long a drop waits when the image is redacted first (the image is read on device first).
+    static let redactedDropWait: TimeInterval = 30
 
     static var directory: URL { SharedPNG.directory.deletingLastPathComponent().appending(path: "Drag") }
+
+    /// How long `file()` waits by default.
+    let wait: TimeInterval
 
     init(image: CGImage, fileName: String, in directory: URL = DragOutFile.directory) {
         let folder = directory.appending(path: "\(getpid())-\(UUID().uuidString)")
         url = folder.appending(path: Self.safeName(fileName) + ".png")
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            Self.sweep(directory, olderThan: 24 * 3600)
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
-                written = true
-            } catch {
-                written = false
-            }
-            encoded.signal()
+        wait = Self.dropWait
+        DispatchQueue.global(qos: .userInitiated).async { [self] in encode(image, folder: folder, sweeping: directory) }
+    }
+
+    /// The file of the image `content` gives, once it does; nil from it (it couldn't be redacted)
+    /// writes no file, so the drop gets nothing rather than the image unredacted.
+    init(content: Task<CGImage?, Never>, fileName: String, in directory: URL = DragOutFile.directory) {
+        let folder = directory.appending(path: "\(getpid())-\(UUID().uuidString)")
+        url = folder.appending(path: Self.safeName(fileName) + ".png")
+        wait = Self.redactedDropWait
+        Task.detached(priority: .userInitiated) { [self] in
+            guard let image = await content.value else { encoded.signal(); return }
+            encode(image, folder: folder, sweeping: directory)
         }
     }
 
+    private func encode(_ image: CGImage, folder: URL, sweeping directory: URL) {
+        Self.sweep(directory, olderThan: 24 * 3600)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
+            written = true
+        } catch {
+            written = false
+        }
+        encoded.signal()
+    }
+
     /// The file once it's written (waiting at most `timeout` for it); nil if it couldn't be.
-    func file(waitingAtMost timeout: TimeInterval = dropWait) -> URL? {
+    func file(waitingAtMost timeout: TimeInterval? = nil) -> URL? {
+        let timeout = timeout ?? wait
         guard encoded.wait(timeout: .now() + timeout) == .success else { return nil }
         encoded.signal()   // for the next caller
         return written ? url : nil
@@ -70,7 +91,9 @@ final class DragOutFile: @unchecked Sendable {
 /// receivers that don't take promises (browsers, Electron apps such as Slack). Both come from the
 /// one `DragOutFile` encode, begun with the drag.
 final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
-    let image: CGImage
+    /// Encoded at the drop if the file couldn't be; nil when the file holds a redacted image (a
+    /// failed redaction never drops the original).
+    let image: CGImage?
     let fileName: String
     let file: DragOutFile
     private let queue: OperationQueue = {
@@ -85,6 +108,12 @@ final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked S
         file = DragOutFile(image: image, fileName: fileName, in: directory)
     }
 
+    init(content: Task<CGImage?, Never>, fileName: String, directory: URL = DragOutFile.directory) {
+        image = nil
+        self.fileName = DragOutFile.safeName(fileName)
+        file = DragOutFile(content: content, fileName: fileName, in: directory)
+    }
+
     func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
         fileName + ".png"
     }
@@ -94,8 +123,10 @@ final class DragOutSource: NSObject, NSFilePromiseProviderDelegate, @unchecked S
         do {
             if let encoded = file.file() {
                 try ImageEncoder.placeAtomically(at: url) { try FileManager.default.copyItem(at: encoded, to: $0) }
-            } else {
+            } else if let image {
                 try ImageEncoder.write(image, as: .png, downscaleTo1x: false, scale: 1, to: url)
+            } else {
+                throw CocoaError(.fileWriteUnknown)
             }
             completionHandler(nil)
         } catch {
@@ -152,9 +183,13 @@ public final class DragOutSession: NSObject, NSDraggingSource {
         return NSRect(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2, width: fitted.width, height: fitted.height)
     }
 
+    /// `content`: when set, the image dropped is the one it gives (the capture redacted first, by
+    /// Settings ▸ Privacy) and `image` is only the preview under the pointer.
     @discardableResult
-    public static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent) -> NSDraggingSession {
-        let session = DragOutSession(source: DragOutSource(image: image, fileName: fileName))
+    public static func begin(image: CGImage, fileName: String, from view: NSView, event: NSEvent,
+                             content: Task<CGImage?, Never>? = nil) -> NSDraggingSession {
+        let source = content.map { DragOutSource(content: $0, fileName: fileName) } ?? DragOutSource(image: image, fileName: fileName)
+        let session = DragOutSession(source: source)
         let item = NSDraggingItem(pasteboardWriter: DragOutProvider(source: session.source))
         let p = view.convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(previewFrame(for: CGSize(width: image.width, height: image.height), at: p),

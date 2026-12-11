@@ -5,6 +5,12 @@ import Testing
 
 /// The real menu-bar item, clicked while another app is frontmost (`isAppActive` pins that down):
 /// its dropdown takes the keyboard itself, without activating Inlay, and its rows run what they say.
+/// The row titled `title` in the open dropdown (rows are found by title: lanes add rows).
+@MainActor private func row(_ panel: SLMenuPanel?, _ title: String) -> Int {
+    guard let i = panel?.row(titled: title) else { Issue.record("no row \(title)"); return -1 }
+    return i
+}
+
 @Test @MainActor func statusMenuOpenedWhileAnotherAppIsActiveTakesTheKeyboardAndRunsTheChosenRow() async {
     _ = NSApplication.shared
     let settings = Settings(defaults: UserDefaults(suiteName: "t-\(UUID())")!)
@@ -31,13 +37,18 @@ import Testing
     #expect(rows?.highlightedRow == nil)
     // Return before any arrow key chooses nothing, and stops at the menu.
     #expect(key(36) == nil && menu.popover.isShown && opened == 0 && captures.isEmpty)
-    // Down past the eleven rows above it and the separator to "Open File…", then Return.
-    for _ in 0..<12 { #expect(key(125) == nil) }
-    #expect(rows?.highlightedRow == 12)
+    // Down past the rows above it (separators skipped) to "Open File…", then Return.
+    let openFile = row(rows, "Open File…")
+    let presses = (rows?.titles.prefix(openFile + 1).filter { $0 != nil }.count) ?? 0
+    for _ in 0..<presses { #expect(key(125) == nil) }
+    #expect(rows?.highlightedRow == openFile)
     #expect(key(36) == nil && opened == 1 && !menu.popover.isShown && menu.popover.installedHooks == 0)
     // Opened again: Area Capture runs once the menu is off screen (after its 0.15 s pause).
     click()
-    #expect(key(125) == nil && key(125) == nil && key(125) == nil && key(36) == nil && !menu.popover.isShown)
+    let again = menu.popover.window?.contentView?.subviews.first as? SLMenuPanel
+    let area = row(again, "Area Capture")
+    for _ in 0..<((again?.titles.prefix(area + 1).filter { $0 != nil }.count) ?? 0) { #expect(key(125) == nil) }
+    #expect(again?.highlightedRow == area && key(36) == nil && !menu.popover.isShown)
     try? await Task.sleep(for: .milliseconds(400))
     #expect(captures == ["area"])
     // A second click on the item, or Esc, closes it without running anything; so does the panel
@@ -69,8 +80,11 @@ import Testing
     }
     click()
     let rows = menu.popover.window?.contentView?.subviews.first as? SLMenuPanel
-    #expect(key("r", 15) == nil && rows?.highlightedRow == 3)      // Repeat Area Capture
-    #expect(key("r", 15) == nil && rows?.highlightedRow == 10)     // then Recognize Text/QR
+    // The rows starting with R, in order: each press steps to the next.
+    let rRows = (rows?.titles ?? []).indices.filter { rows?.titles[$0]?.lowercased().hasPrefix("r") == true }
+    #expect(rRows.count >= 2 && rRows.first == row(rows, "Repeat Area Capture"))
+    #expect(key("r", 15) == nil && rows?.highlightedRow == rRows[0])
+    #expect(key("r", 15) == nil && rows?.highlightedRow == rRows[1])
     #expect(key("O", 31, [.command, .shift]) == nil && opened == 1 && !menu.popover.isShown)
     click()
     #expect(key(",", 43, .command) == nil && shown == 1 && !menu.popover.isShown)
@@ -89,26 +103,31 @@ import Testing
     guard let button = menu.item.button, let action = button.action else { Issue.record("no status item button"); return }
     func click() { NSApp.sendAction(action, to: button.target, from: button) }
     func content() -> NSView? { menu.popover.window?.contentView?.subviews.first }
-    // On: Restore Previous (row 15), then Clear Capture History… (16), which asks in the same popover.
+    func activate(_ title: String) {
+        let panel = content() as? SLMenuPanel
+        panel?.activate(row: row(panel, title))
+    }
+    // On: Restore Previous, then Clear Capture History…, which asks in the same popover.
     click()
-    (content() as? SLMenuPanel)?.activate(row: 15)
+    activate("Restore Previous Capture")
     #expect(restored == 1 && !menu.popover.isShown)
     click()
-    (content() as? SLMenuPanel)?.activate(row: 16)
+    activate("Clear Capture History…")
     let confirm = content() as? ClearHistoryConfirmation
     #expect(confirm != nil && menu.popover.isShown && cleared == 0)
     confirm?.cancel.performPress()
     #expect(!menu.popover.isShown && cleared == 0)
     click()
-    (content() as? SLMenuPanel)?.activate(row: 16)
+    activate("Clear Capture History…")
     (content() as? ClearHistoryConfirmation)?.clear.performPress()
     #expect(!menu.popover.isShown && cleared == 1)
-    // Off: both rows are gone (15 is the separator, 16 Settings…).
+    // Off: both rows are gone.
     settings.keepCaptureHistory = false
     click()
-    (content() as? SLMenuPanel)?.activate(row: 15)
+    let panel = content() as? SLMenuPanel
+    #expect(panel?.row(titled: "Restore Previous Capture") == nil && panel?.row(titled: "Clear Capture History…") == nil)
     #expect(menu.popover.isShown && restored == 1)
-    (content() as? SLMenuPanel)?.activate(row: 16)
+    activate("Settings…")
     #expect(shown == 1 && restored == 1 && cleared == 1)
 }
 

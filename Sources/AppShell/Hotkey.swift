@@ -5,6 +5,8 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable {
     case fullscreen, area, repeatArea, activeWindow, anyWindow, delayed, ocr, scrolling, scrollingUp, manualScrolling
     /// Last, so the others keep their Carbon ids.
     case allInOne
+    /// Starts a screen recording, or stops the one running. After All-in-One for the same reason.
+    case record
 }
 
 /// A global shortcut: a virtual key code plus Cocoa modifier flags.

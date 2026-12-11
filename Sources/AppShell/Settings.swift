@@ -3,6 +3,7 @@ import Annotations
 import Editor
 import Imaging
 import Overlay
+import Recognition
 
 public enum AreaPresentation: String, Sendable, CaseIterable { case editor, thumbnail }
 public enum CaptureCursor: String, Sendable, CaseIterable { case auto, include, exclude }
@@ -89,7 +90,25 @@ public final class Settings {
     /// What the editor needs to know from these settings.
     public var editorPreferences: EditorPreferences {
         EditorPreferences(escCopies: escCopies, colorFormat: colorFormat, contrastMode: contrastMode, convertToSRGB: convertToSRGB,
-                          lastBackdrop: lastBackdrop, extendedCanvas: extendedCanvas)
+                          lastBackdrop: lastBackdrop, extendedCanvas: extendedCanvas, redaction: redaction)
+    }
+
+    // MARK: Privacy (Settings ▸ Privacy)
+
+    /// What Redact Sensitive Info looks for; everything but names until the user chooses.
+    public var redactKinds: Set<SensitiveKind> {
+        get { defaults.stringArray(forKey: "redactKinds").map { Set($0.compactMap(SensitiveKind.init(rawValue:))) } ?? SensitiveKind.defaults }
+        set { set(newValue.map(\.rawValue).sorted(), "redactKinds") }
+    }
+    /// How it hides what it finds; nil follows the Blur tool's mode.
+    public var redactStyle: RedactionStyle? {
+        get { defaults.string(forKey: "redactStyle").flatMap(RedactionStyle.init(rawValue:)) }
+        set { set(newValue?.rawValue, "redactStyle") }
+    }
+    /// Copy, Save and drag-out redact first: the editor's, a capture card's, and the automatic ones after a capture.
+    public var redactBeforeOutput: Bool { get { bool("redactBeforeOutput", false) } set { set(newValue, "redactBeforeOutput") } }
+    public var redaction: RedactionPreferences {
+        RedactionPreferences(kinds: redactKinds, style: redactStyle, beforeOutput: redactBeforeOutput)
     }
 
     public var fileNameTemplate: String {
@@ -112,6 +131,8 @@ public final class Settings {
         .ocr: Hotkey(keyCode: 0x1F, modifiers: NSEvent.ModifierFlags([.control, .option, .command]).rawValue),
         // All-in-one: ⇧⌘6 (⇧⌘5 is macOS's own screenshot toolbar).
         .allInOne: Hotkey(keyCode: 0x16, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
+        // Record Screen: ⇧⌘7, next to All-in-One (cleared in Hotkeys, it's off).
+        .record: Hotkey(keyCode: 0x1A, modifiers: NSEvent.ModifierFlags([.command, .shift]).rawValue),
     ]
 
     /// Phase 1 stored hotkeys without recording which actions existed; its OCR slot had no
@@ -177,6 +198,10 @@ public final class Settings {
     }
 
     // MARK: - Storage helpers
+
+    /// For settings kept in files of their own (Settings+Recording.swift): the store, and a write that posts `didChange`.
+    var store: UserDefaults { defaults }
+    func store(_ value: (any Sendable)?, forKey key: String) { set(value, key) }
 
     private func bool(_ key: String, _ fallback: Bool) -> Bool {
         defaults.object(forKey: key) as? Bool ?? fallback

@@ -3,13 +3,15 @@ import Testing
 @testable import Overlay
 
 @Test func modeBarKeysPickModesByPosition() {
-    // 1–5 on the number row (by key position, so AZERTY's unshifted row works too) and the keypad.
+    // 1–6 on the number row (by key position, so AZERTY's unshifted row works too) and the keypad.
     #expect(ModeBarKeys.item(keyCode: 18, letter: "&") == .mode(.area))
     #expect(ModeBarKeys.item(keyCode: 19, letter: "2") == .mode(.window))
     #expect(ModeBarKeys.item(keyCode: 20, letter: nil) == .mode(.fullscreen))
     #expect(ModeBarKeys.item(keyCode: 21, letter: nil) == .mode(.scrolling))
     #expect(ModeBarKeys.item(keyCode: 23, letter: nil) == .mode(.text))
     #expect(ModeBarKeys.item(keyCode: 87, letter: nil) == .mode(.text))   // keypad 5
+    #expect(ModeBarKeys.item(keyCode: 22, letter: "6") == .mode(.record))
+    #expect(ModeBarKeys.item(keyCode: 88, letter: nil) == .mode(.record))   // keypad 6
     // T and R go by the letter typed; the overlay's own letters are left alone.
     #expect(ModeBarKeys.item(keyCode: 17, letter: "t") == .timer)
     #expect(ModeBarKeys.item(keyCode: 15, letter: "r") == .recall)
@@ -69,10 +71,10 @@ import Testing
 
     let elements = (view.accessibilityChildren() ?? []).compactMap { $0 as? ModeBarElement }
     #expect(elements.map { $0.accessibilityLabel() ?? "" }
-            == ["Area, 1", "Window, 2", "Fullscreen, 3", "Scrolling, 4", "Text, 5", "Timer: 5 seconds, T", "Previous area, R"])
-    #expect(elements.map { $0.accessibilityRole() } == Array(repeating: .radioButton, count: 5) + [.button, .button])
-    #expect(elements.map { $0.isAccessibilitySelected() } == [false, true, false, false, false, false, false])
-    #expect(elements[5].accessibilityValue() as? String == "5 seconds")
+            == ["Area, 1", "Window, 2", "Fullscreen, 3", "Scrolling, 4", "Text, 5", "Record, 6", "Timer: 5 seconds, T", "Previous area, R"])
+    #expect(elements.map { $0.accessibilityRole() } == Array(repeating: .radioButton, count: 6) + [.button, .button])
+    #expect(elements.map { $0.isAccessibilitySelected() } == [false, true, false, false, false, false, false, false])
+    #expect(elements[6].accessibilityValue() as? String == "5 seconds")
     // On screen where they're drawn: the panel's origin, the bar's place on it, the button's in the bar.
     let layout = ModeBarRenderer.layout(state), barOrigin = bar.surface.frame.origin
     for (e, (_, frame)) in zip(elements, layout.items) {

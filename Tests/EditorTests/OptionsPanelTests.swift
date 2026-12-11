@@ -141,7 +141,9 @@ import SnaplineUI
     // Shottr's four modes, then "…" for pixelate; a short slider; small titles; 28 pt tall.
     #expect(bar.concealMode.items.compactMap(\.title) == ["Blur", "Blur Text", "Erase", "Erase Text", "…"])
     #expect(bar.concealMode.showsTitles && bar.concealMode.titleFont.pointSize == 11 && bar.sizeSlider.intrinsicContentSize.width == 56)
-    #expect(panel.height == 28 && panel.width <= 330, "\(panel)")   // was 591 x 36
+    // Round 17 adds Redact (about 70 pt) at the end: still one row, well short of Shottr's 591.
+    #expect(bar.redact.items.compactMap(\.title) == ["Redact"] && bar.redact.showsTitles)
+    #expect(panel.height == 28 && panel.width <= 410, "\(panel)")   // was 591 x 36
     bar.frame = CGRect(origin: .zero, size: size)
     bar.layout()
     #expect(!bar.clipsControls)

@@ -250,6 +250,30 @@ inlay doc effect d1 fade --size 40 --color dark                        # fade th
 inlay doc effect d1 fade --angle 90 --color background                 # toward the top, into the backdrop
 ```
 
+## Redaction
+
+Before an image leaves the Mac (a chat, an issue, a PR, a doc), hide what shouldn't go with it.
+`doc redact` reads the document's text on device (nothing is sent anywhere) and covers each email,
+phone number, card number (Luhn-checked), API key or token, IP address, IBAN, street address and
+link with its own conceal, as one undo step. Names are opt-in (`--kinds name` or `all`): the
+tagger flags ordinary capitalised words too.
+
+```sh
+inlay doc redact d1 --dry-run                               # what it would hide, nothing changes
+inlay doc redact d1                                         # hide it all (Settings ▸ Privacy's kinds and style)
+inlay doc redact d1 --kinds email,key,card --style pixelate # only these, pixelated
+inlay doc preview d1 --out ./check.png                      # look before you share
+```
+
+- Each finding comes back as `{kind, text_preview, rect, annotation, already_hidden}`. Previews are
+  masked (`sk-…9f2a`, `j…@example.com`, `••4242`): results never carry a whole secret, so don't try
+  to recover one from the image.
+- `--style` is `blur`, `pixelate` or `solid` (filled with the colour around it). The conceals are
+  ordinary blur annotations: `doc update`, `doc delete` and `doc undo` work on them.
+- Running it again adds nothing for text already hidden (`already_hidden: true`).
+- OCR can miss text (tiny, low-contrast or rotated): check the preview, and cover anything left
+  with a blur of your own, e.g. `inlay doc add d1 blur --rect 40,120,300,32`.
+
 ## Errors
 
 Read `error.code` and `error.hint` (often the next command to run).
@@ -274,3 +298,169 @@ Exits 3, 4, 5 and 8 need the user: ask instead of retrying.
 `inlay describe` prints the full machine-readable reference (no app needed); `inlay describe doc add`
 shows one command with every flag, type, default and example; `inlay <noun> --help` is the readable
 form.
+
+## MCP
+
+`inlay mcp` serves the same commands to MCP clients (stdio, JSON-RPC). Each app command is a tool
+named by its words with underscores (`capture_window`, `doc_add`, `doc_preview`), with arguments
+named as on the wire (`window_id`, `max_side`) and points and rects as JSON arrays (`[x,y]`,
+`[x,y,w,h]`). Paths must be absolute. `doc_preview` returns the image itself, so you can look at it;
+so do captures and `doc_export` with `base64: true`. Only `app_launch` starts the app. Not offered
+over MCP: `app quit`, `history clear`, and the CLI's own `describe`, `batch`, `install` and
+`uninstall`. Errors come back as tool errors with the same `code`, `message` and `hint`.
+
+## Recording
+
+`inlay record start` records the screen to an MP4 and answers at once with an id; `inlay record
+stop` ends it and writes the file. Quiet like captures: nothing shows on screen unless `--show`,
+but the menu-bar icon shows the user that the screen is being recorded. Inlay's own windows are
+never in the video.
+
+```sh
+inlay record start                                   # the display with the pointer
+inlay record start --rect 100,120,1280,720 --clicks  # an area; a ring at each click
+inlay record start --window-id 4242 --keys           # one window; shortcuts shown (needs Accessibility)
+inlay record stop --out ./demo.mp4 --gif --gif-width 480   # → {path, duration, bytes, gif: {path, …}}
+inlay record status                                  # what's running, and ended recordings waiting
+inlay record cancel                                  # stop without keeping anything
+```
+
+- A recording stops by itself after `--max-seconds` (120 by default, at most 3600); `record stop`
+  still collects it (`stopped_by: max-seconds`), as it does one the user stopped from the menu bar.
+- `--audio system|mic|both` adds sound (the microphone asks the user once). What a recording
+  couldn't have (keystrokes without Accessibility, the microphone without access) is left out and
+  listed in `warnings`; nothing fails.
+- `--keys` shows shortcuts only (⌘C, ⇧⌘4, Return), never typed text.
+- One recording at a time. The user's own recordings can't be stopped or cancelled from here:
+  `busy` or `invalid_state` means ask the user.
+
+## Pins
+
+`inlay doc pin` floats a document's image over everything; pins are numbered `p1`, `p2`, … As a
+design overlay a pin can be see-through and click-through, so a mockup lies over the real app and
+the app under it still takes the clicks.
+
+```sh
+inlay doc pin d1 --opacity 0.5 --click-through   # → {pinned, pin: "p1"}
+inlay pin list                                   # → {pins: [{id, frame, opacity, click_through, locked, difference, zoom}]}
+inlay pin set p1 --x 120 --y 80 --locked         # top-left in global points (y down), then fixed there
+inlay pin set p1 --opacity 0.3 --no-click-through
+inlay pin set p1 --difference                    # what lines up goes black (needs Screen Recording)
+inlay pin close p1                               # or: inlay pin close all
+```
+
+- Booleans are flags: `--click-through` / `--no-click-through`, `--locked` / `--no-locked`.
+- Quiet: no pill or toast for your changes. Close the pins you made when you're done with them.
+- The user gets a click-through pin back with ⌥⌘P, by holding ⌘ over it, or from the menu bar's
+  Pins section. Over a pin, 1 to 0 and ⌥-scroll set its opacity and the arrow keys nudge it.
+- New pins start from Settings: `settings set pin-opacity 60`, `settings set pin-click-through true`.
+
+## Before and after
+
+Check your own UI change: capture the area, change the code, then `capture after` takes the same
+area (or the same window, framed the same way) again, quietly, and says what changed as boxes.
+
+```sh
+inlay capture area --rect 0,0,1280,800 --no-file             # → d1 (the before)
+# … change the code, reload the page or rebuild …
+inlay capture after --mode difference                        # → doc d2, diff {changed_percent, regions, identical}, compare_doc d3
+inlay doc preview d3 --out ./diff.png                        # look: unchanged areas grey, changes outlined in blue
+inlay capture after --of d1 --compare-out ./pr.png --mode side --labels   # again against the first; a side-by-side for the PR
+```
+
+- Read `diff.identical` first (no regions and the same size), then `changed_percent` and
+  `regions` (`{x, y, w, h, pixels}` in canvas pixels from the top-left, top to bottom). A change you
+  expected should show up as a region where you expected it; a region you didn't expect is a
+  regression to look at. Divide by the capture's `scale` for points.
+- Without `--of`, the before is the latest capture taken this run (so repeated `capture after`
+  calls step forward one change at a time); `--of d1` (or a kept capture id) always compares
+  against that one. Captures of an area, the full screen, the previous area or a window can be
+  taken again; scrolling captures and opened files can't.
+- `--threshold` (0–255, default 24) is how far a channel must move to count; it ignores
+  antialiasing and colour noise. `--min-area` (default 8 pixels) drops specks; `--merge` (default
+  8 pixels) joins nearby changes, so a changed line of text is one box.
+- `inlay diff` compares any two images: documents (`d1`, `last`), kept captures (`latest`,
+  `latest~1`, an id) or files (`--file a.png --file b.png`, or one of each). Same flags, plus:
+
+```sh
+inlay diff d1 d2                                             # just the numbers
+inlay diff --file before.png --file after.png --mode slider --position 0.4 --out ./slider.png --gif ./sweep.gif
+inlay diff latest~1 latest --open                            # the Compare window, for the human
+```
+
+- `--mode`: `side` or `stacked` (each image at its own size, captioned with `--labels`), `slider`
+  (a still with the divider at `--position`), `difference`, `onion` (`--opacity`). Any mode makes
+  a new hidden document (`compare_doc`), so `doc backdrop`, `doc add` and `doc export` work on it.
+- Different sizes: `size_mismatch` is true and the canvas grows to fit both (`--align top-left`,
+  the default, or `center`); new or removed parts count as changed. `--align scale` stretches the
+  after image to the before's size instead.
+
+## Guides
+
+A guide is a how-to made of captures: a title, then numbered steps, each a screenshot (annotated
+if you like) and a caption. Write one for an app by capturing each step, adding it, then exporting:
+
+```sh
+inlay guide start --title "Turn on dark mode"                # one guide is on at a time
+inlay capture window --app "System Settings"                 # -> d1
+inlay doc add d1 --type rect --rect 40,120,220,36            # optional: mark what to click
+inlay guide add --doc d1 --caption "Open Appearance in the sidebar."
+inlay capture window --app "System Settings"                 # -> d2
+inlay guide add --caption "Click Dark."                      # no --doc: the newest capture document
+inlay guide caption 1 "Open System Settings and click Appearance."
+inlay guide list                                             # the steps, numbered from 1
+inlay guide export --format image --out ./dark-mode.png      # one tall image
+inlay guide export --format markdown --out ./dark-mode       # a folder: guide.md + images/step-01.png …
+inlay guide export --format pdf --pdf-layout flow --out ./dark-mode.pdf
+inlay guide end                                              # stop; the guide is kept
+```
+
+- `guide add` takes a document as `doc export` gives it (annotations, crop and backdrop in), an
+  image `--file`, or, with neither, the newest document a capture made. Steps keep each capture's
+  sharpness: exports draw every step at its size in points.
+- While a guide is on, captures the human takes (hot keys, the menu bar) become steps by
+  themselves; your CLI captures don't, so you decide what goes in. The human sees the same guide
+  in its window (menu bar ▸ Show Guide), where they can reorder steps, edit captions and annotate.
+- The tall image puts every screenshot on a card of one width (small ones at their own size, not
+  blown up); `--background sonoma` (a preset, `builtin:NAME`, `#RRGGBB` or two of them) sets the
+  guide on a backdrop. PDFs: `pages` (default) puts each step on its own page, `flow` runs them on.
+- Guides are kept until deleted (Application Support/…/Guides). `--guide g-…` (from `guide list`)
+  picks a kept one for `list`, `caption` and `export`; otherwise they use the guide that's on, or
+  the most recent.
+
+## Store images
+
+`inlay store-image` makes App Store and social images at their exact pixel size: the screenshot on a
+device (or a plain framed card), a headline and subline above or below it, on a background. No
+alpha channel, as the stores require.
+
+```sh
+inlay store-image --file home.png --preset appstore-6.9 \
+  --caption "Plan your week in minutes" --subcaption "Every task in one calm timeline" --out ./store/
+inlay store-image --doc d1 --preset x --device laptop --background sonoma --caption "Screenshots, finished" --out ./x.png
+inlay store-image --file a.png,b.png,c.png --preset appstore-6.5 --brand --caption "Your week, sorted" --out ./shots/
+```
+
+- Presets: `appstore-6.9` 1320×2868, `appstore-6.5` 1284×2778, `ipad-13` 2064×2752, `mac`
+  2880×1800, `x` 1600×900, `linkedin` 1200×627, `producthunt` 1270×760, `og` 1200×630, or `WxH`.
+- `--device auto` picks from the screenshot's shape (tall: phone, 3:4: tablet, wide: laptop);
+  `none` shows it as a card with rounded corners and a soft shadow. `--finish dark` for a black device.
+- The words: `--caption-position top|bottom`, `--align`, `--weight`, `--caption-size` (pixels;
+  default about 7% of the short side), `--caption-color` (`auto` picks white or near-black for the
+  background), `--font "Avenir Next"`. A long headline steps down in size to stay within three lines.
+- Backgrounds are the `mockup` ones: presets, `builtin:NAME`, `#RRGGBB`, two colours,
+  `--background-image`, `--unsplash` (show its attribution), `--background-finish`.
+- Several inputs make a batch with one look: into a folder (`--out DIR/`) they're named
+  `store-01-PRESET.png`, `store-02-…`; to a file they get `-1`, `-2`. Existing files need `--force`.
+- The reply's `images[].headline` and `device_frame` are pixel rects, to check nothing collides.
+
+The brand kit (kept in Settings) gives `--brand` its colours (the first two as the background
+gradient), font, weight, caption colour and placement (flags still win), a logo in a corner and a
+watermark:
+
+```sh
+inlay brand set --colors "#0B1B3F,#3A5BD9" --font "Avenir Next" --weight heavy --align left
+inlay brand set --logo ~/Desktop/logo.png --logo-corner top-left --watermark example.com --watermark-opacity 0.4
+inlay brand get
+inlay brand set --reset
+```

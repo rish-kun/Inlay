@@ -7,7 +7,7 @@ import Testing
 @testable import InlayProtocol
 
 /// Answers each request line with `reply(line)`; nil never answers (until the client hangs up).
-private final class FakeApp: @unchecked Sendable {
+final class FakeApp: @unchecked Sendable {
     let path: String
     private let fd: Int32
     private let lock = NSLock()
@@ -72,7 +72,7 @@ private final class FakeApp: @unchecked Sendable {
 }
 
 /// `…/debug/InlayCLI`, next to this test bundle.
-private func cliPath() throws -> String {
+func cliPath() throws -> String {
     for i in 0..<_dyld_image_count() {
         let name = String(cString: _dyld_get_image_name(i))
         if let r = name.range(of: ".xctest/") {
