@@ -29,7 +29,14 @@ public final class CaptureCoordinator {
     /// a newer one, or after the history was cleared, does nothing.
     private var historyGeneration = 0
     /// The store, while the setting to keep captures is on.
-    private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : nil }
+    /// With history off, just the newest capture is kept (one entry), so opening the app again can bring it back.
+    var lastCapture: CaptureHistory?
+    /// Where captures are kept: the history, or with it off, the last-capture store.
+    private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : lastCapture }
+    /// The store each capture id was kept in: turning history on or off doesn't move what's open,
+    /// so an editor or card keeps writing to (and removing from) its own store.
+    private var historyStores: [String: CaptureHistory] = [:]
+    private func store(for id: String) -> CaptureHistory? { historyStores[id] ?? keptHistory }
     /// A capture is under way. When it ends, cards hidden for it come back (unless it left a new card, which did that).
     var busy = false { didSet { if !busy { ThumbnailPanel.restoreAfterCapture() } } }
     /// For Esc/Return while a scrolling capture runs.
@@ -355,7 +362,9 @@ public final class CaptureCoordinator {
         let png = SharedPNG(image)
         let redaction = outputRedaction(image, scale: scale)
         // Only queues the write: encoding runs on the history's own background queue.
-        let historyID = keptHistory?.add(image, scale: scale, png: png, source: source)
+        let store = keptHistory
+        let historyID = store?.add(image, scale: scale, png: png, source: source)
+        if let historyID { historyStores[historyID] = store }
         // While a guide is on, the capture is also its next step (PublishSupport.swift).
         addToGuide(image, scale: scale)
         if let area { CaptureAreas.of(self).record(area, doc: nil, history: historyID) }
@@ -471,7 +480,7 @@ public final class CaptureCoordinator {
             pin: { [weak self] in self?.pin(image, scale: scale) },
             dragOut: { usedFlag.on = true },
             close: { [weak self] in
-                if !usedFlag.on, let historyID { self?.history?.remove(historyID) }
+                if !usedFlag.on, let historyID { self?.store(for: historyID)?.remove(historyID) }
             })
     }
 
@@ -529,7 +538,7 @@ public final class CaptureCoordinator {
 
     /// Writes what `editor` shows back into entry `id`.
     private func keep(_ editor: EditorWindowController, as id: String) {
-        guard let history = keptHistory else { return }
+        guard let history = store(for: id) else { return }
         let state = editor.historyState()
         history.save(id: id, document: state.document, images: state.images, base: editor.baseImageChanged ? editor.baseImage : nil,
                      frame: editor.window?.frame, source: editor.sourceApp)
@@ -542,8 +551,8 @@ public final class CaptureCoordinator {
         guard let history = keptHistory else { Toast.show(history == nil ? "No previous capture" : "Capture history is off in Settings"); return }
         let generation = nextHistoryGeneration()
         history.load(.newest) { [weak self] entry in
-            guard let self, historyLoadIsCurrent(generation) else { return }
-            open(entry, empty: "No previous capture")
+            guard let self, historyLoadIsCurrent(generation, from: history) else { return }
+            open(entry, from: history, empty: "No previous capture")
         }
     }
 
@@ -553,9 +562,9 @@ public final class CaptureCoordinator {
         guard let history = keptHistory else { otherwise(); return }
         let generation = nextHistoryGeneration()
         history.load(.newest) { [weak self] entry in
-            guard let self, historyLoadIsCurrent(generation) else { return }
+            guard let self, historyLoadIsCurrent(generation, from: history) else { return }
             guard let entry else { otherwise(); return }
-            open(entry, empty: "No previous capture")
+            open(entry, from: history, empty: "No previous capture")
         }
     }
 
@@ -565,8 +574,8 @@ public final class CaptureCoordinator {
     }
 
     /// A load still wanted: no newer load or Clear since it was asked for, and the setting still on.
-    private func historyLoadIsCurrent(_ generation: Int) -> Bool {
-        generation == historyGeneration && keptHistory != nil
+    private func historyLoadIsCurrent(_ generation: Int, from store: CaptureHistory) -> Bool {
+        generation == historyGeneration && keptHistory === store
     }
 
     /// ⌘[ / ⌘] in an editor: the capture before or after the one it shows, in its place. An editor
@@ -580,10 +589,10 @@ public final class CaptureCoordinator {
         let generation = nextHistoryGeneration()
         history.load(.neighbour(of: current, older: older)) { [weak self, weak editor] entry in
             // Nothing if the editor stepped from has closed, or shows another capture by now.
-            guard let self, historyLoadIsCurrent(generation), let editor, editors[key] === editor, historyIDs[key] == current else { return }
+            guard let self, historyLoadIsCurrent(generation, from: history), let editor, editors[key] === editor, historyIDs[key] == current else { return }
             // An entry already open elsewhere comes forward; this editor stays.
             if let entry, current != nil, !historyIDs.values.contains(entry.id) { editor.close() }   // keeps its document first
-            open(entry, empty: empty)
+            open(entry, from: history, empty: empty)
         }
     }
 
@@ -591,8 +600,9 @@ public final class CaptureCoordinator {
     var openEditors: [(editor: EditorWindowController, historyID: String?)] { editors.map { ($0.value, historyIDs[$0.key]) } }
 
     /// Opens `entry` in an editor, or brings forward the editor already showing it.
-    private func open(_ entry: CaptureHistory.Entry?, empty: String) {
+    private func open(_ entry: CaptureHistory.Entry?, from store: CaptureHistory, empty: String) {
         guard let entry else { Toast.show(empty); return }
+        historyStores[entry.id] = store
         if let key = historyIDs.first(where: { $0.value == entry.id })?.key, let open = editors[key] {
             presentEditor(open, nil, true)
             return
@@ -605,7 +615,9 @@ public final class CaptureCoordinator {
     /// kept capture goes; editors open on them keep nothing back when they close.
     public func clearCaptureHistory() {
         history?.removeAll()
+        lastCapture?.removeAll()
         historyIDs = [:]
+        historyStores = [:]
         historyGeneration += 1
     }
 
@@ -614,11 +626,15 @@ public final class CaptureCoordinator {
     /// quitting skips the writes queued ahead of it, so its deletion fits in that wait; if it
     /// doesn't, its marker has the next launch finish it.
     public func keepOpenEditorsForQuit() {
-        guard let history else { return }
         if keptHistory != nil {
             for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
         }
-        history.drain(timeout: 1)
+        // Both stores share the second: a quit never waits longer.
+        let clock = ContinuousClock(), end = clock.now + .seconds(1)
+        for store in [history, lastCapture].compactMap({ $0 }) {
+            let left = clock.now.duration(to: end)
+            _ = store.drain(timeout: max(0, Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18))
+        }
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.

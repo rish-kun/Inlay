@@ -53,6 +53,9 @@ final class CaptureHistory: Sendable {
     /// Left beside the folder by `removeAll` until its deletion is done.
     var clearMarker: URL { directory.deletingLastPathComponent().appending(path: ".\(directory.lastPathComponent)-clearing") }
 
+    /// `~/Library/Caches/<bundle id>/LastCapture`: the one capture kept while history is off.
+    static var lastCaptureDirectory: URL { standardDirectory.deletingLastPathComponent().appending(path: "LastCapture") }
+
     /// `~/Library/Caches/<bundle id>/History`.
     static var standardDirectory: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

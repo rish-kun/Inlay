@@ -48,15 +48,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Self-test builds capture the real screen: they never keep captures.
         let history = CaptureHistory(directory: CaptureHistory.standardDirectory)
         coordinator?.history = history
+        // With history off, the newest capture alone is kept, so opening Inlay again brings it back.
+        let lastCapture = CaptureHistory(directory: CaptureHistory.lastCaptureDirectory, limit: 1)
+        coordinator?.lastCapture = lastCapture
         // Per-app styles: self-test builds leave them off too, so they never learn from (or change) the user's.
         let styles = AppStyles(file: AppStyles.standardFile)
         coordinator?.styles = styles
         SettingsWindowController.appStyles = styles
         // Background photos a style or a kept capture still uses are never pruned.
         BackgroundStore.references.register("styles", styles.photoSource)
-        BackgroundStore.references.register("history") { [history] in history.photoIDs() }
-        // Expired captures go at launch; with the setting off, any left from before go too.
-        if settings.keepCaptureHistory { history.prune() } else { history.removeAll() }
+        BackgroundStore.references.register("history") { [history, lastCapture] in history.photoIDs().union(lastCapture.photoIDs()) }
+        // Expired captures go at launch; with the setting off, the history left from before goes too
+        // (the last capture stays), and with it on, the last-capture store isn't used.
+        if settings.keepCaptureHistory {
+            history.prune()
+            lastCapture.removeAll()
+        } else {
+            history.removeAll()
+            lastCapture.prune()
+        }
         #endif
         SettingsWindowController.clearCaptureHistory = { [weak self] in self?.coordinator?.clearCaptureHistory() }
         ThumbnailPanel.prepare()

@@ -19,7 +19,7 @@ final class AdvancedSettingsPane: NSView {
     let accessibilityStatus = SLLabel("", style: .body)
     let openAccessibility = SLButton(title: "Allow in Settings…")
     let keepHistory = SLCheckbox(title: "Keep recent captures")
-    let historyNote = SLLabel("The last 5 captures, kept unredacted in Caches for up to 7 days.", style: .small)
+    let historyNote = SLLabel("The last 5 captures, kept unredacted in Caches for up to 7 days. When it's off, only the last capture is kept, so opening Inlay brings it back.", style: .small)
     let clearHistory = SLButton(title: "Clear Capture History…")
     /// What uses the network: only Unsplash backgrounds, and only when asked for.
     let networkNote = SLLabel("Inlay goes online only to browse and download Unsplash backgrounds, when you open that tab in a backdrop's backgrounds or an agent asks for one.",
@@ -88,7 +88,8 @@ final class AdvancedSettingsPane: NSView {
         ocrLanguage.select(settings.ocrLanguage.flatMap { Self.languages.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, fromUser: false)
         removeLineBreaks.isOn = settings.ocrRemoveLineBreaks
         keepHistory.isOn = settings.keepCaptureHistory
-        clearHistory.isEnabled = settings.keepCaptureHistory
+        // Off, it clears the one capture still kept.
+        clearHistory.isEnabled = true
         refreshAccessibility()
         refreshCommandLine()
     }
@@ -102,9 +103,8 @@ final class AdvancedSettingsPane: NSView {
         ocrLanguage.onChange = { s.ocrLanguage = $0 == 0 ? nil : Self.languages[$0 - 1] }
         removeLineBreaks.onChange = { s.ocrRemoveLineBreaks = $0 }
         // Turning it off forgets what's kept.
-        keepHistory.onChange = { [clearCaptureHistory, clearHistory] on in
+        keepHistory.onChange = { [clearCaptureHistory] on in
             s.keepCaptureHistory = on
-            clearHistory.isEnabled = on
             if !on { clearCaptureHistory() }
         }
         clearHistory.onPress = { [weak self, clearCaptureHistory] in
