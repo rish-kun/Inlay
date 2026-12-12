@@ -312,7 +312,7 @@ extension EditorWindowController {
             NSApp.activate()
             return
         }
-        if firstTime { show(); return }
+        if firstTime, !hasBeenShown { show(); return }
         countOpen()
         NSApp.setActivationPolicy(.regular)
         showWindow(nil)

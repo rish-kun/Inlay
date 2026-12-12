@@ -118,6 +118,12 @@ extension AppDelegate {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }
+            // `make uxshots ONLY=text`: just text being typed in each style (UXSnapshots+Text.swift).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "text" }) ?? false {
+                await snapTextTyping(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             // `make uxshots ONLY=redact`: just Redact Sensitive Info's (the review, the toast, Settings ▸ Privacy).
             if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "redact" }) ?? false {
                 await snapRedaction(on: screen, note: note, write: write)

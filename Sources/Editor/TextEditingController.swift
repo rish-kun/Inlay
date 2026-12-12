@@ -8,13 +8,17 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
     let textView = AnnotationTextView()
     let existing: Annotation?
     private let origin: CGPoint
-    private let style: AnnotationStyle
+    /// The text's style; the options panel can change it while it's typed (`restyle`).
+    private(set) var style: AnnotationStyle
     private weak var canvas: CanvasView?
     private var topLeft: CGPoint = .zero
     var onFinish: ((EditOp?) -> Void)?
     /// The text as it is being typed, as an annotation and as the entry box covers it (image
     /// pixels, caret included): the canvas grows to take both in.
     var onChange: ((Annotation, CGRect) -> Void)?
+    /// The text as it will look, drawn by the canvas under the entry while a background or outline
+    /// style is typed (the entry's own glyphs are clear then: it shows the caret and selection); nil to hide it.
+    var onPreview: ((Annotation?) -> Void)?
     private var finished = false
     /// The live annotation's id: the edited one's, so it stands in for it.
     private let liveID: UUID
@@ -28,9 +32,7 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
         liveID = existing?.id ?? UUID()
         super.init()
         let font = NSFont.systemFont(ofSize: self.style.fontSize)
-        textView.font = font
-        textView.textColor = NSColor(cgColor: self.style.color.cgColor)
-        textView.insertionPointColor = NSColor(cgColor: self.style.color.cgColor) ?? .labelColor
+        applyStyle()
         textView.drawsBackground = false
         textView.isRichText = false
         textView.allowsUndo = true
@@ -57,6 +59,23 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
         canvas.window?.makeFirstResponder(textView)
     }
 
+    private func applyStyle() {
+        textView.font = NSFont.systemFont(ofSize: style.fontSize)
+        let color = NSColor(cgColor: style.color.cgColor) ?? .labelColor
+        let ink: NSColor = style.color.prefersDarkText ? .black : .white
+        textView.textColor = style.text == .plain ? color : .clear
+        textView.insertionPointColor = style.text == .background ? ink : color
+    }
+
+    /// The options changed while the text is typed: it takes them at once.
+    func restyle(_ s: AnnotationStyle) {
+        guard s != style, !finished else { return }
+        style = s
+        applyStyle()
+        textView.sizeToFit()
+        refit()
+    }
+
     func textDidChange(_ notification: Notification) {
         textView.sizeToFit()
         refit()
@@ -72,6 +91,8 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
             onChange?(Annotation(id: liveID, shape: .text(origin: origin, string: string), style: style), box)
             topLeft = canvas.viewPoint(fromImage: origin)
         }
+        let shown = style.text != .plain && !textView.string.isEmpty
+        onPreview?(shown ? Annotation(id: liveID, shape: .text(origin: origin, string: textView.string), style: style) : nil)
         keepTopLeft()
     }
 
@@ -86,18 +107,22 @@ final class TextEditingController: NSObject, NSTextViewDelegate {
     func finish() {
         guard !finished else { return }
         finished = true
-        let text = textView.string
+        // Only spaces and new lines is no text: nothing to see, but it could still be clicked.
+        let typed = textView.string
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : typed
         textView.removeFromSuperview()
+        onPreview?(nil)
         if let existing { canvas?.layer(for: existing.id)?.container.isHidden = false }
         let op: EditOp?
         if let existing {
             if text.isEmpty {
                 op = .remove(existing)
-            } else if case .text(_, let old) = existing.shape, old == text {
+            } else if case .text(_, let old) = existing.shape, old == text, existing.style == style {
                 op = nil
             } else {
                 var updated = existing
                 updated.shape = .text(origin: origin, string: text)
+                updated.style = style
                 op = .update(old: existing, new: updated)
             }
         } else {

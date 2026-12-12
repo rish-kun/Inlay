@@ -63,6 +63,7 @@ extension EditorWindowController {
             setRulerUnits(points: !rulerInPoints)
             return true
         case 53:
+            cancelGesture()
             if pendingCrop != nil { setPendingCrop(nil); return true }
             if selectedID != nil { select(nil); return true }
             // Shottr: Esc copies (if enabled) and closes. Redacting first (Settings ▸ Privacy) takes

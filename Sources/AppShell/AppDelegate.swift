@@ -28,6 +28,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         MainMenu.install()
+        #if !SNAPLINE_SELFTEST
+        // The editor's tool options are remembered across editors and launches (self-test runs start from the defaults).
+        ToolStyleMemory.shared = ToolStyleMemory(store: .standard)
+        #endif
         let overlay = OverlayController(capture: capture)
         self.overlay = overlay
         coordinator = CaptureCoordinator(settings: settings, capture: capture, overlay: overlay)
@@ -114,9 +118,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         PasteboardWriter.shared.fulfillForQuit()
     }
 
-    /// Reopening the app (e.g. from Finder) with the menu-bar icon hidden opens Settings.
+    /// Opening the app again (from Spotlight, Finder or the Dock) with no window showing brings
+    /// back the last capture in an editor, as last edited; with no capture kept, it opens Settings.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showSettings(nil) }
+        guard !flag else { return true }
+        guard let coordinator else { showSettings(nil); return true }
+        coordinator.reopenLastCapture { [weak self] in self?.showSettings(nil) }
         return true
     }
 

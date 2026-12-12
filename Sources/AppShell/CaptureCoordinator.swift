@@ -57,6 +57,8 @@ public final class CaptureCoordinator {
     /// tests keep them off screen so they never take the keyboard from other tests.
     var presentEditor: @MainActor (_ editor: EditorWindowController, _ frame: CGRect?, _ alreadyOpen: Bool) -> Void = { editor, frame, open in
         guard open else { editor.show(restoringFrame: frame); return }
+        // One kept off screen (a command-line editor) is shown properly: sized and placed if never shown, counted as open.
+        guard editor.window?.isVisible == true else { editor.scriptShow(firstTime: true); return }
         editor.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -541,6 +543,18 @@ public final class CaptureCoordinator {
         let generation = nextHistoryGeneration()
         history.load(.newest) { [weak self] entry in
             guard let self, historyLoadIsCurrent(generation) else { return }
+            open(entry, empty: "No previous capture")
+        }
+    }
+
+    /// Opening the app again: the newest capture in an editor (or its editor brought forward);
+    /// `otherwise` runs when none is kept (history off, cleared or expired).
+    public func reopenLastCapture(otherwise: @escaping @MainActor () -> Void) {
+        guard let history = keptHistory else { otherwise(); return }
+        let generation = nextHistoryGeneration()
+        history.load(.newest) { [weak self] entry in
+            guard let self, historyLoadIsCurrent(generation) else { return }
+            guard let entry else { otherwise(); return }
             open(entry, empty: "No previous capture")
         }
     }

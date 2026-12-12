@@ -90,18 +90,35 @@ public struct EditorPreferences: Sendable {
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
     public internal(set) var editorDocument: EditorDocument
     public var currentTool: Tool = .crop { didSet { toolChanged() } }
-    /// The style for new annotations; changing it restyles the selected annotation.
-    public var currentStyle: AnnotationStyle = .default { didSet { restyleSelection() } }
+    /// The options shown: the current tool's (`style(for:)`), or the selected annotation's. Changing
+    /// it restyles the selection and becomes the user's choice for that kind of annotation.
+    public var currentStyle: AnnotationStyle = ToolStyleMemory.shared?.choices.style ?? .default { didSet { styleChosen() } }
     public var onClose: (() -> Void)?
     /// The app the capture came from (per-app styles: `EditorWindowController+Style`); nil for a file or the clipboard.
     public var sourceApp: SourceApp?
     /// The document left the editor as a finished picture (copied, saved, pinned, dragged out):
     /// the app shell learns its style from it.
     public var onFinish: (() -> Void)?
+    /// `show` has sized and placed the window once.
+    public private(set) var hasBeenShown = false
     /// The window has closed (`windowWillClose` ran).
     private(set) var hasClosed = false
     /// The highlighter keeps its own colour, from its own palette.
-    public var highlighterColor = RGBAColor.highlighterPalette[0]
+    public var highlighterColor: RGBAColor {
+        get { chosen.highlighterColor }
+        set { chosen.highlighterColor = newValue }
+    }
+    /// Where the options the user chose are kept for every editor (`ToolStyleMemory`); without one,
+    /// this editor keeps its own.
+    var styleMemory = ToolStyleMemory.shared
+    private var localChoices = ToolStyleMemory.Choices()
+    private var chosen: ToolStyleMemory.Choices {
+        get { styleMemory?.choices ?? localChoices }
+        set {
+            localChoices = newValue
+            styleMemory?.choices = newValue
+        }
+    }
 
     public private(set) var baseImage: CGImage
     /// Rotate or Rasterize replaced the image the editor opened with.
@@ -192,6 +209,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var suppressRestyle = false
     /// Whether a crop was pending when the current click began (a click then just clears it).
     private var hadPendingCrop = false
+    /// A Text-tool press on a text annotation: dragged, it moves; released where it was pressed, it's edited.
+    private var textToEditOnClick: Annotation?
+    /// A single click that landed on text, and the annotations there were before it: a double-click
+    /// there edits the text, taking back what the first click placed over it.
+    private var firstClickOnText: (text: UUID, before: Set<UUID>)?
+    /// Text committed by a click or Esc stays selected (drag it, resize it, delete it); a tool change doesn't select it.
+    private var selectsFinishedText = true
     /// Edges snap within 6 pt.
     private var snapRadius: Int { Int((6 * scale).rounded()) }
 
@@ -356,9 +380,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Shottr shows the options only for drawing tools or while a shape is selected; the
     /// Backdrop tool shows its own while there is a backdrop.
     private func updateOptionsBarVisibility() {
-        let backdropMode = currentTool == .backdrop && editorDocument.backdrop != nil
-        let effectsMode = currentTool == .effects
-        let show = !backdropMode && !effectsMode && (currentTool.showsOptions || selectedID != nil)
+        // Text being edited shows its options even under Backdrop or Effects.
+        let backdropMode = textEditor == nil && currentTool == .backdrop && editorDocument.backdrop != nil
+        let effectsMode = textEditor == nil && currentTool == .effects
+        // A selection shows its options, if it has any (a pasted image has none); so does text being edited.
+        let selectionHasOptions = selected.map { Tool(drawing: $0.shape) != .crop } ?? false
+        let show = !backdropMode && !effectsMode && (currentTool.showsOptions || selectionHasOptions || textEditor != nil)
         let content: OptionsPanelContent? = backdropMode ? backdropBar : effectsMode ? effectsBar : show ? optionsBar : nil
         if let content {
             optionsPanel.syncFolded(Self.optionsPanelCollapsed)
@@ -476,6 +503,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// its window last had, used while it still lies on a screen.
     public func show(restoringFrame saved: CGRect? = nil) {
         guard let window else { return }
+        hasBeenShown = true
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let chrome = SLTheme.titleBarHeight
@@ -632,6 +660,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         textEditor?.textView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
+    /// Whether text is being typed, for the UX report.
+    public var isTypingTextForSelfTest: Bool { textEditor != nil }
+
     /// The canvas as shown (live while text is typed), for the UX report.
     public var canvasRectForSelfTest: CGRect { canvas.canvasRect }
 
@@ -676,6 +707,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Another editor may have folded or opened the options: this one follows.
     public func windowDidBecomeKey(_ notification: Notification) {
+        // Another editor may have changed the remembered options meanwhile: show (and start from) them.
+        if selectedID == nil, textEditor == nil, currentStyle != toolStyle(currentTool) {
+            suppressRestyle = true
+            currentStyle = toolStyle(currentTool)
+            suppressRestyle = false
+            builtOptionsBar?.configure(tool: currentTool, style: style(for: currentTool))
+        }
         guard let p = builtOptionsPanel, p.folded != Self.optionsPanelCollapsed else { return }
         p.syncFolded(Self.optionsPanelCollapsed)
         placeOptionsPanel()
@@ -740,7 +778,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         updateOptionsBarVisibility()
         refreshPatches()
-        if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { selectedID = nil }
+        if let id = selectedID, !editorDocument.annotations.contains(where: { $0.id == id }) { select(nil) }
         refreshSelection()
         updateInfo()
         refreshRedactionReview()
@@ -787,25 +825,61 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     private func toolChanged() {
+        selectsFinishedText = false
         finishTextEditing()
+        selectsFinishedText = true
         if currentTool == .backdrop, editorDocument.backdrop == nil {
             apply(.backdrop(old: nil, new: preferences.lastBackdrop ?? .default))
             showWholeImage()
         }
         if currentTool != .crop { setPendingCrop(nil) }
         topBar.select(currentTool)
-        builtOptionsBar?.configure(tool: currentTool, style: style(for: currentTool))
+        // A drawing tool starts from its own options, so a selection of another kind is let go
+        // (Select & Crop keeps it, to move or resize).
+        if let a = selected, currentTool == .crop || Tool(drawing: a.shape) == currentTool {
+            select(a)
+        } else {
+            select(nil)
+        }
         builtOptionsBar?.rulerUnits.selectedIndex = rulerInPoints ? 1 : 0
         updateOptionsBarVisibility()
         updateRuler()
         showToolHintOnce()
     }
 
-    /// The style a new annotation from `tool` gets.
+    /// The style a new annotation from `tool` gets: the options last chosen, with the tool's own size
+    /// (an arrow's thickness and a text's size are kept apart) and the highlighter's own colour.
     func style(for tool: Tool) -> AnnotationStyle {
-        var s = currentStyle
+        var s = toolStyle(tool)
         if tool == .highlighter { s.color = highlighterColor }
         return s
+    }
+
+    /// `style(for:)` without the highlighter's colour (the shared options, as `currentStyle` holds them).
+    private func toolStyle(_ tool: Tool) -> AnnotationStyle {
+        let c = chosen
+        var s = c.style
+        s.sizeStep = c.sizes[tool.memoryKey] ?? AnnotationStyle.default.sizeStep
+        return s
+    }
+
+    /// `currentStyle` changed (not by a selection showing its style): it restyles the selection and
+    /// is remembered as the choice for the selection's kind of annotation, or the current tool's.
+    private func styleChosen() {
+        guard !suppressRestyle else { return }
+        let tool = selected.map { Tool(drawing: $0.shape) } ?? (textEditor != nil ? .text : currentTool)
+        var c = chosen
+        if tool == .highlighter {
+            c.highlighterColor = currentStyle.color
+            let shared = c.style.color
+            c.style = currentStyle
+            c.style.color = shared
+        } else {
+            c.style = currentStyle
+        }
+        c.sizes[tool.memoryKey] = currentStyle.sizeStep
+        chosen = c
+        restyleSelection()
     }
 
     /// The options changed: highlights keep their own colour; everything else is the shared style.
@@ -814,6 +888,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             if let a = selected, case .highlight = a.shape { return true }
             return selected == nil && currentTool == .highlighter
         }()
+        // Text being typed takes the options at once (and they're the Text tool's choice, whatever the tool).
+        if let textEditor {
+            textEditor.restyle(s)
+            currentStyle = s
+            return
+        }
         guard editingHighlight else { currentStyle = s; return }
         highlighterColor = s.color
         if let a = selected, a.style != s {
@@ -829,21 +909,57 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         selectedID.flatMap { id in editorDocument.annotations.first { $0.id == id } }
     }
 
+    /// How near a press must be to an annotation to take it: 4 pt on screen, at any zoom.
+    var hitTolerance: CGFloat { 4 * canvas.pixelsPerScreenPoint }
+
+    /// Whether a press with `tool` on `a` (not selected) places or draws a new annotation instead of
+    /// moving `a`. Text and Counter label anything but their own kind; drawing tools draw over
+    /// highlights, blurs and pasted images (they cover areas, so presses often land on one), except
+    /// the tool that made them. Select & Crop always moves.
+    static func drawsOver(_ a: Annotation, with tool: Tool) -> Bool {
+        switch tool {
+        case .crop, .ruler, .backdrop, .effects: return false
+        case .text, .counter: return Tool(drawing: a.shape) != tool
+        default:
+            switch a.shape {
+            case .highlight, .conceal, .image: return Tool(drawing: a.shape) != tool
+            default: return false
+            }
+        }
+    }
+
     private func handleMouse(_ m: CanvasMouse) {
         switch m {
         case .down(let p, let shift, let clicks, let option):
-            if textEditor != nil { finishTextEditing(); return }
+            let typing = textEditor != nil
+            finishTextEditing()
+            textToEditOnClick = nil
+            let under = editorDocument.annotation(at: p, tolerance: hitTolerance)
+            // What the press takes hold of; a tool that places or draws over this kind of annotation takes none.
+            let hit = under.flatMap { $0.id == selectedID || !Self.drawsOver($0, with: currentTool) ? $0 : nil }
+            // Pressing a shape while typing (another text, say) goes on to move it; elsewhere it only ends the typing.
+            if typing, hit == nil { return }
+            // Double-clicking a text annotation (any tool) edits it; whatever the first click placed over
+            // it (a counter, a ruler) goes again. With the Text tool, a press on text drags it like the
+            // Select tool does, and a click without a drag edits it (see `.up`).
+            let textUnder = under.flatMap { a -> Annotation? in if case .text = a.shape { a } else { nil } }
+            let firstClick = firstClickOnText
+            firstClickOnText = clicks == 1 ? textUnder.map { ($0.id, Set(editorDocument.annotations.map(\.id))) } : nil
+            if clicks > 1, let id = textUnder?.id ?? firstClick?.text {
+                if textUnder == nil, let before = firstClick?.before {
+                    while case .add(let a)? = editorDocument.nextUndo, !before.contains(a.id) { editorUndo(nil) }
+                }
+                if let text = editorDocument.annotations.first(where: { $0.id == id }), case .text(let origin, _) = text.shape {
+                    beginText(at: origin, existing: text)
+                    return
+                }
+            }
             if currentTool == .ruler {
                 rulerProbe = p
                 imprintRuler()
                 return
             }
-            let hit = editorDocument.annotation(at: p, tolerance: 4 * scale)
-            // Double-clicking a text annotation (any tool) or clicking one with the Text tool edits it.
-            if let hit, case .text(let origin, _) = hit.shape, clicks > 1 || currentTool == .text {
-                beginText(at: origin, existing: hit)
-                return
-            }
+            if currentTool == .text, let hit, case .text = hit.shape, handle(of: hit, at: p) == nil { textToEditOnClick = hit }
             if currentTool == .text, hit == nil {
                 beginText(at: p, existing: nil)
                 return
@@ -864,8 +980,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 imageAnchor = imageOriginOnScreen()
                 return
             }
+            // A click that lets go of a selection or an area only does that (no new area under it).
+            hadPendingCrop = pendingCrop != nil || selectedID != nil
             select(hit)
-            hadPendingCrop = pendingCrop != nil
             if currentTool == .crop { setPendingCrop(nil) }
             let g = ToolController(tool: currentTool, style: style(for: currentTool), counterNumber: editorDocument.nextCounterNumber, scale: scale)
             g.placementBounds = editorDocument.canvasRect
@@ -914,6 +1031,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 }
             }
             if g.duplicating, case .add(let a)? = op { addAndSelect(a); return }
+            if let text = textToEditOnClick {
+                textToEditOnClick = nil
+                if op == nil, let now = editorDocument.annotations.first(where: { $0.id == text.id }), case .text(let origin, _) = now.shape {
+                    keepingImagePlace { canvas.sync(with: editorDocument) }
+                    beginText(at: origin, existing: now)
+                    return
+                }
+            }
             if snaps, case .add(var a)? = op, let box = a.shape.box, Self.snappingShapes(a.shape) {
                 a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
                 op = .add(a)
@@ -933,13 +1058,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
+    /// Selecting shows the annotation's options (without making them the user's choice); letting go
+    /// shows the current tool's again.
     func select(_ a: Annotation?) {
         selectedID = a?.id
         if let a {
             let tool = Tool(drawing: a.shape)
-            if tool == .highlighter {
-                highlighterColor = a.style.color
-            } else {
+            if tool != .highlighter {
                 suppressRestyle = true
                 currentStyle = a.style
                 // A magnifier's kind lives in its shape: the options show what it is.
@@ -947,6 +1072,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 suppressRestyle = false
             }
             optionsBar.configure(tool: tool, style: tool == .highlighter ? a.style : currentStyle)
+        } else {
+            suppressRestyle = true
+            currentStyle = toolStyle(currentTool)
+            suppressRestyle = false
+            builtOptionsBar?.configure(tool: currentTool, style: style(for: currentTool))
         }
         refreshSelection()
     }
@@ -1103,14 +1233,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func beginText(at origin: CGPoint, existing: Annotation?) {
         finishTextEditing()
         select(nil)
-        let editor = TextEditingController(canvas: canvas, origin: origin, style: currentStyle, existing: existing)
+        let editor = TextEditingController(canvas: canvas, origin: origin, style: style(for: .text), existing: existing)
         editor.onFinish = { [weak self] op in
             guard let self else { return }
             textEditor = nil
             if let op { apply(op) } else { keepingImagePlace { canvas.sync(with: editorDocument) } }
+            // The text stays selected (a tool change lets it go); the options show what's selected, or the tool's.
+            let finished: Annotation? = switch op {
+            case .add(let a)?, .update(_, let a)?: a
+            case nil: existing
+            default: nil
+            }
+            select(selectsFinishedText ? finished : nil)
             imageAnchor = nil
             window?.makeFirstResponder(canvas)
         }
+        editor.onPreview = { [weak self] live in self?.canvas.setPreview(live) }
         // Typed past the image, the canvas grows to the text as it's typed, so it shows.
         editor.onChange = { [weak self] live, box in
             guard let self else { return }
@@ -1119,6 +1257,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         textEditor = editor
         imageAnchor = imageOriginOnScreen()
         editor.refit()
+        // The options show the text's own, and changing them restyles it as it's typed.
+        suppressRestyle = true
+        currentStyle = editor.style
+        suppressRestyle = false
+        optionsBar.configure(tool: .text, style: editor.style)
+        updateOptionsBarVisibility()
     }
 
     func finishTextEditing() {
@@ -1130,12 +1274,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     private func hover(_ p: CGPoint) {
         if let sel = selected, handle(of: sel, at: p) == nil,
-           AnnotationGeometry.hitTest(sel, p, tolerance: 4 * scale, scale: scale) {
+           AnnotationGeometry.hitTest(sel, p, tolerance: hitTolerance, scale: scale) {
             canvas.hoverCursor = .openHand
         } else if let sel = selected, calloutDetail(of: sel, at: p) != nil {
             canvas.hoverCursor = .openHand
         } else if currentTool == .crop, let r = pendingCrop, case let edges = cropEdges(of: r, at: p), !edges.isEmpty {
             canvas.hoverCursor = edges.cursor
+        } else if currentTool == .text, textEditor == nil, let a = editorDocument.annotation(at: p, tolerance: hitTolerance),
+                  !Self.drawsOver(a, with: .text) {
+            // The Text tool drags text (and a click on it edits it).
+            canvas.hoverCursor = .openHand
         } else {
             canvas.hoverCursor = nil
         }
@@ -1162,6 +1310,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Delete removes the selected annotation; in Select & Crop with an area selected, it erases
     /// that area into its surroundings (Shottr's object removal), as an undoable Erase.
     @objc func delete(_ sender: Any?) {
+        cancelGesture()
         if let a = selected { apply(.remove(a)); return }
         guard currentTool == .crop, let r = pendingCrop else { return }
         var s = style(for: .blur)
@@ -1256,6 +1405,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if case .rotate(let clockwise)? = editorDocument.nextUndo, !turnPixels(clockwise: !clockwise) { return }
         let op = editorDocument.undo()
         documentChanged(refit: op?.isRotate != true)
+        reshowSelectionOptions()
         if case .rotate? = op { fitWindowToTurnedImage() }
     }
 
@@ -1265,12 +1415,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         if case .rotate(let clockwise)? = editorDocument.nextRedo, !turnPixels(clockwise: clockwise) { return }
         let op = editorDocument.redo()
         documentChanged(refit: op?.isRotate != true)
+        reshowSelectionOptions()
         if case .rotate? = op { fitWindowToTurnedImage() }
     }
 
     /// Drops a drag in progress (keyboard undo, redo or rotate mid-drag): it holds annotations and
     /// points from before the change, so its mouse-up must not commit them. The rest of the drag is ignored.
-    private func cancelGesture() {
+    /// After an undo or redo the selection may look as it did before: the options show that, so the
+    /// next change starts from it (not from the style the undo took away).
+    private func reshowSelectionOptions() {
+        if let a = selected { select(a) }
+    }
+
+    func cancelGesture() {
         guard gesture != nil else { return }
         gesture = nil
         imageAnchor = nil
