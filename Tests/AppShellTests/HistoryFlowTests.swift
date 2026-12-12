@@ -294,3 +294,20 @@ import TestSupport
     await rig.settle()
     #expect(rig.entries() == [automatic, dragged])
 }
+
+/// Opening the app again with no window showing brings back the last capture; with none kept, the fallback (Settings) runs.
+@Test @MainActor func reopeningTheAppShowsTheLastCapture() async {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    var fallbacks = 0
+    rig.coordinator.reopenLastCapture { fallbacks += 1 }
+    await rig.settle()
+    #expect(fallbacks == 1 && rig.editors.isEmpty)
+    await rig.capture(width: 120)
+    guard let first = rig.editors.first, let id = first.historyID else { Issue.record("no editor"); return }
+    first.editor.close()
+    await rig.settle()
+    rig.coordinator.reopenLastCapture { fallbacks += 1 }
+    await rig.settle()
+    #expect(fallbacks == 1 && rig.editors.map(\.historyID) == [id])
+}

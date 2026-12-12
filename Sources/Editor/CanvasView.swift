@@ -433,6 +433,7 @@ final class CanvasView: NSView {
             } else {
                 let l = AnnotationLayer(a, scale: scale, context: renderContext)
                 l.container.frame = contentLayer.bounds
+                l.setTextContentsScale(textContentsScale)
                 layers[a.id] = l
             }
             layers[a.id]?.setClip(doc.clips[a.id])
@@ -501,6 +502,7 @@ final class CanvasView: NSView {
             addOverlays()
             previewLayer = l
         }
+        previewLayer?.setTextContentsScale(textContentsScale)
     }
 
     /// Shows (or with nil, hides) the live ruler, above everything else.
@@ -516,8 +518,11 @@ final class CanvasView: NSView {
             contentLayer.addSublayer(l.container)
             rulerLayer = l
         }
-        rulerLayer?.setTextContentsScale(min((window?.backingScaleFactor ?? 2) * magnification / scale, 4))
+        rulerLayer?.setTextContentsScale(textContentsScale)
     }
+
+    /// Text layers' pixels per point at the current zoom (new text is sharp at once, not after the next zoom).
+    private var textContentsScale: CGFloat { min((window?.backingScaleFactor ?? 2) * magnification / scale, 4) }
 
     /// Text layers re-rasterise for the zoom level; vector shapes need nothing.
     func setMagnification(_ m: CGFloat, backingScale: CGFloat) {

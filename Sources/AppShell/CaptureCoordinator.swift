@@ -545,6 +545,18 @@ public final class CaptureCoordinator {
         }
     }
 
+    /// Opening the app again: the newest capture in an editor (or its editor brought forward);
+    /// `otherwise` runs when none is kept (history off, cleared or expired).
+    public func reopenLastCapture(otherwise: @escaping @MainActor () -> Void) {
+        guard let history = keptHistory else { otherwise(); return }
+        let generation = nextHistoryGeneration()
+        history.load(.newest) { [weak self] entry in
+            guard let self, historyLoadIsCurrent(generation) else { return }
+            guard let entry else { otherwise(); return }
+            open(entry, empty: "No previous capture")
+        }
+    }
+
     private func nextHistoryGeneration() -> Int {
         historyGeneration += 1
         return historyGeneration
