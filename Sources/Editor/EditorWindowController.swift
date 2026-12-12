@@ -99,6 +99,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// The document left the editor as a finished picture (copied, saved, pinned, dragged out):
     /// the app shell learns its style from it.
     public var onFinish: (() -> Void)?
+    /// `show` has sized and placed the window once.
+    public private(set) var hasBeenShown = false
     /// The window has closed (`windowWillClose` ran).
     private(set) var hasClosed = false
     /// The highlighter keeps its own colour, from its own palette.
@@ -209,6 +211,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var hadPendingCrop = false
     /// A Text-tool press on a text annotation: dragged, it moves; released where it was pressed, it's edited.
     private var textToEditOnClick: Annotation?
+    /// A single click that landed on text, and the annotations there were before it: a double-click
+    /// there edits the text, taking back what the first click placed over it.
+    private var firstClickOnText: (text: UUID, before: Set<UUID>)?
     /// Text committed by a click or Esc stays selected (drag it, resize it, delete it); a tool change doesn't select it.
     private var selectsFinishedText = true
     /// Edges snap within 6 pt.
@@ -375,8 +380,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Shottr shows the options only for drawing tools or while a shape is selected; the
     /// Backdrop tool shows its own while there is a backdrop.
     private func updateOptionsBarVisibility() {
-        let backdropMode = currentTool == .backdrop && editorDocument.backdrop != nil
-        let effectsMode = currentTool == .effects
+        // Text being edited shows its options even under Backdrop or Effects.
+        let backdropMode = textEditor == nil && currentTool == .backdrop && editorDocument.backdrop != nil
+        let effectsMode = textEditor == nil && currentTool == .effects
         // A selection shows its options, if it has any (a pasted image has none); so does text being edited.
         let selectionHasOptions = selected.map { Tool(drawing: $0.shape) != .crop } ?? false
         let show = !backdropMode && !effectsMode && (currentTool.showsOptions || selectionHasOptions || textEditor != nil)
@@ -497,6 +503,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// its window last had, used while it still lies on a screen.
     public func show(restoringFrame saved: CGRect? = nil) {
         guard let window else { return }
+        hasBeenShown = true
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let chrome = SLTheme.titleBarHeight
@@ -700,6 +707,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Another editor may have folded or opened the options: this one follows.
     public func windowDidBecomeKey(_ notification: Notification) {
+        // Another editor may have changed the remembered options meanwhile: show (and start from) them.
+        if selectedID == nil, textEditor == nil, currentStyle != toolStyle(currentTool) {
+            suppressRestyle = true
+            currentStyle = toolStyle(currentTool)
+            suppressRestyle = false
+            builtOptionsBar?.configure(tool: currentTool, style: style(for: currentTool))
+        }
         guard let p = builtOptionsPanel, p.folded != Self.optionsPanelCollapsed else { return }
         p.syncFolded(Self.optionsPanelCollapsed)
         placeOptionsPanel()
@@ -874,8 +888,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             if let a = selected, case .highlight = a.shape { return true }
             return selected == nil && currentTool == .highlighter
         }()
-        // Text being typed takes the options at once (and they're the Text tool's choice).
-        textEditor?.restyle(s)
+        // Text being typed takes the options at once (and they're the Text tool's choice, whatever the tool).
+        if let textEditor {
+            textEditor.restyle(s)
+            currentStyle = s
+            return
+        }
         guard editingHighlight else { currentStyle = s; return }
         highlighterColor = s.color
         if let a = selected, a.style != s {
@@ -921,15 +939,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let hit = under.flatMap { $0.id == selectedID || !Self.drawsOver($0, with: currentTool) ? $0 : nil }
             // Pressing a shape while typing (another text, say) goes on to move it; elsewhere it only ends the typing.
             if typing, hit == nil { return }
+            // Double-clicking a text annotation (any tool) edits it; whatever the first click placed over
+            // it (a counter, a ruler) goes again. With the Text tool, a press on text drags it like the
+            // Select tool does, and a click without a drag edits it (see `.up`).
+            let textUnder = under.flatMap { a -> Annotation? in if case .text = a.shape { a } else { nil } }
+            let firstClick = firstClickOnText
+            firstClickOnText = clicks == 1 ? textUnder.map { ($0.id, Set(editorDocument.annotations.map(\.id))) } : nil
+            if clicks > 1, let id = textUnder?.id ?? firstClick?.text {
+                if textUnder == nil, let before = firstClick?.before {
+                    while case .add(let a)? = editorDocument.nextUndo, !before.contains(a.id) { editorUndo(nil) }
+                }
+                if let text = editorDocument.annotations.first(where: { $0.id == id }), case .text(let origin, _) = text.shape {
+                    beginText(at: origin, existing: text)
+                    return
+                }
+            }
             if currentTool == .ruler {
                 rulerProbe = p
                 imprintRuler()
-                return
-            }
-            // Double-clicking a text annotation (any tool) edits it. With the Text tool, a press on one
-            // drags it like the Select tool does, and a click without a drag edits it (see `.up`).
-            if let under, case .text(let origin, _) = under.shape, clicks > 1 {
-                beginText(at: origin, existing: under)
                 return
             }
             if currentTool == .text, let hit, case .text = hit.shape, handle(of: hit, at: p) == nil { textToEditOnClick = hit }

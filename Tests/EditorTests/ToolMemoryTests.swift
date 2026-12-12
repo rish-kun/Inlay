@@ -94,3 +94,23 @@ import Annotations
     e.finishTextEditing()
     #expect(e.editorDocument.annotations.map(\.style.sizeStep) == [6] && e.style(for: .text).sizeStep == 6)
 }
+
+/// A double-click on text edits it with any tool: the counter the first click placed goes again, and
+/// options changed then are the Text tool's (not the highlighter's, say).
+@Test @MainActor func doubleClickEditsTextWithAnyToolAndItsOptionsAreTexts() {
+    let e = makeEditor()
+    e.apply(.add(Annotation(id: UUID(), shape: .text(origin: CGPoint(x: 20, y: 120), string: "Label"), style: .default)))
+    e.currentTool = .counter
+    e.canvas.onMouse?(.down(CGPoint(x: 30, y: 128), shift: false, clicks: 1))
+    e.canvas.onMouse?(.up(CGPoint(x: 30, y: 128)))
+    #expect(e.editorDocument.annotations.count == 2)
+    e.canvas.onMouse?(.down(CGPoint(x: 30, y: 128), shift: false, clicks: 2))
+    #expect(e.editorDocument.annotations.count == 1 && e.textEditorForTests?.existing != nil)
+    e.finishTextEditing()
+    e.currentTool = .highlighter
+    let color = e.highlighterColor
+    e.canvas.onMouse?(.down(CGPoint(x: 30, y: 128), shift: false, clicks: 2))
+    var s = e.optionsBar.style; s.sizeStep = 5
+    e.optionsBar.onStyleChange?(s)
+    #expect(e.textEditorForTests?.style.sizeStep == 5 && e.highlighterColor == color && e.style(for: .text).sizeStep == 5)
+}

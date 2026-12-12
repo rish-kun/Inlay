@@ -57,6 +57,8 @@ public final class CaptureCoordinator {
     /// tests keep them off screen so they never take the keyboard from other tests.
     var presentEditor: @MainActor (_ editor: EditorWindowController, _ frame: CGRect?, _ alreadyOpen: Bool) -> Void = { editor, frame, open in
         guard open else { editor.show(restoringFrame: frame); return }
+        // One kept off screen (a command-line editor) is shown properly: sized and placed if never shown, counted as open.
+        guard editor.window?.isVisible == true else { editor.scriptShow(firstTime: true); return }
         editor.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
