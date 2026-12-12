@@ -311,3 +311,22 @@ import TestSupport
     await rig.settle()
     #expect(fallbacks == 1 && rig.editors.map(\.historyID) == [id])
 }
+
+/// With history off, the newest capture alone is kept: opening the app again still brings it back.
+@Test @MainActor func reopeningWithHistoryOffShowsTheLastCapture() async {
+    let rig = Rig()
+    let last = CaptureHistory(directory: FileManager.default.temporaryDirectory.appending(path: "snapline-last-\(UUID().uuidString)"), limit: 1,
+                              freeSpace: { _ in 10_000_000_000 })
+    defer { rig.tearDown(); last.drain(timeout: 5); try? FileManager.default.removeItem(at: last.directory) }
+    rig.coordinator.lastCapture = last
+    rig.settings.keepCaptureHistory = false
+    for w in [100, 120] { await rig.capture(width: w) }
+    for e in rig.editors { e.editor.close() }
+    await withCheckedContinuation { c in last.load(.newest) { _ in c.resume() } }
+    #expect(rig.entries().isEmpty)
+    var fallbacks = 0
+    rig.coordinator.reopenLastCapture { fallbacks += 1 }
+    await withCheckedContinuation { c in last.load(.newest) { _ in c.resume() } }
+    await withCheckedContinuation { c in last.load(.newest) { _ in c.resume() } }
+    #expect(fallbacks == 0 && rig.editors.map { $0.editor.baseImage.width } == [120])
+}

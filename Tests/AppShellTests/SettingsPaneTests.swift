@@ -114,12 +114,10 @@ import Testing
     pane.clearHistory.performPress()
     confirmation()?.clear.performPress()
     #expect(!pane.confirmation.isShown && cleared == 1 && s.keepCaptureHistory)
-    // Turning it off forgets what's kept, at once, and the button has nothing left to clear;
-    // turning it back on clears nothing.
+    // Turning it off forgets what's kept, at once; the button still clears the last capture kept then.
+    // Turning it back on clears nothing.
     pane.keepHistory.performPress()
-    #expect(!s.keepCaptureHistory && cleared == 2 && !pane.clearHistory.isEnabled)
-    pane.clearHistory.performPress()
-    #expect(!pane.confirmation.isShown && cleared == 2)
+    #expect(!s.keepCaptureHistory && cleared == 2 && pane.clearHistory.isEnabled)
     pane.keepHistory.performPress()
     #expect(s.keepCaptureHistory && cleared == 2 && pane.clearHistory.isEnabled)
 }

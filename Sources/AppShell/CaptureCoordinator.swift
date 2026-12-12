@@ -29,7 +29,10 @@ public final class CaptureCoordinator {
     /// a newer one, or after the history was cleared, does nothing.
     private var historyGeneration = 0
     /// The store, while the setting to keep captures is on.
-    private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : nil }
+    /// With history off, just the newest capture is kept (one entry), so opening the app again can bring it back.
+    var lastCapture: CaptureHistory?
+    /// Where captures are kept: the history, or with it off, the last-capture store.
+    private var keptHistory: CaptureHistory? { settings.keepCaptureHistory ? history : lastCapture }
     /// A capture is under way. When it ends, cards hidden for it come back (unless it left a new card, which did that).
     var busy = false { didSet { if !busy { ThumbnailPanel.restoreAfterCapture() } } }
     /// For Esc/Return while a scrolling capture runs.
@@ -471,7 +474,7 @@ public final class CaptureCoordinator {
             pin: { [weak self] in self?.pin(image, scale: scale) },
             dragOut: { usedFlag.on = true },
             close: { [weak self] in
-                if !usedFlag.on, let historyID { self?.history?.remove(historyID) }
+                if !usedFlag.on, let historyID { self?.keptHistory?.remove(historyID) }
             })
     }
 
@@ -605,6 +608,7 @@ public final class CaptureCoordinator {
     /// kept capture goes; editors open on them keep nothing back when they close.
     public func clearCaptureHistory() {
         history?.removeAll()
+        lastCapture?.removeAll()
         historyIDs = [:]
         historyGeneration += 1
     }
@@ -614,11 +618,12 @@ public final class CaptureCoordinator {
     /// quitting skips the writes queued ahead of it, so its deletion fits in that wait; if it
     /// doesn't, its marker has the next launch finish it.
     public func keepOpenEditorsForQuit() {
-        guard let history else { return }
         if keptHistory != nil {
             for (key, id) in historyIDs { if let editor = editors[key] { keep(editor, as: id) } }
         }
-        history.drain(timeout: 1)
+        // Both stores share the second: a quit never waits longer.
+        let started = Date()
+        for store in [history, lastCapture].compactMap({ $0 }) { _ = store.drain(timeout: max(0.1, 1 - Date().timeIntervalSince(started))) }
     }
 
     /// Save As uses the system save dialog (a system sheet, not app UI) with a kit format picker.
