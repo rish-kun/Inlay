@@ -612,6 +612,9 @@ public final class OverlayController {
     private func hover(_ p: CGPoint, on id: CGDirectDisplayID, in s: Session) {
         let w = hitTest(p, on: id, in: s)
         guard w != s.hovered else { return }
+        // The highlight jumps onto a window's edges: one tap as it lands, none while the pointer
+        // stays inside that window or crosses onto the desktop.
+        if SnapTransition.entered(from: s.hovered?.id, to: w?.id) { SLHaptics.snap() }
         s.hovered = w
         for other in s.screens.keys { refresh(other, in: s) }
     }
