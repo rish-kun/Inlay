@@ -34,6 +34,10 @@ let package = Package(
         .target(name: "Pin", dependencies: ["Editor", "SnaplineUI"], swiftSettings: settings),
         // Vision OCR and QR detection.
         .target(name: "Recognition", swiftSettings: settings),
+        // The capture library: a SQLite (FTS5) search index and on-device descriptions (title,
+        // summary, tags) from Vision and Apple's Foundation Models. Not wired into the app yet.
+        .target(name: "Library", dependencies: ["Recognition"], swiftSettings: settings,
+                linkerSettings: [.linkedLibrary("sqlite3")]),
         // The CLI's wire format and command table, shared by the CLI and the app. Foundation-free.
         .target(name: "InlayProtocol", swiftSettings: settings),
         // The thin `inlay` client: parses, sends one request to the running app, prints the reply. Foundation-free.
@@ -52,6 +56,7 @@ let package = Package(
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
         .testTarget(name: "PinTests", dependencies: ["Pin"], swiftSettings: settings),
         .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "Capture", "TestSupport", "Imaging"], swiftSettings: settings),
+        .testTarget(name: "LibraryTests", dependencies: ["Library", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "InlayProtocolTests", dependencies: ["InlayProtocol"], swiftSettings: settings),
         .testTarget(name: "LayoutsTests", dependencies: ["Layouts", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
