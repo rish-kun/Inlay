@@ -19,6 +19,7 @@ final class GeneralSettingsPane: NSView {
     /// When the card closes by itself (hovering the stack pauses it).
     let thumbnailAutoClose = SLDropdown(options: ThumbnailAutoClose.allCases.map(\.title))
     let captureSound = SLCheckbox(title: "Play a sound")
+    let hapticFeedback = SLCheckbox(title: "Tap the trackpad when something snaps")
     let scrollMaxHeight = SLTextField()
     let scrollSpeed = SLStepSlider(steps: 4)
 
@@ -79,6 +80,7 @@ final class GeneralSettingsPane: NSView {
         thumbnailHide.select(ThumbnailHide.allCases.firstIndex(of: settings.thumbnailHide) ?? 0, fromUser: false)
         thumbnailAutoClose.select(ThumbnailAutoClose.allCases.firstIndex(of: settings.thumbnailAutoClose) ?? 0, fromUser: false)
         captureSound.isOn = settings.captureSound
+        hapticFeedback.isOn = settings.hapticFeedback
         windowBackground.select(WindowBackground.allCases.firstIndex(of: settings.windowBackground) ?? 0, fromUser: false)
         captureCursor.select(CaptureCursor.allCases.firstIndex(of: settings.captureCursor) ?? 0, fromUser: false)
         saveFormat.select(SaveFormat.allCases.firstIndex(of: settings.saveFormat) ?? 0, fromUser: false)
@@ -104,6 +106,8 @@ final class GeneralSettingsPane: NSView {
         thumbnailAutoClose.onChange = { s.thumbnailAutoClose = ThumbnailAutoClose.allCases[$0] }
         captureSound.onChange = { s.captureSound = $0 }
         captureSound.toolTip = "The system's screen capture sound"
+        hapticFeedback.onChange = { s.hapticFeedback = $0 }
+        hapticFeedback.toolTip = "On a Force Touch trackpad: when a window highlight or an edge snaps into place"
         windowBackground.onChange = { [weak self] i in
             s.windowBackground = WindowBackground.allCases[i]
             self?.solidColor.isHidden = s.windowBackground != .solid
@@ -196,6 +200,7 @@ final class GeneralSettingsPane: NSView {
             sep(),
             [label("Capture cursor"), captureCursor],
             [label("Capture sound"), captureSound],
+            [label("Haptic feedback"), hapticFeedback],
             [label("Esc in the editor"), escCopies],
             [label("Editor"), closeAfterOutput],
             [label("Menu bar"), hideMenuBarIcon],

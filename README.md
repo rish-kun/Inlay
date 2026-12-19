@@ -51,6 +51,8 @@ Inlay is a student-built alternative to paid macOS screenshot apps, inspired by 
 - **Share and pin**: recent shots stack neatly on a floating corner card. Hover to Copy or Save, swipe away to dismiss, drag an image straight into any app, or pin screenshots on top of everything.
 - **See-through pins**: make a pinned screenshot transparent and click-through to lay a design over the real app and check alignment. Nudge it, lock it in place, or switch on a difference view.
 - **Text, QR and colour**: recognize text (OCR) and QR codes, pick colours in HEX, RGB or OKLCH, and restore your last captures whenever you need them back.
+- **A calm start**: a short welcome guide takes you through the permissions. Each one turns green the moment you allow it, and the guide ends with your shortcuts and a first capture. Open it again any time from **Welcome Guide…** in the menu bar.
+- **Haptics**: on a Force Touch trackpad, you feel a light tap when a selection snaps onto a window or an edge. You can turn it off in Settings.
 
 <table align="center">
   <tr>

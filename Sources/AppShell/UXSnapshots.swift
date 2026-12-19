@@ -155,6 +155,12 @@ extension AppDelegate {
                 try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
                 exit(0)
             }
+            // `make uxshots ONLY=onboarding`: the welcome guide's steps, light and dark (UXSnapshots+Onboarding.swift).
+            if args.firstIndex(of: "--only").map({ args.dropFirst($0 + 1).first == "onboarding" }) ?? false {
+                await snapOnboarding(on: screen, note: note, write: write)
+                try? report.joined(separator: "\n").write(to: dir.appending(path: "ux.txt"), atomically: true, encoding: .utf8)
+                exit(0)
+            }
             // `make uxshots ONLY=editor15`: just round 15's editor shots.
             let onlyEditor15 = args.firstIndex(of: "--only").map { args.dropFirst($0 + 1).first == "editor15" } ?? false
             // `make uxshots ONLY=callouts`: just the zoom callouts' editor shots.

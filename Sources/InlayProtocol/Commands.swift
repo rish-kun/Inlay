@@ -598,6 +598,7 @@ public enum Commands {
         Arg("thumbnail-auto-close", .enum, summary: "When the card closes by itself.", values: ["never", "5s", "10s", "30s", "60s"],
             default: "never"),
         Arg("capture-sound", .bool, summary: "Play the screen-capture sound.", default: false),
+        Arg("haptic-feedback", .bool, summary: "Tap the trackpad when something snaps into place.", default: true),
         Arg("save-format", .enum, summary: "Format for saved captures.", values: ["auto", "png", "jpeg", "heic"], default: "auto"),
         Arg("save-folder", .path, summary: "Where captures are saved.", default: "~/Desktop"),
         Arg("file-name-template", .string, summary: "strftime-style name for saved files.", default: "SCR-%Y%m%d-%T"),
