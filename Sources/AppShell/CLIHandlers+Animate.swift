@@ -14,15 +14,38 @@ extension DocHandlers {
         guard let format = AnimationExporter.Format(rawValue: name) else { throw .usage("Choose mp4 or gif") }
         let source: AnimationSource, stem: String
         var warnings: Pairs = []
+        // Settings ▸ Privacy's "Redact before Copy or Save" covers animations too: what it finds is
+        // hidden before the first frame. An image that can't be checked isn't animated.
+        let redaction = ctx.settings.redaction
+        let redacts = redaction.beforeOutput && !redaction.kinds.isEmpty
+        var redacted = 0
         if let path = try a.string("file") {
             guard !a.has("doc") else { throw .usage("Give either --file or --doc") }
-            let image = try loadImage(path)
+            var image = try loadImage(path)
             let size = CGSize(width: image.width, height: image.height)
             let scale = LayoutFiles.scale(of: URL(fileURLWithPath: path))
+            if redacts, let check = ctx.coordinator.outputRedaction(image, scale: scale) {
+                switch await check.outcome() {
+                case .unchanged: break
+                case .redacted(let covered, let count):
+                    image = covered
+                    redacted = count
+                case .unreadable:
+                    throw .invalidState("Couldn't check the image for sensitive info, so it wasn't animated",
+                                        hint: "Turn off Settings ▸ Privacy ▸ Redact before Copy or Save to animate it as it is")
+                }
+            }
             source = AnimationSource(base: image, document: EditorDocument(imageSize: size, scale: scale))
             stem = "animation"
         } else {
             let (doc, editor) = try sessions(ctx).editor(a.string("doc") ?? "last")
+            if redacts {
+                do throws(ScriptError) {
+                    let results = try await editor.scriptRedact(kinds: redaction.kinds, style: redaction.style, dryRun: false)
+                    redacted = results.filter { $0.annotation != nil }.count
+                } catch { throw DocHandlers.error(error) }
+                doc.numberAnnotations()
+            }
             guard let snapshot = await editor.animationSource() else { throw .invalidState("The backdrop picture is still loading") }
             source = snapshot
             stem = doc.id
@@ -46,6 +69,6 @@ extension DocHandlers {
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         return .object([("path", .string(url.path)), ("format", .string(name)), ("bytes", JSON(bytes)),
                         ("width", JSON(result.width)), ("height", JSON(result.height)), ("fps", JSON(format.fps)),
-                        ("duration", .number(result.duration))] + warnings)
+                        ("duration", .number(result.duration))] + (redacts ? [("redacted", JSON(redacted))] : []) + warnings)
     }
 }

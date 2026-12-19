@@ -64,7 +64,17 @@ private func entry(_ path: String, title: String, tags: [String] = [], text: Str
     #expect(try index.search("NOT").map(\.path) == ["/a.png"])
     #expect(try index.search("user@example.com").map(\.path) == ["/a.png"])
     #expect(LibraryIndex.matchExpression("  ") == nil)
-    #expect(LibraryIndex.matchExpression("a\"b c") == "\"ab\"* \"c\"*")
+    #expect(LibraryIndex.matchExpression("a\"b c") == "\"a b\"* \"c\"*")
+}
+
+@Test func punctuatedWordsMatchTheWayTheyWereIndexed() throws {
+    let index = try LibraryIndex(url: nil)
+    try index.upsert(entry("/qr.png", title: "Menu", tags: ["qr-code", "safari"], text: "see foo-bar.baz_v2"))
+    try index.upsert(entry("/other.png", title: "Bar foo"))
+    #expect(try index.search("qr-code").map(\.path) == ["/qr.png"])
+    #expect(try index.search("foo-bar").map(\.path) == ["/qr.png"])        // adjacent, in order
+    #expect(try index.search("foo-bar.baz_v").map(\.path) == ["/qr.png"])  // last piece as a prefix
+    #expect(Set(try index.search("foo bar").map(\.path)) == ["/qr.png", "/other.png"])
 }
 
 @Test func removeMoveAndPrune() throws {

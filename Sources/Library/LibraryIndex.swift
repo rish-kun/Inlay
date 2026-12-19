@@ -173,14 +173,16 @@ public final class LibraryIndex: @unchecked Sendable {
         }
     }
 
-    /// The FTS5 query for what the user typed: each word quoted (so `-`, `:`, `"`, `*` and FTS
-    /// keywords are plain text) and matched as a prefix. Nil when there are no words.
+    /// The FTS5 query for what the user typed. Each word is split where the index's tokenizer
+    /// (unicode61) splits text, at anything but letters and digits, and its pieces become one
+    /// quoted phrase matched as a prefix: "qr-code" finds the tag qr-code, "user@example.com" the
+    /// address, and `-`, `:`, `"`, `*` and FTS keywords are plain text. Nil when there are no words.
     static func matchExpression(_ query: String) -> String? {
-        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            .map { $0.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." || $0 == "@" } }
-            .filter { !$0.isEmpty }
-        guard !words.isEmpty else { return nil }
-        return words.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"*" }.joined(separator: " ")
+        let phrases = query.split(whereSeparator: \.isWhitespace).compactMap { word -> String? in
+            let pieces = word.split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            return pieces.isEmpty ? nil : "\"" + pieces.joined(separator: " ") + "\"*"
+        }
+        return phrases.isEmpty ? nil : phrases.joined(separator: " ")
     }
 
     private static let columns = "path, kind, created, width, height, app, title, summary, tags, text"
