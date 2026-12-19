@@ -98,7 +98,8 @@ final class OnboardingController {
     /// The step on its way out, until its fade ends.
     private var leaving: StepView?
     private let dots = PageDots()
-    private let footer = NSStackView()
+    /// Back, then Continue (or Done and Take a Capture).
+    let footer = NSStackView()
     /// The permission rows on the current step, and how each stands as shown.
     private(set) var rows: [OnboardingPermission: PermissionRow] = [:]
     private(set) var shown: [OnboardingPermission: PermissionState] = [:]
@@ -207,10 +208,17 @@ final class OnboardingController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { capture() }
     }
 
-    /// Return presses the step's primary button (Continue, or Take a Capture on the last); Esc closes.
+    /// Return presses the one primary button showing (Continue, Take a Capture, or the Screen
+    /// Recording step's own action while it leads); Esc closes.
     private func key(_ code: UInt16) -> Bool {
         switch code {
-        case 36, 76: flow.isLast ? takeCapture() : goForward(); return true
+        case 36, 76:
+            if let primary = screenButtons?.arrangedSubviews.compactMap({ $0 as? SLButton }).first(where: { $0.style == .primary }) {
+                primary.performPress()
+            } else {
+                flow.isLast ? takeCapture() : goForward()
+            }
+            return true
         case 53: window.close(); return true
         default: return false
         }
@@ -291,6 +299,12 @@ final class OnboardingController {
         NSAccessibility.post(element: window, notification: .layoutChanged)
     }
 
+    /// While Screen Recording still needs doing (off, or allowed but waiting for a relaunch), the
+    /// step's own button is the one primary button and Continue steps back to secondary.
+    private var stepActionLeads: Bool {
+        flow.step == .screenRecording && shown[.screenRecording].map { $0 != .on } ?? false
+    }
+
     private func updateFooter() {
         dots.current = flow.index
         footer.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -307,7 +321,7 @@ final class OnboardingController {
             footer.addArrangedSubview(done)
             footer.addArrangedSubview(take)
         } else {
-            let next = SLButton(title: "Continue", style: .primary)
+            let next = SLButton(title: "Continue", style: stepActionLeads ? .secondary : .primary)
             next.onPress = { [weak self] in self?.goForward() }
             footer.addArrangedSubview(next)
         }
@@ -356,7 +370,7 @@ final class OnboardingController {
         case .shortcuts:
             let list = OnboardingShortcuts.rows(settings.hotkeys)
             var views: [NSView] = [SLLabel("Your shortcuts", style: .title),
-                                   body("Press one from any app. You can change them in Settings ▸ Hotkeys, and everything is in the menu-bar menu too.")]
+                                   body("Press one from any app. You can change them in Settings\u{00A0}▸\u{00A0}Hotkeys, and everything is in the menu-bar menu too.")]
             if list.isEmpty {
                 let none = SLLabel("No shortcuts are set yet.")
                 none.color = SLTheme.info
@@ -390,9 +404,12 @@ final class OnboardingController {
         let now = Dictionary(uniqueKeysWithValues: rows.keys.map { ($0, state(of: $0)) })
         let newlyGranted = PermissionState.newlyGranted(from: shown, to: now)
         if !newlyGranted.isEmpty, !canCelebrate(window) { updatePolling(); return }
+        var changed = false
         for (kind, row) in rows where now[kind] != shown[kind] {
             apply(now[kind]!, to: kind, row: row, animated: newlyGranted.contains(kind))
+            changed = true
         }
+        if changed { updateFooter() }
         if !newlyGranted.isEmpty {
             SuccessSound.play()
             SLHaptics.snap()
@@ -438,8 +455,9 @@ final class OnboardingController {
         }
     }
 
-    /// Off: Open System Settings leads, Relaunch beside it. Allowed while running: Relaunch leads.
-    /// Allowed from the start: nothing to do, so no buttons.
+    /// Off: Open System Settings leads. Allowed while running: Relaunch leads. They keep their
+    /// places either way, so nothing moves under the pointer. Allowed from the start: nothing to
+    /// do, so no buttons.
     private func updateScreenButtons(_ state: PermissionState) {
         guard let buttons = screenButtons else { return }
         buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -447,11 +465,7 @@ final class OnboardingController {
         open.onPress = { Self.openScreenRecordingSettings() }
         let relaunch = SLButton(title: "Relaunch Inlay", style: state == .onAfterRelaunch ? .primary : .secondary)
         relaunch.onPress = { [weak self] in self?.relaunch() }
-        switch state {
-        case .off: [relaunch, open].forEach(buttons.addArrangedSubview)
-        case .onAfterRelaunch: [open, relaunch].forEach(buttons.addArrangedSubview)
-        case .on: break
-        }
+        if state != .on { [relaunch, open].forEach(buttons.addArrangedSubview) }
     }
 
     /// The first time, the system's own prompt (which also puts Inlay in the list and offers to

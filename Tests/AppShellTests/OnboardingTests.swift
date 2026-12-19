@@ -173,6 +173,28 @@ import Testing
     c.finish()
 }
 
+/// One primary button at a time: the Screen Recording step's own while that still needs doing,
+/// Continue once it's done.
+@Test @MainActor func screenRecordingStepHasOnePrimaryButton() {
+    let atLaunch = OnboardingWindow.screenGrantedAtLaunch
+    defer { OnboardingWindow.screenGrantedAtLaunch = atLaunch }
+    func primaries(_ c: OnboardingController) -> [String] {
+        func buttons(_ v: NSView) -> [SLButton] { (v as? SLButton).map { [$0] } ?? v.subviews.flatMap(buttons) }
+        return (buttons(c.current!) + buttons(c.footer)).filter { $0.style == .primary }.map(\.title)
+    }
+    let box = Box()
+    OnboardingWindow.screenGrantedAtLaunch = false
+    let off = controller(freshSettings(), box, at: .screenRecording)
+    #expect(primaries(off) == ["Open System Settings"])
+    box.screen = true
+    off.canCelebrate = { _ in true }
+    off.refreshPermissions()
+    #expect(primaries(off) == ["Relaunch Inlay"])
+    OnboardingWindow.screenGrantedAtLaunch = true
+    let on = controller(freshSettings(), box, at: .screenRecording)
+    #expect(primaries(on) == ["Continue"])
+}
+
 // MARK: Settings
 
 @Test @MainActor func onboardingAndHapticSettings() {
