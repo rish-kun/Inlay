@@ -15,7 +15,7 @@ let package = Package(
     targets: [
         .executableTarget(name: "Inlay", dependencies: ["AppShell", "Capture", "Recognition"], swiftSettings: settings),
         .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI", "Recognition", "Pin", "ScrollCapture", "InlayProtocol", "Layouts", "Recording", "Publish"], swiftSettings: settings),
-        .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Recognition", "Layouts"], swiftSettings: settings),
+        .target(name: "Editor", dependencies: ["Recording", "Annotations", "Imaging", "SnaplineUI", "Recognition", "Layouts"], swiftSettings: settings),
         // Shottr-style custom-drawn controls; AppKit only.
         .target(name: "SnaplineUI", swiftSettings: settings),
         .target(name: "Overlay", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
@@ -27,13 +27,17 @@ let package = Package(
         // Scrolling capture: frame matching, stitching and the capture session.
         .target(name: "ScrollCapture", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         // Screen recording: ScreenCaptureKit → MP4, click and key overlays, GIF and trim export, and its windows.
-        .target(name: "Recording", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
+        .target(name: "Recording", dependencies: ["Annotations", "Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         // Guides (step-by-step how-tos from captures) and store and social images: their models, exports and windows.
         .target(name: "Publish", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Editor"], swiftSettings: settings),
         // Floating pinned screenshots.
         .target(name: "Pin", dependencies: ["Editor", "SnaplineUI"], swiftSettings: settings),
         // Vision OCR and QR detection.
         .target(name: "Recognition", swiftSettings: settings),
+        // The capture library: a SQLite (FTS5) search index and on-device descriptions (title,
+        // summary, tags) from Vision and Apple's Foundation Models. Not wired into the app yet.
+        .target(name: "Library", dependencies: ["Recognition"], swiftSettings: settings,
+                linkerSettings: [.linkedLibrary("sqlite3")]),
         // The CLI's wire format and command table, shared by the CLI and the app. Foundation-free.
         .target(name: "InlayProtocol", swiftSettings: settings),
         // The thin `inlay` client: parses, sends one request to the running app, prints the reply. Foundation-free.
@@ -52,10 +56,11 @@ let package = Package(
         .testTarget(name: "SnaplineUITests", dependencies: ["SnaplineUI"], swiftSettings: settings),
         .testTarget(name: "PinTests", dependencies: ["Pin"], swiftSettings: settings),
         .testTarget(name: "ScrollCaptureTests", dependencies: ["ScrollCapture", "Capture", "TestSupport", "Imaging"], swiftSettings: settings),
+        .testTarget(name: "LibraryTests", dependencies: ["Library", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "InlayProtocolTests", dependencies: ["InlayProtocol"], swiftSettings: settings),
         .testTarget(name: "LayoutsTests", dependencies: ["Layouts", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
-        .testTarget(name: "RecordingTests", dependencies: ["Recording", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "RecordingTests", dependencies: ["Annotations", "Recording", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "PublishTests", dependencies: ["Publish", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport", "Recognition"], swiftSettings: settings),
     ]

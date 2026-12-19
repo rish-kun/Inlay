@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.4.2",
   "protocol": 1,
-  "schema_hash": "65f2c586569c7dca",
+  "schema_hash": "126c2c404e952af7",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -6375,6 +6375,86 @@
       ]
     },
     {
+      "name": "animate",
+      "wire": "animate",
+      "summary": "Export a screenshot as a short MP4 or looping GIF. Annotations appear in order; blurs and redactions are there from the first frame.",
+      "positionals": [],
+      "flags": [
+        {
+          "name": "doc",
+          "type": "doc_id",
+          "wire": "doc",
+          "summary": "Document to animate (d<N> or last). Defaults to last when no file is given."
+        },
+        {
+          "name": "file",
+          "type": "path",
+          "wire": "file",
+          "summary": "Animate an image file instead of a document."
+        },
+        {
+          "name": "out",
+          "type": "path",
+          "wire": "out",
+          "summary": "Write here, or in the default output directory if omitted."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "wire": "format",
+          "values": [
+            "mp4",
+            "gif"
+          ],
+          "summary": "Output format. Defaults to MP4 unless --out ends in .gif."
+        },
+        {
+          "name": "zoom",
+          "type": "bool",
+          "wire": "zoom",
+          "default": true,
+          "summary": "Slowly zoom towards the annotations. Use --no-zoom to keep the frame still."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "wire": "force",
+          "default": false,
+          "summary": "Overwrite an existing file."
+        }
+      ],
+      "groups": [
+        {
+          "rule": "at_most_one",
+          "args": [
+            "doc",
+            "file"
+          ]
+        }
+      ],
+      "result": {
+        "path": "path",
+        "format": "mp4|gif",
+        "bytes": "int",
+        "width": "int",
+        "height": "int",
+        "fps": "int",
+        "duration": "seconds"
+      },
+      "mutates": false,
+      "edits": false,
+      "needs_app": true,
+      "interactive": false,
+      "lane": "queue",
+      "gated": true,
+      "timeout_s": 300,
+      "examples": [
+        "inlay animate --out ./steps.mp4",
+        "inlay animate --doc d1 --format gif --no-zoom --out ./steps.gif",
+        "inlay animate --file ./shot.png --out ./shot.mp4"
+      ]
+    },
+    {
       "name": "pin list",
       "wire": "pin.list",
       "summary": "Pinned images on screen, oldest first.",
@@ -6709,6 +6789,7 @@
             "thumbnail-hide",
             "thumbnail-auto-close",
             "capture-sound",
+            "haptic-feedback",
             "save-format",
             "save-folder",
             "file-name-template",
@@ -6775,6 +6856,7 @@
             "thumbnail-hide",
             "thumbnail-auto-close",
             "capture-sound",
+            "haptic-feedback",
             "save-format",
             "save-folder",
             "file-name-template",
@@ -7067,6 +7149,13 @@
       "wire": "capture_sound",
       "default": false,
       "summary": "Play the screen-capture sound."
+    },
+    {
+      "name": "haptic-feedback",
+      "type": "bool",
+      "wire": "haptic_feedback",
+      "default": true,
+      "summary": "Tap the trackpad when something snaps into place."
     },
     {
       "name": "save-format",

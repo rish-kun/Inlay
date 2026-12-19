@@ -25,3 +25,32 @@ enum CaptureSound {
         sound.play()
     }
 }
+
+/// The welcome guide's success sound, when a permission is allowed: one of macOS's own alert
+/// sounds, played quietly. Nothing is bundled. It stays silent when the user has turned off
+/// System Settings ▸ Sound ▸ Play user interface sound effects, or when none of the sounds is there.
+@MainActor
+enum SuccessSound {
+    /// Looked up by name in the system's sound folders, first found wins.
+    static let names = ["Glass", "Tink"]
+    static let volume: Float = 0.35
+
+    /// System Settings ▸ Sound ▸ Play user interface sound effects (on unless turned off).
+    static var interfaceSoundsOn: Bool {
+        (UserDefaults.standard.object(forKey: "com.apple.sound.uiaudio.enabled") as? Int ?? 1) != 0
+    }
+
+    /// Plays it (tests count plays instead).
+    static var play: @MainActor () -> Void = {
+        guard interfaceSoundsOn else { return }
+        if sound == nil {
+            sound = names.lazy.compactMap { NSSound(named: NSSound.Name($0))?.copy() as? NSSound }.first
+            sound?.volume = volume
+        }
+        guard let sound else { return }
+        if sound.isPlaying { sound.stop() }
+        sound.play()
+    }
+
+    private static var sound: NSSound?
+}

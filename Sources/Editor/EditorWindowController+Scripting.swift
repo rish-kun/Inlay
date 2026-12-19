@@ -2,6 +2,7 @@ import AppKit
 import Annotations
 import Imaging
 import Recognition
+import Recording
 
 /// Why a scripted edit couldn't be made.
 public enum ScriptError: Error, Equatable, Sendable {
@@ -274,20 +275,29 @@ extension EditorWindowController {
     public func scriptExport() async -> CGImage? {
         finishTextEditing()
         guard editorDocument.fitsOutputLimit else { return nil }
-        let wallpaper: CGImage?
-        switch exportPicture() {
-        case .ready(let w): wallpaper = w
-        case .loading(let load):
-            switch await Task.detached(operation: { load.wait(PictureLoad.copyWait) }).value {
-            case .picture(let w): wallpaper = w
-            case .unreadable:
-                wallpaper = nil   // the plain fill, as the canvas shows
-                pictureRead(nil, by: load)   // noted now (`scriptBackdropPictureUnreadable`), silently while hidden
-            case .pending: return nil
-            }
-        }
+        guard case .ready(let wallpaper) = await resolvedPicture() else { return nil }
         return Exporter.render(base: baseImage, document: editorDocument, scale: scale, assets: assets, wallpaper: wallpaper,
                                extended: preferences.extendedCanvas, edges: edgeFill, effected: effectsPicture)
+    }
+
+    /// The same inputs as Save, without flattening the annotations.
+    public func animationSource() async -> AnimationSource? {
+        finishTextEditing()
+        guard case .ready(let wallpaper) = await resolvedPicture() else { return nil }
+        return AnimationSource(base: baseImage, document: editorDocument, assets: assets, wallpaper: wallpaper,
+                               extended: preferences.extendedCanvas, edges: edgeFill, effected: effectsPicture)
+    }
+
+    private func resolvedPicture() async -> ExportPicture {
+        let picture = exportPicture()
+        guard case .loading(let load) = picture else { return picture }
+        switch await Task.detached(operation: { load.wait(PictureLoad.copyWait) }).value {
+        case .picture(let w): return .ready(w)
+        case .unreadable:
+            pictureRead(nil, by: load)   // noted now (`scriptBackdropPictureUnreadable`), silently while hidden
+            return .ready(nil)           // the plain fill, as the canvas shows
+        case .pending: return picture
+        }
     }
 
     /// Puts the image on the clipboard as Copy does, without closing the editor. The task is

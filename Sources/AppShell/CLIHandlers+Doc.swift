@@ -36,6 +36,7 @@ extension CLIHandlers {
             "doc.canvas": DocHandlers.canvas,
             "doc.backdrop": DocHandlers.backdrop,
             "doc.export": DocHandlers.export,
+            "animate": DocHandlers.animate,
             "doc.preview": DocHandlers.preview,
             "doc.copy": DocHandlers.copy,
             "doc.save": DocHandlers.save,

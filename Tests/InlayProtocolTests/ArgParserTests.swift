@@ -163,3 +163,12 @@ private func words(_ example: String) -> [String] {
     let filled = Validate.filled(["doc": "d1", "type": "arrow"], for: add)
     #expect(filled["kind"] == "straight" && filled["size"] == 2 && filled["fill"] == nil)
 }
+
+@Test func animateAcceptsAFileOrDocumentAndNoZoom() throws {
+    let inv = try run(["animate", "--file", "shot.png", "--out", "./clip.gif", "--format", "gif", "--no-zoom"])
+    #expect(inv.args == ["file": "/work/shot.png", "out": "/work/clip.gif", "format": "gif", "zoom": false])
+    #expect(inv.request(id: "r").timeoutMs == 300_000)
+    #expect(try run(["animate", "--doc", "last"]).args == ["doc": "last"])
+    #expect(failure(["animate", "--file", "a.png", "--doc", "last"]) != nil)
+    #expect(failure(["animate", "--format", "mov"]) != nil)
+}

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Imaging
 
 public enum Exporter {
@@ -16,7 +17,6 @@ public enum Exporter {
     public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage? = nil,
                               extended: ExtendedCanvas = .transparent, edges: EdgeFill? = nil, effected: CGImage? = nil) -> CGImage? {
         let content = document.canvasRect
-        let backdrop = document.backdrop
         let layout = document.backdropLayout
         let canvas = layout?.canvas ?? content.size
         let k = document.outputScale
@@ -27,17 +27,27 @@ public enum Exporter {
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
-        if k != 1 {
-            ctx.interpolationQuality = .high
-            ctx.scaleBy(x: CGFloat(w) / canvas.width, y: CGFloat(h) / canvas.height)
-        }
-        // From here on: canvas pixels, top-left origin.
-        ctx.translateBy(x: 0, y: canvas.height)
-        ctx.scaleBy(x: 1, y: -1)
+        render(base: base, document: document, scale: scale, assets: assets, wallpaper: wallpaper, extended: extended,
+               edges: edges, effected: effected, frame: nil, in: ctx)
+        return ctx.makeImage()
+    }
+
+    /// The same export into a caller's bitmap (a video pixel buffer for animation). Keep the
+    /// finished layout even when only some annotations are visible, including on device frames.
+    public static func render(base: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage?,
+                              extended: ExtendedCanvas, edges: EdgeFill?, effected: CGImage?, frame: AnimationPlan.Frame?, in ctx: CGContext) {
+        let content = document.canvasRect, backdrop = document.backdrop, layout = document.backdropLayout
+        let camera = frame?.camera ?? CGRect(origin: .zero, size: layout?.canvas ?? content.size)
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        if frame != nil || document.outputScale != 1 { ctx.interpolationQuality = .high }
+        ctx.translateBy(x: 0, y: CGFloat(ctx.height))
+        ctx.scaleBy(x: CGFloat(ctx.width) / camera.width, y: -CGFloat(ctx.height) / camera.height)
+        ctx.translateBy(x: -camera.minX, y: -camera.minY)
         if let backdrop, let layout, let device = layout.device {
             drawOnDevice(device, base: base, picture: effected ?? Self.picture(base: base, document: document, scale: scale), document: document,
-                         backdrop: backdrop, layout: layout, scale: scale, assets: assets, wallpaper: wallpaper, in: ctx)
-            return ctx.makeImage()
+                         backdrop: backdrop, layout: layout, scale: scale, assets: assets, wallpaper: wallpaper, frame: frame, in: ctx)
+            return
         }
 
         var imageRect = CGRect(origin: .zero, size: content.size)
@@ -72,7 +82,7 @@ public enum Exporter {
         ctx.translateBy(x: imageRect.minX - content.minX, y: imageRect.minY - content.minY)
         fillExtension(content, base: base, shown: shown, extended: extended, edges: edges, in: ctx)
         let picture = effected ?? Self.picture(base: base, document: document, scale: scale)
-        drawPicture(base: base, picture: picture, document: document, scale: scale, assets: assets, shown: shown, in: ctx) { $0.clip(to: shown) }
+        drawPicture(base: base, picture: picture, document: document, scale: scale, assets: assets, shown: shown, frame: frame, in: ctx) { $0.clip(to: shown) }
         ctx.restoreGState()
         if let backdrop, let layout {
             // Round the screenshot's corners (frame colour inside an inset, else the backdrop),
@@ -84,7 +94,6 @@ public enum Exporter {
                 ctx.clear(CGRect(origin: .zero, size: layout.canvas))
             }
         }
-        return ctx.makeImage()
     }
 
     /// The canvas past the image (`canvas` but `shown`, image pixels) in the image's background
@@ -111,16 +120,52 @@ public enum Exporter {
     /// pixels (y down). Annotations that read pixels (blur, magnifier) read the capture itself, not
     /// the effects: a redaction stays as strong and a magnifier as sharp whatever the effects do.
     private static func drawPicture(base: CGImage, picture: CGImage, document: EditorDocument, scale: CGFloat, assets: ImageAssets, shown: CGRect,
-                                    in ctx: CGContext, clipBase: (CGContext) -> Void) {
+                                    frame: AnimationPlan.Frame? = nil, in ctx: CGContext, clipBase: (CGContext) -> Void) {
         if !shown.isNull {
             ctx.saveGState()
             clipBase(ctx)
             AnnotationRenderer.drawUpright(picture, in: CGRect(x: 0, y: 0, width: base.width, height: base.height), ctx: ctx)
             ctx.restoreGState()
         }
-        AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets), clips: document.clips)
-        if !shown.isNull {
-            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
+        drawAnnotations(document, base: base, scale: scale, assets: assets, frame: frame, in: ctx)
+    }
+
+    static func drawAnnotations(_ document: EditorDocument, base: CGImage, scale: CGFloat, assets: ImageAssets,
+                                frame: AnimationPlan.Frame?, in ctx: CGContext) {
+        // Blur, pixelate and erase aren't part of the sequence: they're in every frame from the
+        // first, so the animation never shows what they hide.
+        var visible = document.annotations
+        var entering: UUID?
+        if let frame {
+            var order = 0
+            visible = document.annotations.filter { a in
+                guard !a.shape.isConceal else { return true }
+                order += 1
+                if order == frame.visible, frame.lastProgress < 1 { entering = a.id }
+                return order <= frame.visible
+            }
+        }
+        let progress = entering == nil ? 1 : frame?.lastProgress ?? 1
+        AnnotationRenderer.drawAll(visible, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets),
+                                   clips: document.clips, entering: entering, progress: progress)
+        let shown = document.shownRect
+        guard !shown.isNull else { return }
+        func dim(_ items: [Annotation]) {
+            AnnotationRenderer.drawSpotlights(items, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
+        }
+        if let entering, visible.contains(where: { $0.id == entering && $0.shape.isSpotlight }) {
+            // Crossfade the two shared dim masks. Existing holes stay open throughout.
+            ctx.saveGState()
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setAlpha(1 - progress)
+            dim(visible.filter { $0.id != entering })
+            ctx.setBlendMode(.plusLighter)
+            ctx.setAlpha(progress)
+            dim(visible)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        } else {
+            dim(visible)
         }
     }
 

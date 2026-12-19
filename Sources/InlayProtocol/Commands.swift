@@ -9,7 +9,7 @@ public enum Commands {
     public static let version = "0.4.2"
 
     /// Every command, grouped as `inlay --help` lists them.
-    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + redactCommands + layouts + diffCommands + mockups + guideCommands + storeCommands + recordCommands + pinCommands + prefsCommands + settingsCommands + client)
+    public static let all: [Command] = (system + capture + recognitionAndOpen + history + documents + effectCommands + redactCommands + layouts + diffCommands + mockups + guideCommands + storeCommands + recordCommands + animateCommands + pinCommands + prefsCommands + settingsCommands + client)
         .map(exportWording)
 
     /// `--export [PATH]` (added by `Command.init` to every editing command) overwrites its file on
@@ -58,6 +58,7 @@ public enum Commands {
         ("store-image", "App Store and social images at exact sizes: a screenshot on a device with a headline."),
         ("brand", "The brand kit store images use: colours, logo, font, caption style, watermark."),
         ("record", "Record the screen to an MP4 (and a GIF): start, stop, status, cancel."),
+        ("animate", "Export a screenshot as a short MP4 or looping GIF."),
         ("pin", "Pinned images on screen: list them, change opacity, click-through and position, close them."),
         ("prefs", "Per-app styles: the look Inlay learned, or was told, for each app's captures."),
         ("settings", "Read and change app settings."),
@@ -597,6 +598,7 @@ public enum Commands {
         Arg("thumbnail-auto-close", .enum, summary: "When the card closes by itself.", values: ["never", "5s", "10s", "30s", "60s"],
             default: "never"),
         Arg("capture-sound", .bool, summary: "Play the screen-capture sound.", default: false),
+        Arg("haptic-feedback", .bool, summary: "Tap the trackpad when something snaps into place.", default: true),
         Arg("save-format", .enum, summary: "Format for saved captures.", values: ["auto", "png", "jpeg", "heic"], default: "auto"),
         Arg("save-folder", .path, summary: "Where captures are saved.", default: "~/Desktop"),
         Arg("file-name-template", .string, summary: "strftime-style name for saved files.", default: "SCR-%Y%m%d-%T"),

@@ -224,6 +224,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         CropEdges.hit(r, at: p, tolerance: 5 * scale / max(scrollView.magnification, 0.01))
     }
 
+    /// A release that moved edges onto edges in the image: one haptic tap as they land (`SnapRelease`
+    /// tells a real snap from the snapper rounding to whole pixels).
+    private func tapIfSnapped(_ drawn: CGRect, _ snapped: CGRect) {
+        if SnapRelease.moved(drawn: drawn, snapped: snapped) { SLHaptics.snap() }
+    }
+
     /// Shapes whose box snaps to edges in the image when drawn.
     static func snappingShapes(_ s: Shape) -> Bool {
         switch s {
@@ -1024,7 +1030,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let snaps = !command && !g.usedShift
             if currentTool == .crop {
                 if let r = g.pendingCrop {
-                    setPendingCrop(snaps && !adjusted ? EdgeSnapper.snap(r, in: baseImage, radius: snapRadius) : r)
+                    let crop = snaps && !adjusted ? EdgeSnapper.snap(r, in: baseImage, radius: snapRadius) : r
+                    tapIfSnapped(r, crop)
+                    setPendingCrop(crop)
                 } else if op == nil, !hadPendingCrop, selectedID == nil {
                     // A plain click on empty space selects the uniform region under it.
                     setPendingCrop(EdgeSnapper.floodBounds(at: p, in: baseImage))
@@ -1040,7 +1048,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 }
             }
             if snaps, case .add(var a)? = op, let box = a.shape.box, Self.snappingShapes(a.shape) {
-                a.shape = a.shape.withBox(EdgeSnapper.snap(box, in: baseImage, radius: snapRadius))
+                let snapped = EdgeSnapper.snap(box, in: baseImage, radius: snapRadius)
+                tapIfSnapped(box, snapped)
+                a.shape = a.shape.withBox(snapped)
                 op = .add(a)
             }
             // A lift raises a card: its detail snaps to the card's edges, as a rectangle would, and the
@@ -1048,6 +1058,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             if case .add(var a)? = op, case .magnifier(_, let r, let z, let k?) = a.shape, k.look == .lift {
                 let drawn = k.sourceRect(radius: r, zoom: z)
                 let detail = snaps ? EdgeSnapper.snap(drawn, in: baseImage, radius: snapRadius) : drawn
+                tapIfSnapped(drawn, detail)
                 a.shape = MagnifierCallout.shape(detail: detail, zoom: z, lens: k.lens, connector: .none, look: .lift, smooth: k.smooth,
                                                  canvas: editorDocument.canvasRect, scale: scale, base: baseImage)
                 op = .add(a)

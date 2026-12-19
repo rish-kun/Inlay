@@ -121,3 +121,26 @@ private func page() -> CGImage {
     #expect(try RedactHandlers.kinds(DocArgs(json: [:]), default: rig.settings.redactKinds) == Set(SensitiveKind.allCases).subtracting([.name]))
     #expect(throws: CLIError.self) { try RedactHandlers.kinds(DocArgs(json: ["kinds": ["ssn"]]), default: []) }
 }
+
+/// With "Redact before Copy or Save" on, `animate` hides what it finds before the first frame, for
+/// an open document (as conceals in it, like the editor's Copy) and for a plain file.
+@Test @MainActor func animateRedactsFirstWhenSettingsSaySo() async throws {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    rig.settings.redactBeforeOutput = true
+    rig.settings.redactKinds = [.email, .key]
+    let d = try await rig.open(page())
+    let clip = try await rig.run("animate", ["doc": .string(d), "out": .string(rig.dir.appending(path: "doc.mp4").path), "zoom": false])
+    #expect((clip["redacted"]?.int ?? 0) >= 1, "\(clip)")
+    let list = try await rig.run("doc.annotations", ["doc": .string(d)])["annotations"]?.array ?? []
+    #expect(!list.isEmpty && list.allSatisfy { $0["type"]?.string == "blur" }, "\(list)")
+
+    let file = rig.dir.appending(path: "in.png")
+    let fromFile = try await rig.run("animate", ["file": .string(file.path), "out": .string(rig.dir.appending(path: "file.mp4").path),
+                                                 "zoom": false])
+    #expect((fromFile["redacted"]?.int ?? 0) >= 1, "\(fromFile)")
+
+    rig.settings.redactBeforeOutput = false
+    let plain = try await rig.run("animate", ["file": .string(file.path), "out": .string(rig.dir.appending(path: "plain.mp4").path)])
+    #expect(plain["redacted"] == nil)
+}

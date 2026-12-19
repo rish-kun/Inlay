@@ -36,6 +36,7 @@ Inlay is a student-built alternative to paid macOS screenshot apps, inspired by 
 
 - **Capture**: area, window (with or without shadow), fullscreen, scrolling (automatic or manual), and repeat last area. Press `⇧⌘6` for the All-in-One bar with a self-timer, and optionally hide desktop icons while capturing. If automatic scrolling needs Accessibility, Inlay says so clearly and gives you a button to open the setting.
 - **Record**: record an area, a window or the whole screen to MP4 with `⇧⌘7`, or with **Record** in the All-in-One bar. Show the pointer, click highlights and the shortcuts you press, and add microphone or system sound if you like. A small control pill stays out of the video. Trim afterwards and export as MP4 or GIF.
+- **Animate**: choose **File ▸ Export Animation…** to save a short MP4 or GIF. Zoom in gently and show annotations one at a time. The opening shows what’s under any blur or redaction.
 - **Annotate**: straight, curved and double arrows; plain, outlined and pill text; rectangles and ovals (outline or filled); highlighter, spotlight, numbered counters, blur and pixelate (including blur text only), magnifier, ruler, freehand, crop, rotate and Backdrop (gradient presets, solid colours, your wallpaper or your own image, in aspect ratios like 16:9 and 1:1). Copy or Save closes the editor automatically, and everything adapts to light and dark mode.
 - **Redact**: one click finds and hides email addresses, phone numbers, card numbers, API keys and tokens, IP addresses and more, all on your Mac. Review what was hidden, undo it, or have Inlay redact automatically before you copy or save.
 - **Layouts**: combine several captures into one image as a grid, masonry (great for a collage of tweets), row, column, fanned stack or set of devices. Start from **Combine** on the capture cards or **New Layout…** in the menu bar.
@@ -50,6 +51,8 @@ Inlay is a student-built alternative to paid macOS screenshot apps, inspired by 
 - **Share and pin**: recent shots stack neatly on a floating corner card. Hover to Copy or Save, swipe away to dismiss, drag an image straight into any app, or pin screenshots on top of everything.
 - **See-through pins**: make a pinned screenshot transparent and click-through to lay a design over the real app and check alignment. Nudge it, lock it in place, or switch on a difference view.
 - **Text, QR and colour**: recognize text (OCR) and QR codes, pick colours in HEX, RGB or OKLCH, and restore your last captures whenever you need them back.
+- **A calm start**: a short welcome guide takes you through the permissions. Each one turns green the moment you allow it, and the guide ends with your shortcuts and a first capture. Open it again any time from **Welcome Guide…** in the menu bar.
+- **Haptics**: on a Force Touch trackpad, you feel a light tap when a selection snaps onto a window or an edge. You can turn it off in Settings.
 
 <table align="center">
   <tr>
@@ -106,6 +109,7 @@ inlay ocr --doc last
 inlay doc add last arrow --from 120,80 --to 300,200
 inlay doc preview last --labels --grid 200 --out ./check.png
 inlay doc export last --out ~/Desktop/shot.png
+inlay animate --out ./steps.mp4
 ```
 
 The newer features work the same way. Here `d1`, `d2` and so on are the documents your captures return:

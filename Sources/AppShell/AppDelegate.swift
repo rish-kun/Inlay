@@ -5,12 +5,11 @@ import Editor
 import Imaging
 import Layouts
 import Overlay
+import SnaplineUI
 import os
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let didRequestScreenCaptureKey = "didRequestScreenCaptureAccess"
-
     let settings = Settings.shared
     let capture = CaptureService()
     private(set) var overlay: OverlayController?
@@ -28,6 +27,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         MainMenu.install()
+        // Allowed after this, Screen Recording needs a relaunch (the welcome guide says so).
+        OnboardingWindow.screenGrantedAtLaunch = Permissions.screenCaptureGranted
+        SLHaptics.isEnabled = settings.hapticFeedback
         #if !SNAPLINE_SELFTEST
         // The editor's tool options are remembered across editors and launches (self-test runs start from the defaults).
         ToolStyleMemory.shared = ToolStyleMemory(store: .standard)
@@ -110,14 +112,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.settingsChanged() }
         })
 
-        if !Permissions.screenCaptureGranted {
-            let defaults = UserDefaults.standard
-            if !defaults.bool(forKey: Self.didRequestScreenCaptureKey) {
-                defaults.set(true, forKey: Self.didRequestScreenCaptureKey)
-                Permissions.requestScreenCapture()
-            }
-            OnboardingWindow.show()
-        }
+        // The welcome guide on a first launch, or at Screen Recording while that's off. It asks for
+        // the permission through the system's prompt itself, from its Open System Settings button.
+        OnboardingWindow.settings = settings
+        OnboardingWindow.onTakeCapture = { [weak self] in Task { await self?.coordinator?.perform(.area) } }
+        OnboardingWindow.showAtLaunchIfNeeded()
     }
 
     /// Open editors keep what they show for Restore Previous Capture, as they would on close; a
@@ -141,6 +140,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appliedHideIcon = false
 
     private func settingsChanged() {
+        SLHaptics.isEnabled = settings.hapticFeedback
         if settings.hotkeys != appliedHotkeys {
             appliedHotkeys = settings.hotkeys
             registerHotkeys()
@@ -250,7 +250,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                     captureAfter: { [weak self] in Task { await self?.coordinator?.captureAfter() } },
                                                     compareLastTwo: { [weak self] in Task { await self?.coordinator?.compareLastTwo() } },
                                                     guideRows: { [weak self] in StatusMenu.guideRows(self?.coordinator) },
-                                                    storeImages: { [weak self] in self?.coordinator?.showStoreImages() }))
+                                                    storeImages: { [weak self] in self?.coordinator?.showStoreImages() },
+                                                    welcomeGuide: { OnboardingWindow.show(.menu) }))
             if let statusMenu { coordinator?.recorder.attach(statusMenu) }
         }
     }
