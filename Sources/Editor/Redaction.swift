@@ -91,4 +91,43 @@ final class RedactionState {
     }
     let review = SLPopover()
     weak var reviewView: RedactionReviewView?
+
+    /// The one reading of an image for some kinds: shared by a reading started early (the editor
+    /// opening with "Redact before Copy or Save" on, or the capture's own automatic outputs) and
+    /// the Redact, Copy or Save that needs it, so an image is read once and an output rarely waits.
+    private var reading: (base: CGImage, kinds: Set<SensitiveKind>, task: Task<[SensitiveFinding]?, Never>)?
+
+    /// Whether a reading of `base` for `kinds` is running or done.
+    func hasReading(of base: CGImage, kinds: Set<SensitiveKind>) -> Bool {
+        reading.map { $0.base === base && $0.kinds == kinds } ?? false
+    }
+
+    /// The reading of `base` for `kinds`: the shared one when there is one, else a new one, started
+    /// now (`read`, or the scanner).
+    @discardableResult
+    func start(_ base: CGImage, kinds: Set<SensitiveKind>,
+               using read: (@MainActor () async -> [SensitiveFinding]?)? = nil) -> Task<[SensitiveFinding]?, Never> {
+        if let r = reading, r.base === base, r.kinds == kinds { return r.task }
+        reading?.task.cancel()
+        let scanner = scanner
+        let task = Task { @MainActor in await (read ?? { await scanner(base, kinds) })() }
+        reading = (base, kinds, task)
+        return task
+    }
+
+    /// What `kinds` finds in `base`, from the shared reading (`start`). Cancelling the caller stops
+    /// the reading. A failed reading isn't kept, so the next one reads the image again.
+    func read(_ base: CGImage, kinds: Set<SensitiveKind>,
+              using read: (@MainActor () async -> [SensitiveFinding]?)? = nil) async -> [SensitiveFinding]? {
+        let task = start(base, kinds: kinds, using: read)
+        let found = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if found == nil, reading?.task == task { reading = nil }
+        return found
+    }
+
+    /// Stops a reading in progress (the editor closed).
+    func cancelReading() {
+        reading?.task.cancel()
+        reading = nil
+    }
 }

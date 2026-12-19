@@ -32,7 +32,7 @@ extension EditorWindowController {
         finishTextEditing()
         let base = baseImage
         // Cancelling the task stops the helper.
-        let read = await redaction.scanner(base, kinds)
+        let read = await redaction.read(base, kinds: kinds)
         if Task.isCancelled { throw .cancelled }
         guard let found = read else { throw .failed("The image couldn't be read") }
         guard baseImage === base else { throw .failed("The image changed while it was being read") }
@@ -234,6 +234,32 @@ extension EditorWindowController {
     }
 
     // MARK: Before an output
+
+    /// With "Redact before Copy or Save" on, starts reading the image in the background as the
+    /// editor opens, so the first Copy or Save finds the work done instead of waiting for it. Runs a
+    /// turn after `show`, so a reading the capture already started (`shareSensitiveReading`) is used.
+    @discardableResult
+    func prefetchSensitiveReading() -> Task<Void, Never>? {
+        let kinds = preferences.redaction.kinds
+        guard preferences.redaction.beforeOutput, !kinds.isEmpty, redactsBeforeOutput, !hasClosed else { return nil }
+        let r = redaction, base = baseImage
+        guard !r.hasReading(of: base, kinds: kinds) else { return nil }
+        r.start(base, kinds: kinds)
+        // Awaited, so a failed reading is dropped and the next output reads again.
+        return Task { _ = await r.read(base, kinds: kinds) }
+    }
+
+    /// Uses a reading of this editor's image that's already under way elsewhere (the capture's
+    /// automatic copy or save, or its card), instead of reading the image a second time.
+    @discardableResult
+    public func shareSensitiveReading(of image: CGImage, kinds: Set<SensitiveKind>,
+                                      _ read: @escaping @MainActor () async -> [SensitiveFinding]?) -> Task<Void, Never>? {
+        guard image === baseImage, kinds == preferences.redaction.kinds, !kinds.isEmpty else { return nil }
+        let r = redaction
+        guard !r.hasReading(of: image, kinds: kinds) else { return nil }
+        r.start(image, kinds: kinds, using: read)
+        return Task { _ = await r.read(image, kinds: kinds) }
+    }
 
     /// Whether Copy or Save has to read the image first: Settings says so and this image hasn't
     /// been scanned for these kinds yet (what the user un-redacted after a scan stays as they left it).

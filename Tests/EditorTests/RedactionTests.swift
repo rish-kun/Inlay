@@ -175,3 +175,55 @@ private func rendered(_ text: String) -> CGImage {
     nothingChosen.preferences.redaction.kinds = []
     #expect(nothingChosen.dragOutContent() == nil, "no kinds to look for: the drag goes as it is")
 }
+
+/// With "Redact before Copy or Save" on, the editor reads the image as it opens, and the Copy that
+/// follows uses that reading instead of reading the image again.
+@Test @MainActor func theImageIsReadOnceAheadOfTheFirstCopy() async throws {
+    var copies = 0
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    let e = EditorWindowController(image: TestImages.solid(width: 600, height: 200, rgba: (250, 250, 250, 255)), scale: 1, escCopies: true,
+                                   actions: EditorActions(copy: { _ in copies += 1; return nil }, save: noop, saveAs: noop, pin: noop))
+    e.preferences.redaction.beforeOutput = true
+    e.preferences.redaction.kinds = [.email, .key]
+    var scans = 0
+    e.redaction.scanner = { _, _ in
+        scans += 1
+        try? await Task.sleep(for: .milliseconds(50))
+        return findings
+    }
+    let ahead = e.prefetchSensitiveReading()
+    #expect(ahead != nil && e.prefetchSensitiveReading() == nil)   // a second call shares the first reading
+    e.copyImage(nil)                                   // while the reading is still running
+    _ = await e.redactionStore?.task?.value
+    #expect(scans == 1 && copies == 1 && conceals(e).count == 3)
+    // Off, or with nothing to look for: no reading ahead.
+    let off = makeEditor()
+    var offScans = 0
+    off.redaction.scanner = { _, _ in offScans += 1; return [] }
+    #expect(off.prefetchSensitiveReading() == nil)
+    off.preferences.redaction.beforeOutput = true
+    off.preferences.redaction.kinds = []
+    #expect(off.prefetchSensitiveReading() == nil && offScans == 0)
+}
+
+/// A reading already under way for the capture (its automatic copy, or its card) is the editor's
+/// reading too; a failed one isn't kept, so the next output tries again.
+@Test @MainActor func aSharedReadingIsUsedAndAFailedOneIsntKept() async throws {
+    let e = makeEditor()
+    let image = e.baseImage
+    e.preferences.redaction.beforeOutput = true
+    e.preferences.redaction.kinds = [.email]
+    var own = 0, shared = 0
+    e.redaction.scanner = { _, _ in own += 1; return findings }
+    let failed = try #require(e.shareSensitiveReading(of: image, kinds: [.email]) { shared += 1; return nil })
+    await failed.value
+    #expect(shared == 1 && !e.redaction.hasReading(of: image, kinds: [.email]))
+    let found = await e.redaction.read(image, kinds: [.email])
+    #expect(found?.count == 3 && own == 1)
+    #expect(e.redaction.hasReading(of: image, kinds: [.email]))
+    // Already read, another image, or other kinds: nothing shared.
+    #expect(e.shareSensitiveReading(of: image, kinds: [.email]) { shared += 1; return [] } == nil)
+    #expect(e.shareSensitiveReading(of: TestImages.solid(width: 10, height: 10, rgba: (0, 0, 0, 255)), kinds: [.email]) { [] } == nil)
+    #expect(e.shareSensitiveReading(of: image, kinds: [.key]) { [] } == nil)
+    #expect(shared == 1)
+}

@@ -541,6 +541,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         FlowTrace.mark("showWindow returned")
         #endif
         window.makeFirstResponder(canvas)
+        Task { @MainActor [weak self] in self?.prefetchSensitiveReading() }
         // A tall image (a scrolling capture) opens fitted to its width, at its top.
         if let clip = clipView, canvas.frame.height > clip.bounds.height { scrollToTop() }
         NSApp.activate()
@@ -751,6 +752,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     public func windowWillClose(_ notification: Notification) {
         hasClosed = true
+        redactionStore?.cancelReading()
         uncountOpen()
         onClose?()
         removeObservers()

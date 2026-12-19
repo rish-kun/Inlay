@@ -29,6 +29,7 @@ public final class OutputRedaction {
     let mode: ConcealMode
     let scanner: Scanner
     private var task: Task<Outcome, Never>?
+    private var reading: Task<[SensitiveFinding]?, Never>?
 
     /// `style`: Settings' redaction style; nil uses the Blur tool's default mode.
     public init(image: CGImage, scale: CGFloat, preferences: RedactionPreferences, scanner: @escaping Scanner = OutputRedaction.ocr) {
@@ -39,19 +40,45 @@ public final class OutputRedaction {
         self.scanner = scanner
     }
 
-    /// The outcome, worked out on first use and shared after.
+    /// The kinds looked for (Settings ▸ Privacy).
+    public var lookingFor: Set<SensitiveKind> { kinds }
+
+    /// What the one reading of the image found (nil: it couldn't be read), started on first use and
+    /// shared after: by every output here, and by an editor opened on the same capture.
+    public func findings() async -> [SensitiveFinding]? {
+        if let reading { return await reading.value }
+        guard !kinds.isEmpty else { return [] }
+        let image = image, kinds = kinds, scanner = scanner
+        let t = Task { @MainActor in await scanner(image, kinds) }
+        reading = t
+        return await t.value
+    }
+
+    /// Starts reading the image now, in the background, so the first output doesn't wait for it.
+    public func prefetch() {
+        guard task == nil else { return }
+        Task { _ = await outcome() }
+    }
+
+    /// The outcome, worked out on first use and shared after. The redacted copy is drawn off the
+    /// main thread.
     public func outcome() async -> Outcome {
         if let task { return await task.value }
-        let image = image, scale = scale, kinds = kinds, mode = mode, scanner = scanner
+        let image = image, scale = scale, mode = mode
         let t = Task { @MainActor () -> Outcome in
-            guard !kinds.isEmpty else { return .unchanged }
-            guard let found = await scanner(image, kinds) else { return .unreadable }
+            guard let found = await self.findings() else { return .unreadable }
             guard !found.isEmpty else { return .unchanged }
-            guard let out = Self.render(image, scale: scale, covering: found, mode: mode) else { return .unreadable }
+            guard let out = await Self.renderInBackground(image, scale: scale, covering: found, mode: mode) else { return .unreadable }
             return .redacted(out, count: found.count)
         }
         task = t
         return await t.value
+    }
+
+    @concurrent
+    nonisolated static func renderInBackground(_ image: CGImage, scale: CGFloat, covering findings: [SensitiveFinding],
+                                               mode: ConcealMode) async -> CGImage? {
+        render(image, scale: scale, covering: findings, mode: mode)
     }
 
     /// `image` with a conceal in `mode` over each finding, at its own pixel size.

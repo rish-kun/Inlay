@@ -111,3 +111,23 @@ private func grey(_ image: CGImage, _ x: Int, _ y: Int) -> Int {
         #expect(await unreadable.dragContent?().value == nil, "nothing is dropped when the image couldn't be checked")
     }
 }
+
+/// A capture is read once however its outputs ask: reading ahead (the card appearing), the
+/// findings an editor opened on it shares, and the redacted image all use that one reading, and
+/// the redacted copy is drawn off the main thread.
+@Test @MainActor func aCaptureIsReadOnceAheadAndShared() async {
+    var scans = 0
+    let image = shot()
+    let redaction = OutputRedaction(image: image, scale: 1, preferences: RedactionPreferences(kinds: [.key], beforeOutput: true)) { _, _ in
+        scans += 1
+        try? await Task.sleep(for: .milliseconds(30))
+        return [key]
+    }
+    #expect(redaction.lookingFor == [.key])
+    redaction.prefetch()
+    redaction.prefetch()
+    #expect(await redaction.findings() == [key])
+    guard case .redacted(let out, let count) = await redaction.outcome() else { Issue.record("not redacted"); return }
+    #expect(count == 1 && out.width == image.width && grey(out, 100, 50) > 20)
+    #expect(scans == 1)
+}
