@@ -1,3 +1,4 @@
+import SnaplineUI
 import AppKit
 import Testing
 import TestSupport
@@ -164,4 +165,19 @@ private func near(_ p: RGBA8, _ hex: UInt32, tolerance: Int = 24) -> Bool {
         let px = PixelReader.sample(img, pixelRect: CGRect(x: 10, y: 150, width: 10, height: 10), convertToSRGB: true)
         #expect(!px.isEmpty && px.allSatisfy { $0.r > 240 && $0.g < 20 && $0.b < 20 }, "\(name)")
     }
+}
+
+@Test @MainActor func animationSheetDefaultsAndRedactionNotice() throws {
+    let editor = makeEditor(Exports())
+    let sheet = AnimationSheet(editor: editor)
+    let content = try #require(sheet.contentView)
+    #expect(content.subviews.allSatisfy { content.bounds.contains($0.frame) })
+    let groups = content.subviews.compactMap { $0 as? SLRadioGroup }
+    #expect(groups.map { $0.options[$0.selectedIndex] } == ["MP4", "Normal"])
+    #expect(content.subviews.compactMap { $0 as? SLCheckbox }.first?.isOn == true)
+    editor.apply(.add(Annotation(id: UUID(), shape: .conceal(CGRect(x: 30, y: 20, width: 60, height: 30),
+                                                          mode: .blur, regions: []), style: .default)))
+    let notice = AnimationSheet(editor: editor)
+    let labels = try #require(notice.contentView).subviews.compactMap { $0 as? SLLabel }
+    #expect(labels.contains { $0.text.contains("Rasterize") && $0.frame.height >= $0.intrinsicContentSize.height })
 }

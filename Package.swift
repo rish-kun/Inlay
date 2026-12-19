@@ -15,7 +15,7 @@ let package = Package(
     targets: [
         .executableTarget(name: "Inlay", dependencies: ["AppShell", "Capture", "Recognition"], swiftSettings: settings),
         .target(name: "AppShell", dependencies: ["Capture", "Overlay", "Editor", "Imaging", "Annotations", "SnaplineUI", "Recognition", "Pin", "ScrollCapture", "InlayProtocol", "Layouts", "Recording", "Publish"], swiftSettings: settings),
-        .target(name: "Editor", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Recognition", "Layouts"], swiftSettings: settings),
+        .target(name: "Editor", dependencies: ["Recording", "Annotations", "Imaging", "SnaplineUI", "Recognition", "Layouts"], swiftSettings: settings),
         // Shottr-style custom-drawn controls; AppKit only.
         .target(name: "SnaplineUI", swiftSettings: settings),
         .target(name: "Overlay", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
@@ -27,7 +27,7 @@ let package = Package(
         // Scrolling capture: frame matching, stitching and the capture session.
         .target(name: "ScrollCapture", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         // Screen recording: ScreenCaptureKit → MP4, click and key overlays, GIF and trim export, and its windows.
-        .target(name: "Recording", dependencies: ["Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
+        .target(name: "Recording", dependencies: ["Annotations", "Capture", "Imaging", "SnaplineUI"], swiftSettings: settings),
         // Guides (step-by-step how-tos from captures) and store and social images: their models, exports and windows.
         .target(name: "Publish", dependencies: ["Annotations", "Imaging", "SnaplineUI", "Editor"], swiftSettings: settings),
         // Floating pinned screenshots.
@@ -60,7 +60,7 @@ let package = Package(
         .testTarget(name: "RecognitionTests", dependencies: ["Recognition", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "InlayProtocolTests", dependencies: ["InlayProtocol"], swiftSettings: settings),
         .testTarget(name: "LayoutsTests", dependencies: ["Layouts", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
-        .testTarget(name: "RecordingTests", dependencies: ["Recording", "TestSupport"], swiftSettings: settings),
+        .testTarget(name: "RecordingTests", dependencies: ["Annotations", "Recording", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "PublishTests", dependencies: ["Publish", "Annotations", "Imaging", "TestSupport"], swiftSettings: settings),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell", "Capture", "Overlay", "TestSupport", "Recognition"], swiftSettings: settings),
     ]
