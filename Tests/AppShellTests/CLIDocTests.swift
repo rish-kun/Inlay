@@ -253,3 +253,22 @@ private func isRed(_ p: RGBA8?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.
     let loupe = try await rig.run("doc.add", ["doc": .string(d), "type": "magnifier", "at": [60, 60], "radius": 30])
     #expect(loupe["annotation"]?["source"] == nil)
 }
+
+@Test @MainActor func animateLastDocumentAndFile() async throws {
+    let rig = Rig()
+    defer { rig.tearDown() }
+    let d = try await rig.open()
+    _ = try await rig.run("doc.add", ["doc": .string(d), "type": "arrow", "from": [20, 40], "to": [80, 90]])
+    let gif = rig.dir.appending(path: "steps.gif")
+    let clip = try await rig.run("animate", ["out": .string(gif.path), "zoom": false])
+    #expect(clip["path"]?.string == gif.path && clip["format"] == "gif" && clip["fps"] == 15)
+    #expect((clip["bytes"]?.int ?? 0) > 0 && clip["width"] == 200)
+    #expect(rig.editor(d)?.scriptIsShown == false)
+    let data = try Data(contentsOf: gif)
+    await #expect(throws: CLIError.self) { _ = try await rig.run("animate", ["out": .string(gif.path)]) }
+    #expect(try Data(contentsOf: gif) == data)
+    let file = rig.dir.appending(path: "in-0.png")
+    let video = try await rig.run("animate", ["file": .string(file.path), "format": "mp4", "out": .string(rig.dir.path)])
+    #expect(video["format"] == "mp4" && video["fps"] == 30 && video["height"] == 120)
+    #expect(rig.sessions.all.count == 1)
+}

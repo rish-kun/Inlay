@@ -8,7 +8,7 @@ extension Exporter {
     /// device and the fill, and last the spotlights' dim over the crop, as the canvas layers them
     /// (and as the export without a device draws them). `ctx` is y-down canvas pixels.
     static func drawOnDevice(_ device: PlacedDevice, base: CGImage, picture: CGImage, document: EditorDocument, backdrop: Backdrop,
-                             layout: BackdropLayout, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage?, in ctx: CGContext) {
+                             layout: BackdropLayout, scale: CGFloat, assets: ImageAssets, wallpaper: CGImage?, frame: AnimationPlan.Frame?, in ctx: CGContext) {
         let canvas = CGRect(origin: .zero, size: layout.canvas)
         let content = document.canvasRect, shown = document.shownRect
         // Image pixels to canvas pixels.
@@ -35,11 +35,7 @@ extension Exporter {
         ctx.restoreGState()
         ctx.saveGState()
         ctx.concatenate(toCanvas)
-        AnnotationRenderer.drawAll(document.annotations, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets), clips: document.clips)
-        // The spotlights dim what the crop shows, annotations included, above everything.
-        if !shown.isNull {
-            AnnotationRenderer.drawSpotlights(document.annotations, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
-        }
+        drawAnnotations(document, base: base, scale: scale, assets: assets, frame: frame, in: ctx)
         ctx.restoreGState()
         BackdropRenderer.forEachCorner(of: canvas, radius: backdrop.outerRadius * scale, in: ctx) { ctx.clear(canvas) }
     }
