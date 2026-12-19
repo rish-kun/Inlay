@@ -145,7 +145,8 @@ public enum OCRProcess {
 
         init?(_ header: Header, image: CGImage) {
             let w = header.width, h = header.height
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            guard OCRProcess.validDimensions(width: w, height: h),
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                   var head = try? JSONEncoder().encode(header) else { return nil }
@@ -175,9 +176,15 @@ public enum OCRProcess {
     /// refused before anything is allocated.
     static let maxPixels = 16_384 * 16_384
 
+    /// Checks dimensions before any multiplication, since malformed helper input is untrusted.
+    static func validDimensions(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxPixels / height
+    }
+
     /// An image over `pixels` (BGRA, `width * 4` bytes a row), freed with the image: no copy.
     static func image(_ header: Header, pixels: UnsafeMutableRawPointer) -> CGImage? {
         let w = header.width, h = header.height
+        guard OCRProcess.validDimensions(width: w, height: h) else { pixels.deallocate(); return nil }
         guard let provider = CGDataProvider(dataInfo: pixels, data: pixels, size: w * h * 4,
                                             releaseData: { info, _, _ in info?.deallocate() }) else {
             pixels.deallocate()
@@ -204,12 +211,12 @@ public enum OCRProcess {
             if newline == nil, head.count > 64 * 1024 { return nil }
         }
         guard let nl = newline, let header = try? JSONDecoder().decode(Header.self, from: head[..<nl]),
-              header.width > 0, header.height > 0, header.width * header.height <= maxPixels else { return nil }
+              validDimensions(width: header.width, height: header.height) else { return nil }
         let size = header.width * header.height * 4
         let pixels = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
         // What came with the header line.
         let early = head[(nl + 1)...].prefix(size)
-        early.withUnsafeBytes { pixels.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        if !early.isEmpty { early.withUnsafeBytes { pixels.copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
         var filled = early.count
         while filled < size {
             let n = read(fd, pixels + filled, size - filled)
@@ -224,7 +231,7 @@ public enum OCRProcess {
               let header = try? JSONDecoder().decode(Header.self, from: data[data.startIndex..<nl]) else { return nil }
         let pixels = data[(nl + 1)...]
         let w = header.width, h = header.height
-        guard w > 0, h > 0, pixels.count == w * h * 4, let provider = CGDataProvider(data: Data(pixels) as CFData),
+        guard validDimensions(width: w, height: h), pixels.count == w * h * 4, let provider = CGDataProvider(data: Data(pixels) as CFData),
               let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
@@ -240,7 +247,7 @@ public enum OCRProcess {
         let request = readRequest(from: STDIN_FILENO)
         let done = DispatchSemaphore(value: 0)
         Task.detached {
-            let reply = if let (header, image) = request { await handle(header, image: image) } else { Reply() }
+            let reply = if let (header, image) = request { await handle(header, image: image) } else { Reply(unreadable: true) }
             var out = (try? JSONEncoder().encode(reply)) ?? Data("{}".utf8)
             out.append(UInt8(ascii: "\n"))
             FileHandle.standardOutput.write(out)
@@ -253,7 +260,7 @@ public enum OCRProcess {
     }
 
     static func handle(_ data: Data) async -> Reply {
-        guard let (header, image) = decode(data) else { return Reply() }
+        guard let (header, image) = decode(data) else { return Reply(unreadable: true) }
         return await handle(header, image: image)
     }
 

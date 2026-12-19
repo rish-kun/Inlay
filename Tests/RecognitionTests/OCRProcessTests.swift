@@ -28,7 +28,7 @@ import TestSupport
 
 @Test func helperHandlesARequestInProcess() async {
     let reply = await OCRProcess.handle(Data("garbage\n".utf8))
-    #expect(reply == OCRProcess.Reply())
+    #expect(reply.unreadable)
 }
 
 /// The helper reads a request straight into one buffer of the pixels' size, from a pipe that
@@ -57,4 +57,16 @@ import TestSupport
     #expect(viaPipe(data.prefix(data.count - 10)) == nil)
     let huge = Data(#"{"kind":"text","width":100000,"height":100000}"#.utf8) + Data([10])
     #expect(viaPipe(huge) == nil)
+}
+
+@Test func overflowingDimensionsAreRejectedBeforeComputingTheByteCount() throws {
+    for (width, height) in [(Int.max, 2), (2, Int.max), (Int.max, 1), (0, 1), (1, 0), (-1, -1)] {
+        let header = OCRProcess.Header(kind: .sensitive, width: width, height: height, language: nil)
+        let bytes = try JSONEncoder().encode(header) + Data([10])
+        #expect(OCRProcess.decode(bytes) == nil)
+        let pipe = Pipe()
+        try pipe.fileHandleForWriting.write(contentsOf: bytes)
+        try pipe.fileHandleForWriting.close()
+        #expect(OCRProcess.readRequest(from: pipe.fileHandleForReading.fileDescriptor) == nil)
+    }
 }

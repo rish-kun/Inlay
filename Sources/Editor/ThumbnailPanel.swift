@@ -22,6 +22,8 @@ public struct ThumbnailActions {
     /// What a drag-out drops instead of the capture: the capture redacted first (Settings ▸
     /// Privacy), or nil from the task when it couldn't be checked. Nil: the capture as it is.
     public var dragContent: (@MainActor () -> Task<CGImage?, Never>)?
+    /// Releases this card’s interest in the reading on every permanent removal.
+    public var cancel: @MainActor () -> Void = {}
     public var close: @MainActor () -> Void
     public init(edit: @escaping @MainActor () -> Void, copy: @escaping @MainActor () -> Void,
                 save: @escaping @MainActor () -> Void, ocr: @escaping @MainActor () -> Void = {},
@@ -1056,6 +1058,7 @@ public final class ThumbnailPanel {
 
     private func tearDown() {
         tornDown = true
+        actions.cancel()
         send(.tearDown)   // releases the hot keys, the timer and every monitor
         Self.handKeysOn()
         countdownTimer?.cancel()

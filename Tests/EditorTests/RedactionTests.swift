@@ -1,6 +1,7 @@
 import AppKit
 import Annotations
 import CoreText
+import Imaging
 import Recognition
 import Testing
 import TestSupport
@@ -226,4 +227,105 @@ private func rendered(_ text: String) -> CGImage {
     #expect(e.shareSensitiveReading(of: TestImages.solid(width: 10, height: 10, rgba: (0, 0, 0, 255)), kinds: [.email]) { [] } == nil)
     #expect(e.shareSensitiveReading(of: image, kinds: [.key]) { [] } == nil)
     #expect(shared == 1)
+}
+
+/// The dark panel on the paste should be replaced with its light border, even if there's
+/// already a conceal at the same coordinates underneath it.
+@Test @MainActor func copyChecksPastedPixelsAndRemapsThemWithoutRepeatingOCR() async throws {
+    var copied: SharedPNG?
+    let noop: @MainActor (CGImage) -> Void = { _ in }
+    let base = TestImages.solid(width: 600, height: 200, rgba: (0, 0, 0, 255))
+    let e = EditorWindowController(image: base, scale: 1, escCopies: true,
+                                   actions: EditorActions(copy: { copied = $0; return nil }, save: noop, saveAs: noop, pin: noop))
+    let pb = NSPasteboard.withUniqueName()
+    defer { pb.releaseGlobally() }
+    e.annotationPasteboard = pb
+    e.preferences.redaction = RedactionPreferences(kinds: [.key], style: .solid, beforeOutput: true)
+    let paste = TestImages.panels()
+    var scans = 0
+    e.redaction.scanner = { image, kinds in
+        scans += 1
+        #expect(kinds == [.key])
+        if image === base { return [] }
+        #expect(image === paste)
+        return [SensitiveFinding(kind: .key, text: "fake", box: TestImages.panelA.insetBy(dx: -4, dy: -4))]
+    }
+    e.copyImage(nil)
+    _ = await e.redaction.task?.value
+    #expect(scans == 1 && copied != nil)
+    copied = nil
+    let center = CGPoint(x: 150, y: 60)
+    try e.scriptErase(CGRect(x: 100, y: 20, width: 120, height: 90))
+    let a = e.scriptInsertImage(paste, sourceScale: 1, rect: CGRect(x: 100, y: 20, width: 150, height: 120), select: true)
+    let before = try #require(e.exportImage())
+    #expect(PixelReader.color(before, at: center)!.r < 70)
+    e.copy(nil) // ⌘C while the paste is selected mustn't include a raw annotation PNG.
+    _ = await e.redaction.task?.value
+    #expect(pb.data(forType: AnnotationClip.type) == nil)
+    let data = try #require(copied?.pngData(waitingAtMost: 5))
+    let src = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let out = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+    #expect(PixelReader.color(out, at: center)!.r > 220)
+    #expect(scans == 2 && conceals(e).count == 2 && !e.redactsBeforeOutput)
+
+    // The same image past the base's edge is visible on the extended canvas.
+    e.apply(.update(old: a, new: AnnotationEditing.moved(a, dx: 520, dy: 0)))
+    let drag = try #require(e.dragOutContent())
+    let extended = try #require(await drag.value)
+    #expect(PixelReader.color(extended, at: CGPoint(x: 670, y: 60))!.r > 220)
+    #expect(scans == 2)
+}
+
+@Test @MainActor func anUnreadablePasteBlocksAllOutputsAndCanBeRetried() async throws {
+    let e = makeEditor()
+    e.preferences.redaction = RedactionPreferences(kinds: [.key], beforeOutput: true)
+    let paste = TestImages.panels()
+    var reads = 0, outputs = 0
+    e.redaction.scanner = { image, _ in
+        guard image === paste else { return [] }
+        reads += 1
+        return reads < 3 ? nil : []
+    }
+    _ = try await e.scanSensitive(kinds: [.key])
+    e.scriptInsertImage(paste, sourceScale: 1)
+    e.redactingFirst { outputs += 1 }
+    _ = await e.redaction.task?.value
+    #expect(outputs == 0 && e.redactsBeforeOutput)
+    let drag = try #require(e.dragOutContent())
+    #expect(await drag.value == nil)
+    e.redactingFirst { outputs += 1 }
+    _ = await e.redaction.task?.value
+    #expect(outputs == 1 && reads == 3)
+}
+
+@Test @MainActor func insertingAnImageDuringAReadBlocksThePendingOutput() async {
+    let e = makeEditor()
+    e.preferences.redaction.beforeOutput = true
+    var outputs = 0
+    e.redaction.scanner = { [weak e] _, _ in
+        e?.scriptInsertImage(TestImages.panels(), sourceScale: 1)
+        return []
+    }
+    e.redactingFirst { outputs += 1 }
+    _ = await e.redaction.task?.value
+    #expect(outputs == 0 && e.redactsBeforeOutput)
+}
+
+@Test @MainActor func cancellingOneReaderLeavesTheOtherReaderAndTheCacheAlone() async {
+    let e = makeEditor()
+    var scans = 0
+    var resume: CheckedContinuation<Void, Never>?
+    e.redaction.scanner = { _, _ in
+        scans += 1
+        await withCheckedContinuation { resume = $0 }
+        return Task.isCancelled ? nil : findings
+    }
+    let first = Task.immediate { await e.redaction.read(e.baseImage, kinds: [.key]) }
+    let second = Task.immediate { await e.redaction.read(e.baseImage, kinds: [.key]) }
+    first.cancel()
+    #expect(await first.value == nil)
+    resume?.resume()
+    #expect(await second.value == findings)
+    #expect(await e.redaction.read(e.baseImage, kinds: [.key]) == findings)
+    #expect(scans == 1)
 }

@@ -131,3 +131,66 @@ private func grey(_ image: CGImage, _ x: Int, _ y: Int) -> Int {
     #expect(count == 1 && out.width == image.width && grey(out, 100, 50) > 20)
     #expect(scans == 1)
 }
+
+@Test @MainActor func dismissingACardStopsItsAbandonedReading() async {
+    let rig = Rig(on: true)
+    let image = shot()
+    var cancelled = false
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let check = OutputRedaction(image: image, scale: 1, preferences: rig.settings.redaction) { _, _ in
+        for await _ in gate {}
+        cancelled = Task.isCancelled
+        return nil
+    }
+    let actions = rig.coordinator.cardActions(image, scale: 1, historyID: nil, redaction: check)
+    check.prefetch()
+    actions.cancel()
+    await rig.settle { cancelled }
+    #expect(cancelled)
+}
+
+@Test @MainActor func aPendingOutputKeepsTheReadingAfterDismissal() async {
+    let rig = Rig(on: true)
+    let image = shot()
+    var scans = 0
+    var resume: CheckedContinuation<Void, Never>?
+    let check = OutputRedaction(image: image, scale: 1, preferences: rig.settings.redaction) { _, _ in
+        scans += 1
+        await withCheckedContinuation { resume = $0 }
+        return Task.isCancelled ? nil : [key]
+    }
+    check.prefetch()
+    let pending = Task.immediate { await check.outcome() }
+    check.cancel()
+    await Task.yield()
+    resume?.resume()
+    guard case .redacted(let out, _) = await pending.value else { Issue.record("lost the output"); return }
+    #expect(scans == 1 && grey(out, 100, 50) > 200)
+}
+
+@Test @MainActor func anEditorTakesOverTheCardReadingAndReleasesItOnClose() async throws {
+    let rig = Rig(on: true)
+    let image = shot()
+    var scans = 0, cancelled = false
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let check = OutputRedaction(image: image, scale: 1, preferences: rig.settings.redaction) { _, _ in
+        scans += 1
+        for await _ in gate {}
+        cancelled = Task.isCancelled
+        return nil
+    }
+    var opened: EditorWindowController?
+    rig.coordinator.presentEditor = { editor, _, _ in opened = editor }
+    let actions = rig.coordinator.cardActions(image, scale: 1, historyID: nil, redaction: check)
+    check.prefetch()
+    actions.cancel() // the card leaves before invoking Edit
+    actions.edit()
+    let editor = try #require(opened)
+    await Task.yield()
+    #expect(scans == 1 && !cancelled)
+    editor.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+    await rig.settle { cancelled }
+    #expect(scans == 1 && cancelled)
+}

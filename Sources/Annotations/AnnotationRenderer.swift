@@ -133,8 +133,9 @@ public enum AnnotationRenderer {
     /// from the base plus everything drawn below it, exactly as the canvas shows it. An
     /// annotation with a rect in `clips` (a crop cut it) is drawn only inside it.
     public static func drawAll(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat, context: RenderContext,
-                               cache: ConcealCache = ConcealCache(), clips: [UUID: CGRect] = [:],
+                               cache: ConcealCache? = nil, clips: [UUID: CGRect] = [:],
                                entering: UUID? = nil, progress: CGFloat = 1) {
+        let cache = cache ?? ConcealCache(clips: clips)
         for (i, a) in annotations.enumerated() where !a.shape.isSpotlight {
             let clip = clips[a.id]
             let isEntering = progress < 1 && a.id == entering && !a.shape.isConceal
@@ -170,11 +171,21 @@ public enum AnnotationRenderer {
                 if group { ctx.endTransparencyLayer() }
                 if isEntering || clip != nil { ctx.restoreGState() }
             }
-            if a.shape.isConceal {
-                if let patch = Conceal.render(a, below: Array(annotations[..<i]), context: context, scale: scale, cache: cache) {
-                    ctx.saveGState()
+            if case .conceal(let rect, let mode, _) = a.shape {
+                ctx.saveGState()
+                defer { ctx.restoreGState() }
+                // A transparent patch (e.g. an erase on a transparent paste) must replace the
+                // original pixels. If allocation fails, cover the box with an opaque fallback.
+                let below = Array(annotations[..<i])
+                if let patch = Conceal.render(a, below: below, context: context, scale: scale, cache: cache) {
+                    if !mode.isTextOnly { ctx.setBlendMode(.copy) }
                     drawUpright(patch.image, in: patch.rect, ctx: ctx)
-                    ctx.restoreGState()
+                } else {
+                    let area = rect.integral.intersection(Conceal.sourceBounds(for: rect, base: context.base, below: below))
+                    if !area.isEmpty {
+                        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                        ctx.fill(area)
+                    }
                 }
             } else {
                 draw(item, in: ctx, scale: scale, context: context)

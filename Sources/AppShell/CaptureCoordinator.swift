@@ -456,6 +456,7 @@ public final class CaptureCoordinator {
                 }
             }
         }
+        actions.cancel = { redaction.cancel() }
         return actions
     }
 

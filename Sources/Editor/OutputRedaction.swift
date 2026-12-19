@@ -28,8 +28,9 @@ public final class OutputRedaction {
     let kinds: Set<SensitiveKind>
     let mode: ConcealMode
     let scanner: Scanner
-    private var task: Task<Outcome, Never>?
-    private var reading: Task<[SensitiveFinding]?, Never>?
+    private var reading: SensitiveReading?
+    private var prefetchTask: Task<Void, Never>?
+    private var rendered: Task<Outcome, Never>?
 
     /// `style`: Settings' redaction style; nil uses the Blur tool's default mode.
     public init(image: CGImage, scale: CGFloat, preferences: RedactionPreferences, scanner: @escaping Scanner = OutputRedaction.ocr) {
@@ -43,36 +44,42 @@ public final class OutputRedaction {
     /// The kinds looked for (Settings ▸ Privacy).
     public var lookingFor: Set<SensitiveKind> { kinds }
 
-    /// What the one reading of the image found (nil: it couldn't be read), started on first use and
-    /// shared after: by every output here, and by an editor opened on the same capture.
+    private func currentReading() -> SensitiveReading {
+        if let reading, !reading.failed { return reading }
+        let r = SensitiveReading(image: image) { [scanner, image, kinds] in await scanner(image, kinds) }
+        reading = r
+        return r
+    }
+
     public func findings() async -> [SensitiveFinding]? {
-        if let reading { return await reading.value }
         guard !kinds.isEmpty else { return [] }
-        let image = image, kinds = kinds, scanner = scanner
-        let t = Task { @MainActor in await scanner(image, kinds) }
-        reading = t
-        return await t.value
+        return await currentReading().value()
     }
 
-    /// Starts reading the image now, in the background, so the first output doesn't wait for it.
+    /// A card owns one waiter. Don't keep the card or a second full-size image alive for a
+    /// speculative read. The first real output renders once, off the main thread.
     public func prefetch() {
-        guard task == nil else { return }
-        Task { _ = await outcome() }
+        guard !kinds.isEmpty, prefetchTask == nil else { return }
+        let r = currentReading()
+        prefetchTask = Task.immediate { _ = await r.value() }
     }
 
-    /// The outcome, worked out on first use and shared after. The redacted copy is drawn off the
-    /// main thread.
+    /// Release the card's interest. Editors and pending outputs have their own waiters.
+    public func cancel() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+    }
+
     public func outcome() async -> Outcome {
-        if let task { return await task.value }
-        let image = image, scale = scale, mode = mode
-        let t = Task { @MainActor () -> Outcome in
-            guard let found = await self.findings() else { return .unreadable }
-            guard !found.isEmpty else { return .unchanged }
+        guard let found = await findings(), !Task.isCancelled else { return .unreadable }
+        guard !found.isEmpty else { return .unchanged }
+        if let rendered { return await rendered.value }
+        let task = Task { [image, scale, mode] () -> Outcome in
             guard let out = await Self.renderInBackground(image, scale: scale, covering: found, mode: mode) else { return .unreadable }
             return .redacted(out, count: found.count)
         }
-        task = t
-        return await t.value
+        rendered = task
+        return await task.value
     }
 
     @concurrent
