@@ -20,46 +20,80 @@ extension EditorWindowController {
 
     // MARK: Finding
 
-    /// What `kinds` finds in the image, inside the crop, each marked if a conceal already hides it.
-    func findSensitive(kinds: Set<SensitiveKind>) async throws(ScriptError) -> [(finding: SensitiveFinding, hidden: Bool)] {
-        let found = try await scanSensitive(kinds: kinds)
-        return inCrop(found.indices).map { (found[$0], isHidden(found[$0].box)) }
+    /// The base and each placed image are read at native resolution. A missing asset
+    /// invalidates the check, even if the base was already known to be clean.
+    private func imagePlacements() -> [RedactionState.Placement]? {
+        var placements: [RedactionState.Placement] = []
+        var below: [UUID] = []
+        for a in editorDocument.annotations {
+            if a.shape.isConceal { below.append(a.id) }
+            guard case .image(let id, let rect) = a.shape else { continue }
+            guard let image = assets[id] else { return nil }
+            let canvas = editorDocument.canvasRect
+            let visible = rect.integral.intersection(canvas).intersection(editorDocument.clips[a.id] ?? canvas)
+            placements.append(.init(id: a.id, image: image, rect: rect, visible: visible, concealsBelow: below))
+        }
+        return placements
     }
 
-    /// What `kinds` finds anywhere in the base image (outside the crop too), remembered for the
-    /// outputs that follow.
-    func scanSensitive(kinds: Set<SensitiveKind>) async throws(ScriptError) -> [SensitiveFinding] {
+    /// Only publish a complete scan if the document still contains those same pixels and
+    /// placements. An edit during OCR must never slip into the following output unchecked.
+    func scanSensitive(kinds: Set<SensitiveKind>) async throws(ScriptError) -> [RedactionState.Hit] {
         finishTextEditing()
-        let base = baseImage
-        // Cancelling the task stops the helper.
-        let read = await redaction.scanner(base, kinds)
-        if Task.isCancelled { throw .cancelled }
-        guard let found = read else { throw .failed("The image couldn't be read") }
-        guard baseImage === base else { throw .failed("The image changed while it was being read") }
-        let r = redaction
+        let base = baseImage, r = redaction
+        guard let placements = imagePlacements() else { throw .failed("An inserted image couldn't be read") }
+        r.keepReadings(of: Set(placements.map { ObjectIdentifier($0.image) }).union([ObjectIdentifier(base)]), kinds: kinds)
+        let read = await r.read(base, kinds: kinds)
+        if Task.isCancelled || hasClosed { throw .cancelled }
+        guard let read else { throw .failed("The image couldn't be read") }
+        var found = read.map { RedactionState.Hit(finding: $0, source: nil) }
+        for p in placements {
+            let items = await r.read(p.image, kinds: kinds)
+            if Task.isCancelled || hasClosed { throw .cancelled }
+            guard let items else { throw .failed("An inserted image couldn't be read") }
+            let transform = CGAffineTransform(translationX: p.rect.minX, y: p.rect.minY)
+                .scaledBy(x: p.rect.width / CGFloat(p.image.width), y: p.rect.height / CGFloat(p.image.height))
+            for var item in items {
+                item.box = item.box.applying(transform).integral.intersection(p.visible)
+                if !item.box.isEmpty { found.append(.init(finding: item, source: p.id)) }
+            }
+        }
+        guard baseImage === base, imagePlacements() == placements else { throw .failed("The image changed while it was being read") }
         r.scannedBase = base
         r.scannedKinds = kinds
+        r.scannedAssets = placements
         r.scan = found
         r.offered = []
         return found
     }
 
-    /// The indices among `indices` of the last scan whose findings show inside the crop.
+    /// A paste can extend the canvas past the crop. Its boxes already account for its clip.
     func inCrop(_ indices: some Sequence<Int>) -> [Int] {
-        let crop = editorDocument.cropRect, scan = redaction.scan
-        return indices.filter { scan[$0].box.intersects(crop) }
+        let crop = editorDocument.shownRect, scan = redaction.scan
+        return indices.filter { scan[$0].source != nil || scan[$0].finding.box.intersects(crop) }
     }
 
-    /// Mostly (90%) under one blur, pixelate or erase already, or under a text-only one's words.
-    func isHidden(_ box: CGRect) -> Bool {
+    private func isHidden(_ hit: RedactionState.Hit) -> Bool {
+        isHidden(hit.finding.box, above: hit.source)
+    }
+
+    /// A pasted image needs full coverage above its own layer. A clipped conceal, or one
+    /// underneath the paste, doesn't hide it.
+    func isHidden(_ box: CGRect, above source: UUID? = nil) -> Bool {
         let area = box.width * box.height
         guard area > 0 else { return true }
         func covered(_ r: CGRect) -> CGFloat { let i = r.intersection(box); return i.isNull ? 0 : i.width * i.height }
-        return editorDocument.annotations.contains { a in
-            guard case .conceal(let r, let mode, let regions) = a.shape else { return false }
-            let c = mode.isTextOnly ? regions.reduce(0) { $0 + covered($1) } : covered(r)
-            return c >= area * 0.9
+        for a in editorDocument.annotations.reversed() {
+            if a.id == source { break }
+            guard case .conceal(let r, let mode, let regions) = a.shape else { continue }
+            if let clip = editorDocument.clips[a.id], !clip.contains(box) { continue }
+            if source != nil {
+                if !mode.isTextOnly, r.contains(box) { return true }
+            } else if (mode.isTextOnly ? regions.reduce(0) { $0 + covered($1) } : covered(r)) >= area * 0.9 {
+                return true
+            }
         }
+        return false
     }
 
     /// The conceal mode a redaction draws: `style`, else Settings', else the Blur tool's.
@@ -74,7 +108,7 @@ extension EditorWindowController {
         s.conceal = mode
         s.sizeStep = max(s.sizeStep, 3)
         let a = Annotation(id: UUID(), shape: .conceal(finding.box, mode: mode, regions: []), style: s)
-        return AnnotationGeometry.clampedToImage(a, imageRect: imageBounds)
+        return AnnotationGeometry.clampedToImage(a, imageRect: imageBounds.union(editorDocument.canvasRect))
     }
 
     /// Adds `annotations` as one undo step and remembers them for the review and the toast's Undo.
@@ -94,7 +128,8 @@ extension EditorWindowController {
     /// with a conceal in `style` (nil: Settings', else the Blur tool's), all as one undo step.
     /// Quiet, as every scripted edit is: no toast, no popover.
     public func scriptRedact(kinds: Set<SensitiveKind>, style: RedactionStyle?, dryRun: Bool) async throws(ScriptError) -> [RedactionFinding] {
-        let found = try await findSensitive(kinds: kinds)
+        let scan = try await scanSensitive(kinds: kinds)
+        let found = inCrop(scan.indices).map { (scan[$0].finding, isHidden(scan[$0])) }
         let mode = redactionMode(style)
         var out: [RedactionFinding] = []
         var items: [RedactionState.Item] = []
@@ -140,9 +175,10 @@ extension EditorWindowController {
             let found: [(finding: SensitiveFinding, hidden: Bool)]
             do throws(ScriptError) {
                 let all = try await scanSensitive(kinds: kinds)
+                guard output == nil || preferences.redaction.kinds == kinds else { throw .failed("The redaction settings changed") }
                 let shown = inCrop(all.indices)
                 r.offered = Set(shown)
-                found = shown.map { (all[$0], isHidden(all[$0].box)) }
+                found = shown.map { (all[$0].finding, isHidden(all[$0])) }
             } catch {
                 // An output waiting on this doesn't go ahead unchecked.
                 return error == .cancelled ? nil : say("Couldn't check the image for sensitive info", .error)
@@ -235,12 +271,35 @@ extension EditorWindowController {
 
     // MARK: Before an output
 
+    /// With "Redact before Copy or Save" on, starts reading the image in the background as the
+    /// editor opens, so the first Copy or Save finds the work done instead of waiting for it. Runs a
+    /// turn after `show`, so a reading the capture already started (`shareSensitiveReading`) is used.
+    @discardableResult
+    func prefetchSensitiveReading() -> Task<Void, Never>? {
+        let kinds = preferences.redaction.kinds
+        guard preferences.redaction.beforeOutput, !kinds.isEmpty, redactsBeforeOutput, !hasClosed else { return nil }
+        let r = redaction, base = baseImage
+        guard !r.hasReading(of: base, kinds: kinds) else { return nil }
+        return Task.immediate { _ = await r.read(base, kinds: kinds) }
+    }
+
+    /// Uses a reading of this editor's image that's already under way elsewhere (the capture's
+    /// automatic copy or save, or its card), instead of reading the image a second time.
+    @discardableResult
+    public func shareSensitiveReading(of image: CGImage, kinds: Set<SensitiveKind>,
+                                      _ read: @escaping @MainActor () async -> [SensitiveFinding]?) -> Task<Void, Never>? {
+        guard image === baseImage, kinds == preferences.redaction.kinds, !kinds.isEmpty else { return nil }
+        let r = redaction
+        guard !r.hasReading(of: image, kinds: kinds) else { return nil }
+        return Task.immediate { _ = await r.read(image, kinds: kinds, using: read) }
+    }
+
     /// Whether Copy or Save has to read the image first: Settings says so and this image hasn't
     /// been scanned for these kinds yet (what the user un-redacted after a scan stays as they left it).
     var redactsBeforeOutput: Bool {
         guard preferences.redaction.beforeOutput else { return false }
         guard let r = redactionStore else { return true }
-        return r.scannedBase !== baseImage || r.scannedKinds != preferences.redaction.kinds
+        return r.scannedBase !== baseImage || r.scannedKinds != preferences.redaction.kinds || imagePlacements() != r.scannedAssets
     }
 
     /// Runs `output` after redacting, when Settings asks for that; at once otherwise. An image
@@ -271,7 +330,8 @@ extension EditorWindowController {
         return Task { [weak self] in
             _ = await running?.value
             // Read for these kinds by now, unless it failed (or was cancelled): then nothing is dropped.
-            guard let self, let r = redactionStore, r.scannedBase === base, r.scannedKinds == kinds else { return nil }
+            guard let self, !hasClosed, baseImage === base, let r = redactionStore, r.scannedBase === base,
+                  r.scannedKinds == kinds, preferences.redaction.kinds == kinds, imagePlacements() == r.scannedAssets else { return nil }
             redactNewlyShown()
             return exportImage()
         }
@@ -286,7 +346,7 @@ extension EditorWindowController {
         guard !fresh.isEmpty else { return 0 }
         r.offered.formUnion(fresh)
         let mode = redactionMode()
-        let items = fresh.map { r.scan[$0] }.filter { !isHidden($0.box) }
+        let items = fresh.map { r.scan[$0] }.filter { !isHidden($0) }.map(\.finding)
             .compactMap { f in redactionAnnotation(f, mode: mode).map { RedactionState.Item(finding: f, annotation: $0) } }
         guard !items.isEmpty else { return 0 }
         applyRedaction(items)

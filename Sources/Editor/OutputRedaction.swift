@@ -28,7 +28,9 @@ public final class OutputRedaction {
     let kinds: Set<SensitiveKind>
     let mode: ConcealMode
     let scanner: Scanner
-    private var task: Task<Outcome, Never>?
+    private var reading: SensitiveReading?
+    private var prefetchTask: Task<Void, Never>?
+    private var rendered: Task<Outcome, Never>?
 
     /// `style`: Settings' redaction style; nil uses the Blur tool's default mode.
     public init(image: CGImage, scale: CGFloat, preferences: RedactionPreferences, scanner: @escaping Scanner = OutputRedaction.ocr) {
@@ -39,19 +41,51 @@ public final class OutputRedaction {
         self.scanner = scanner
     }
 
-    /// The outcome, worked out on first use and shared after.
+    /// The kinds looked for (Settings ▸ Privacy).
+    public var lookingFor: Set<SensitiveKind> { kinds }
+
+    private func currentReading() -> SensitiveReading {
+        if let reading, !reading.failed { return reading }
+        let r = SensitiveReading(image: image) { [scanner, image, kinds] in await scanner(image, kinds) }
+        reading = r
+        return r
+    }
+
+    public func findings() async -> [SensitiveFinding]? {
+        guard !kinds.isEmpty else { return [] }
+        return await currentReading().value()
+    }
+
+    /// A card owns one waiter. Don't keep the card or a second full-size image alive for a
+    /// speculative read. The first real output renders once, off the main thread.
+    public func prefetch() {
+        guard !kinds.isEmpty, prefetchTask == nil else { return }
+        let r = currentReading()
+        prefetchTask = Task.immediate { _ = await r.value() }
+    }
+
+    /// Release the card's interest. Editors and pending outputs have their own waiters.
+    public func cancel() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+    }
+
     public func outcome() async -> Outcome {
-        if let task { return await task.value }
-        let image = image, scale = scale, kinds = kinds, mode = mode, scanner = scanner
-        let t = Task { @MainActor () -> Outcome in
-            guard !kinds.isEmpty else { return .unchanged }
-            guard let found = await scanner(image, kinds) else { return .unreadable }
-            guard !found.isEmpty else { return .unchanged }
-            guard let out = Self.render(image, scale: scale, covering: found, mode: mode) else { return .unreadable }
+        guard let found = await findings(), !Task.isCancelled else { return .unreadable }
+        guard !found.isEmpty else { return .unchanged }
+        if let rendered { return await rendered.value }
+        let task = Task { [image, scale, mode] () -> Outcome in
+            guard let out = await Self.renderInBackground(image, scale: scale, covering: found, mode: mode) else { return .unreadable }
             return .redacted(out, count: found.count)
         }
-        task = t
-        return await t.value
+        rendered = task
+        return await task.value
+    }
+
+    @concurrent
+    nonisolated static func renderInBackground(_ image: CGImage, scale: CGFloat, covering findings: [SensitiveFinding],
+                                               mode: ConcealMode) async -> CGImage? {
+        render(image, scale: scale, covering: findings, mode: mode)
     }
 
     /// `image` with a conceal in `mode` over each finding, at its own pixel size.

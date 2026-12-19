@@ -81,7 +81,26 @@ final class RedactionState {
     /// newly shown findings hidden before an output.
     var scannedBase: CGImage?
     var scannedKinds: Set<SensitiveKind> = []
-    var scan: [SensitiveFinding] = []
+    /// The same pixels may be pasted more than once, moved, clipped, or placed above an
+    /// existing conceal. Re-map cached findings whenever any of those changes.
+    struct Placement: Equatable {
+        let id: UUID
+        let image: CGImage
+        let rect: CGRect
+        let visible: CGRect
+        let concealsBelow: [UUID]
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.id == b.id && a.image === b.image && a.rect == b.rect && a.visible == b.visible && a.concealsBelow == b.concealsBelow
+        }
+    }
+    var scannedAssets: [Placement] = []
+    struct Hit {
+        let finding: SensitiveFinding
+        /// Nil for the base image. Only a conceal above this layer can hide the finding.
+        let source: UUID?
+    }
+    var scan: [Hit] = []
     /// Indices into `scan` already offered (inside the crop at some redaction): what the user
     /// un-redacted after that stays as they left it.
     var offered: Set<Int> = []
@@ -91,4 +110,94 @@ final class RedactionState {
     }
     let review = SLPopover()
     weak var reviewView: RedactionReviewView?
+
+    /// Keep the pixels alive with their identity. Drop obsolete entries after a turn, a
+    /// rasterization or a change of kinds, so old full-size images don't accumulate.
+    private struct Key: Hashable {
+        let image: ObjectIdentifier
+        let kinds: Set<SensitiveKind>
+    }
+    private var readings: [Key: SensitiveReading] = [:]
+
+    func keepReadings(of images: Set<ObjectIdentifier>, kinds: Set<SensitiveKind>) {
+        // Keep in-flight passes reachable by cancelReading even if another scan starts.
+        readings = readings.filter { $0.value.isRunning || (images.contains($0.key.image) && $0.key.kinds == kinds) }
+    }
+
+    func hasReading(of image: CGImage, kinds: Set<SensitiveKind>) -> Bool {
+        readings[Key(image: ObjectIdentifier(image), kinds: kinds)]?.failed == false
+    }
+
+    func read(_ image: CGImage, kinds: Set<SensitiveKind>,
+              using read: (@MainActor () async -> [SensitiveFinding]?)? = nil) async -> [SensitiveFinding]? {
+        let key = Key(image: ObjectIdentifier(image), kinds: kinds)
+        if let reading = readings[key], !reading.failed { return await reading.value() }
+        let scanner = scanner
+        let reading = SensitiveReading(image: image, read: read ?? { await scanner(image, kinds) })
+        readings[key] = reading
+        return await reading.value()
+    }
+
+    func cancelReading() {
+        task?.cancel()
+        for reading in readings.values { reading.cancel() }
+        readings.removeAll()
+    }
+}
+
+/// A single OCR pass with independent waiters. Only the last cancellation stops the helper.
+/// Successful readings can be reused, while a failed or cancelled one must be replaced.
+@MainActor
+final class SensitiveReading {
+    private let image: CGImage
+    private var read: (@MainActor () async -> [SensitiveFinding]?)?
+    private var task: Task<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<[SensitiveFinding]?, Never>] = [:]
+    private var result: [SensitiveFinding]?
+    private(set) var failed = false
+    var isRunning: Bool { !waiters.isEmpty }
+
+    init(image: CGImage, read: @escaping @MainActor () async -> [SensitiveFinding]?) {
+        self.image = image
+        self.read = read
+    }
+
+    func value() async -> [SensitiveFinding]? {
+        guard !Task.isCancelled, !failed else { return nil }
+        if let result { return result }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiters[id] = continuation
+                guard let read else { return }
+                self.read = nil
+                // Register interest in a capture's reading before its card can go away.
+                task = Task.immediate { [weak self] in
+                    let found = await read()
+                    self?.finish(found)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancelWaiter(id) }
+        }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.resume(returning: nil)
+        if waiters.isEmpty { cancel() }
+    }
+
+    func cancel() {
+        task?.cancel()
+        finish(nil)
+    }
+
+    private func finish(_ found: [SensitiveFinding]?) {
+        guard !failed else { return }
+        failed = found == nil
+        result = found
+        for waiter in waiters.values { waiter.resume(returning: found) }
+        waiters.removeAll()
+    }
 }

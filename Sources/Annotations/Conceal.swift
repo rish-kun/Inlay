@@ -10,7 +10,7 @@ import Foundation
 /// through malloc, which kept tens of MB of freed pages dirty after the editor closed.
 public enum Conceal {
     /// The concealed pixels for a `.conceal` annotation and the image-pixel rect they cover
-    /// (the annotation's rect clamped to the image), or nil when it's off the image.
+    /// (clamped to the base and any pasted pixels beneath it).
     /// `cache` shares results within one render pass, so a stack of overlapping blurs costs
     /// one render each instead of doubling with every layer.
     public static func render(_ a: Annotation, below: [Annotation], context: RenderContext, scale: CGFloat,
@@ -21,11 +21,22 @@ public enum Conceal {
         return result
     }
 
+    static func sourceBounds(for rect: CGRect, base: CGImage, below: [Annotation]) -> CGRect {
+        var imageRect = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        // A paste can extend the canvas. Its redaction must reach the same pixels.
+        if !imageRect.contains(rect) {
+            for layer in below {
+                if case .image(_, let box) = layer.shape, box.intersects(rect) { imageRect = imageRect.union(box.integral) }
+            }
+        }
+        return imageRect
+    }
+
     private static func compute(_ a: Annotation, below: [Annotation], context: RenderContext, scale: CGFloat,
                                 cache: ConcealCache) -> (image: CGImage, rect: CGRect)? {
         guard case .conceal(let rect, let mode, let regions) = a.shape else { return nil }
         let base = context.base
-        let imageRect = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        let imageRect = sourceBounds(for: rect, base: base, below: below)
         let r = rect.integral.intersection(imageRect)
         guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
         let strength = min(max(a.style.sizeStep, 0), 7)
@@ -137,8 +148,9 @@ public enum Conceal {
 
 /// Conceal results for one render pass (one export, or one canvas refresh), by annotation id.
 public final class ConcealCache: @unchecked Sendable {
+    let clips: [UUID: CGRect]
     var patches: [UUID: (image: CGImage, rect: CGRect)?] = [:]
-    public init() {}
+    public init(clips: [UUID: CGRect] = [:]) { self.clips = clips }
 }
 
 /// An 8-bit premultiplied BGRA bitmap context with row 0 at the top of `pointer`'s memory.
@@ -174,7 +186,7 @@ final class PixelBuffer {
             ctx.translateBy(x: 0, y: CGFloat(height))
             ctx.scaleBy(x: 1, y: -1)
             ctx.translateBy(x: -rect.minX, y: -rect.minY)
-            AnnotationRenderer.drawAll(below, in: ctx, scale: scale, context: context, cache: cache)
+            AnnotationRenderer.drawAll(below, in: ctx, scale: scale, context: context, cache: cache, clips: cache.clips)
             ctx.restoreGState()
         }
     }

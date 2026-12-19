@@ -378,7 +378,7 @@ public final class CaptureCoordinator {
         }
         switch plan.present {
         case .editor:
-            let editor = openEditor(image, scale: scale, historyID: historyID, source: source)
+            let editor = openEditor(image, scale: scale, historyID: historyID, source: source, redaction: redaction)
             autoApplyStyle(to: editor, announce: true)
             if kind.isScrolling { editor.beginTrim() }
         case .thumbnail:
@@ -386,6 +386,8 @@ public final class CaptureCoordinator {
                                 stacks: true, fileName: { [weak self] in self?.fileName() ?? "Inlay" },
                                 actions: cardActions(image, scale: scale, historyID: historyID, png: png, used: plan.copy || plan.save,
                                                      trims: kind.isScrolling, source: source, redaction: redaction))
+            // Read it now, so the card's Copy, Save or drag-out doesn't wait.
+            redaction?.prefetch()
         case .none:
             break
         }
@@ -405,7 +407,7 @@ public final class CaptureCoordinator {
         if let redaction = redaction ?? outputRedaction(image, scale: scale) {
             return redactingCardActions(image, scale: scale, png: png, redaction: redaction,
                                         plain: cardActions(image, scale: scale, historyID: historyID, png: png, used: used, trims: trims,
-                                                           source: source, usedFlag: usedFlag))
+                                                           source: source, usedFlag: usedFlag, redaction: redaction))
         }
         return cardActions(image, scale: scale, historyID: historyID, png: png, used: used, trims: trims, source: source, usedFlag: usedFlag)
     }
@@ -454,15 +456,16 @@ public final class CaptureCoordinator {
                 }
             }
         }
+        actions.cancel = { redaction.cancel() }
         return actions
     }
 
     private func cardActions(_ image: CGImage, scale: CGFloat, historyID: String?, png: SharedPNG, used: Bool,
-                             trims: Bool, source: SourceApp?, usedFlag: Flag) -> ThumbnailActions {
+                             trims: Bool, source: SourceApp?, usedFlag: Flag, redaction: OutputRedaction? = nil) -> ThumbnailActions {
         ThumbnailActions(
             edit: { [weak self] in
                 guard let self else { return }
-                let editor = openEditor(image, scale: scale, historyID: historyID, source: source)
+                let editor = openEditor(image, scale: scale, historyID: historyID, source: source, redaction: redaction)
                 autoApplyStyle(to: editor, announce: true)
                 if trims { editor.beginTrim() }
             },
@@ -495,7 +498,7 @@ public final class CaptureCoordinator {
     /// `source`: the app it was captured from (per-app styles; the caller applies the app's style).
     func openEditor(_ image: CGImage, scale: CGFloat, historyID: String?,
                     restoring: (EditorDocument.Snapshot, [UUID: CGImage])? = nil, frame: CGRect? = nil,
-                    source: SourceApp? = nil) -> EditorWindowController {
+                    source: SourceApp? = nil, redaction: OutputRedaction? = nil) -> EditorWindowController {
         let actions = EditorActions(
             copy: { [pasteboard] png in PasteboardWriter.shared.write(png, to: pasteboard) },
             save: { [weak self] img in
@@ -532,6 +535,9 @@ public final class CaptureCoordinator {
             if let id = historyIDs.removeValue(forKey: key), let editor { keep(editor, as: id) }
         }
         editors[key] = editor
+        // The capture's own reading for sensitive info (its automatic outputs or card), shared so
+        // the editor doesn't read the same image again.
+        if let redaction { editor.shareSensitiveReading(of: image, kinds: redaction.lookingFor) { await redaction.findings() } }
         presentEditor(editor, frame, false)
         return editor
     }

@@ -541,6 +541,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         FlowTrace.mark("showWindow returned")
         #endif
         window.makeFirstResponder(canvas)
+        Task { @MainActor [weak self] in self?.prefetchSensitiveReading() }
         // A tall image (a scrolling capture) opens fitted to its width, at its top.
         if let clip = clipView, canvas.frame.height > clip.bounds.height { scrollToTop() }
         NSApp.activate()
@@ -751,6 +752,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     public func windowWillClose(_ notification: Notification) {
         hasClosed = true
+        redactionStore?.cancelReading()
         uncountOpen()
         onClose?()
         removeObservers()
@@ -1180,11 +1182,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let annotations = editorDocument.annotations
         let context = canvas.renderContext, scale = scale
         var alive = Set<UUID>()
-        let cache = ConcealCache()
+        let clips = editorDocument.clips
+        let cache = ConcealCache(clips: clips)
         for (i, a) in annotations.enumerated() where a.shape.isConceal || a.shape.usesPatch {
             alive.insert(a.id)
             var h = Hasher()
             h.combine(a)
+            h.combine(clips)
             h.combine(annotations[..<i].filter { !$0.shape.isSpotlight })
             let key = h.finalize()
             guard concealKeys[a.id] != key else { continue }
@@ -1200,7 +1204,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 continue
             }
             Self.concealQueue.async { [weak self] in
-                let patch = AnnotationRenderer.patch(for: a, below: below, context: context, scale: scale, cache: ConcealCache())
+                let patch = AnnotationRenderer.patch(for: a, below: below, context: context, scale: scale, cache: ConcealCache(clips: clips))
                 Task { @MainActor in
                     guard let self, self.concealKeys[a.id] == key else { return }
                     self.canvas.layer(for: a.id)?.setPatch(patch?.image, rect: patch?.rect ?? .zero)
@@ -1407,7 +1411,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// ⌘C copies the selected annotation, else the image (text views handle their own ⌘C first).
     @objc func copy(_ sender: Any?) {
-        if let a = selected { copyAnnotation(a) } else { copyImage(sender) }
+        guard let a = selected else { copyImage(sender); return }
+        // The private annotation payload would include the original, unredacted PNG.
+        if case .image = a.shape, preferences.redaction.beforeOutput, !preferences.redaction.kinds.isEmpty {
+            copyImage(sender)
+        } else {
+            redactingFirst { [weak self] in self?.copyAnnotation(a) }
+        }
     }
 
     @objc func editorUndo(_ sender: Any?) {

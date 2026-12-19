@@ -145,7 +145,8 @@ public enum OCRProcess {
 
         init?(_ header: Header, image: CGImage) {
             let w = header.width, h = header.height
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            guard OCRProcess.validDimensions(width: w, height: h),
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                   var head = try? JSONEncoder().encode(header) else { return nil }
@@ -171,12 +172,66 @@ public enum OCRProcess {
         return r.head + r.pixels
     }
 
+    /// The largest image a request may carry (a 16K × 16K capture); a header asking for more is
+    /// refused before anything is allocated.
+    static let maxPixels = 16_384 * 16_384
+
+    /// Checks dimensions before any multiplication, since malformed helper input is untrusted.
+    static func validDimensions(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxPixels / height
+    }
+
+    /// An image over `pixels` (BGRA, `width * 4` bytes a row), freed with the image: no copy.
+    static func image(_ header: Header, pixels: UnsafeMutableRawPointer) -> CGImage? {
+        let w = header.width, h = header.height
+        guard OCRProcess.validDimensions(width: w, height: h) else { pixels.deallocate(); return nil }
+        guard let provider = CGDataProvider(dataInfo: pixels, data: pixels, size: w * h * 4,
+                                            releaseData: { info, _, _ in info?.deallocate() }) else {
+            pixels.deallocate()
+            return nil
+        }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// Reads one request from `fd` straight into a buffer of the pixels' exact size: the header
+    /// line first, then the pixels, with no growing buffer and no second copy (a 5K capture is
+    /// 59 MB; reading it whole and then copying the pixels out tripled that at the helper's peak).
+    static func readRequest(from fd: Int32) -> (Header, CGImage)? {
+        var head = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        var newline: Int?
+        while newline == nil {
+            let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            guard n > 0 else { return nil }
+            head.append(contentsOf: chunk[..<n])
+            newline = head.firstIndex(of: UInt8(ascii: "\n"))
+            if newline == nil, head.count > 64 * 1024 { return nil }
+        }
+        guard let nl = newline, let header = try? JSONDecoder().decode(Header.self, from: head[..<nl]),
+              validDimensions(width: header.width, height: header.height) else { return nil }
+        let size = header.width * header.height * 4
+        let pixels = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        // What came with the header line.
+        let early = head[(nl + 1)...].prefix(size)
+        if !early.isEmpty { early.withUnsafeBytes { pixels.copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+        var filled = early.count
+        while filled < size {
+            let n = read(fd, pixels + filled, size - filled)
+            guard n > 0 else { pixels.deallocate(); return nil }
+            filled += n
+        }
+        return image(header, pixels: pixels).map { (header, $0) }
+    }
+
     static func decode(_ data: Data) -> (Header, CGImage)? {
         guard let nl = data.firstIndex(of: UInt8(ascii: "\n")),
               let header = try? JSONDecoder().decode(Header.self, from: data[data.startIndex..<nl]) else { return nil }
         let pixels = data[(nl + 1)...]
         let w = header.width, h = header.height
-        guard w > 0, h > 0, pixels.count == w * h * 4, let provider = CGDataProvider(data: Data(pixels) as CFData),
+        guard validDimensions(width: w, height: h), pixels.count == w * h * 4, let provider = CGDataProvider(data: Data(pixels) as CFData),
               let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
@@ -189,10 +244,10 @@ public enum OCRProcess {
     /// The helper's whole life: read one request, answer, wait for any background model
     /// compile to finish (so the next run is fast), exit.
     public static func serveAndExit() -> Never {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let request = readRequest(from: STDIN_FILENO)
         let done = DispatchSemaphore(value: 0)
         Task.detached {
-            let reply = await handle(data)
+            let reply = if let (header, image) = request { await handle(header, image: image) } else { Reply(unreadable: true) }
             var out = (try? JSONEncoder().encode(reply)) ?? Data("{}".utf8)
             out.append(UInt8(ascii: "\n"))
             FileHandle.standardOutput.write(out)
@@ -205,7 +260,11 @@ public enum OCRProcess {
     }
 
     static func handle(_ data: Data) async -> Reply {
-        guard let (header, image) = decode(data) else { return Reply() }
+        guard let (header, image) = decode(data) else { return Reply(unreadable: true) }
+        return await handle(header, image: image)
+    }
+
+    static func handle(_ header: Header, image: CGImage) async -> Reply {
         switch header.kind {
         case .text:
             let r = await Recognizer.recognize(image, language: header.language)
