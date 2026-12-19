@@ -1,6 +1,6 @@
 extension Commands {
     static let animateCommands = [
-        Command("animate", summary: "Export a screenshot as a short MP4 or looping GIF. Annotations appear in order. The opening shows the original pixels, including anything under a blur or redaction.",
+        Command("animate", summary: "Export a screenshot as a short MP4 or looping GIF. Annotations appear in order; blurs and redactions are there from the first frame.",
                 args: [Arg("doc", .docID, summary: "Document to animate (d<N> or last). Defaults to last when no file is given."),
                        Arg("file", .path, summary: "Animate an image file instead of a document."),
                        Arg("out", .path, summary: "Write here, or in the default output directory if omitted."),

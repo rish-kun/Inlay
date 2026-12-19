@@ -72,8 +72,15 @@ private func document(_ shapes: [Shape]) -> EditorDocument {
     doc.apply(.effects(old: [], new: [ImageEffect(.vignette)]))
     let bare = try #require(Exporter.render(base: base, document: doc, scale: 1))
     let rect = CGRect(x: 20, y: 20, width: 80, height: 40)
-    for shape in [Shape.rect(rect), .conceal(rect, mode: .pixelate, regions: []), .spotlight(rect, oval: true)] {
-        doc.apply(.add(Annotation(id: UUID(), shape: shape, style: .default)))
+    // The opening frame is the screenshot with its concealments only: they never take a turn.
+    var concealedOnly = doc
+    let conceal = Annotation(id: UUID(), shape: .conceal(rect, mode: .pixelate, regions: []), style: .default)
+    concealedOnly.apply(.add(conceal))
+    let opening = try #require(Exporter.render(base: base, document: concealedOnly, scale: 1))
+    #expect(try !TestImages.pixelsEqual(bare, opening))
+    for annotation in [Annotation(id: UUID(), shape: .rect(rect), style: .default), conceal,
+                       Annotation(id: UUID(), shape: .spotlight(rect, oval: true), style: .default)] {
+        doc.apply(.add(annotation))
     }
     let saved = try #require(Exporter.render(base: base, document: doc, scale: 1))
     let plan = AnimationPlan(document: doc, zoom: false)
@@ -84,7 +91,7 @@ private func document(_ shapes: [Shape]) -> EditorDocument {
                         edges: nil, effected: nil, frame: plan.frame(at: t), in: ctx)
         return try #require(ctx.makeImage())
     }
-    #expect(try TestImages.pixelsEqual(bare, frame(0)))
+    #expect(try TestImages.pixelsEqual(opening, frame(0)))
     #expect(try TestImages.pixelsEqual(saved, frame(plan.duration)))
     #expect(try !TestImages.pixelsEqual(saved, frame(0.6)))
 }
@@ -104,4 +111,38 @@ private func document(_ shapes: [Shape]) -> EditorDocument {
     #expect(red(35) == 255)
     #expect(abs(red(135) - 191) < 3)
     #expect(abs(red(235) - 128) < 3)
+}
+
+/// The animation must never show what a blur, pixelate or erase hides: concealments are in the
+/// opening frame already, and only the other annotations take turns.
+@Test func animationShowsConcealmentsFromTheFirstFrame() throws {
+    let base = TestImages.page(width: 200, height: 100)
+    var doc = EditorDocument(imageSize: CGSize(width: 200, height: 100))
+    let secret = CGRect(x: 20, y: 20, width: 80, height: 40)
+    doc.apply(group: [
+        .add(Annotation(id: UUID(), shape: .rect(CGRect(x: 120, y: 10, width: 60, height: 60)), style: .default)),
+        .add(Annotation(id: UUID(), shape: .conceal(secret, mode: .erase, regions: []), style: .default)),
+    ])
+    let plan = AnimationPlan(document: doc, zoom: false)
+    #expect(plan.frame(at: plan.duration).visible == 1)   // only the rectangle takes a turn
+
+    func render(_ frame: AnimationPlan.Frame?) throws -> CGImage {
+        let ctx = try #require(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        Exporter.render(base: base, document: doc, scale: 1, assets: ImageAssets(), wallpaper: nil, extended: .transparent,
+                        edges: nil, effected: nil, frame: frame, in: ctx)
+        return try #require(ctx.makeImage())
+    }
+    func pixels(_ image: CGImage, in r: CGRect) -> [UInt8] {
+        let cropped = image.cropping(to: r)!
+        let ctx = CGContext(data: nil, width: cropped.width, height: cropped.height, bitsPerComponent: 8, bytesPerRow: cropped.width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
+        return Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: cropped.width * cropped.height * 4))
+    }
+    let opening = try render(plan.frame(at: 0)), finished = try render(nil)
+    #expect(plan.frame(at: 0).visible == 0)
+    #expect(pixels(opening, in: secret) == pixels(finished, in: secret))
+    #expect(pixels(opening, in: secret) != pixels(base, in: secret))
 }

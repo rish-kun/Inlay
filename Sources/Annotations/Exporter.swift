@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Imaging
 
 public enum Exporter {
@@ -131,21 +132,33 @@ public enum Exporter {
 
     static func drawAnnotations(_ document: EditorDocument, base: CGImage, scale: CGFloat, assets: ImageAssets,
                                 frame: AnimationPlan.Frame?, in ctx: CGContext) {
-        let visible = frame.map { Array(document.annotations.prefix($0.visible)) } ?? document.annotations
-        let progress = frame?.lastProgress ?? 1
+        // Blur, pixelate and erase aren't part of the sequence: they're in every frame from the
+        // first, so the animation never shows what they hide.
+        var visible = document.annotations
+        var entering: UUID?
+        if let frame {
+            var order = 0
+            visible = document.annotations.filter { a in
+                guard !a.shape.isConceal else { return true }
+                order += 1
+                if order == frame.visible, frame.lastProgress < 1 { entering = a.id }
+                return order <= frame.visible
+            }
+        }
+        let progress = entering == nil ? 1 : frame?.lastProgress ?? 1
         AnnotationRenderer.drawAll(visible, in: ctx, scale: scale, context: RenderContext(base: base, assets: assets),
-                                   clips: document.clips, lastProgress: progress)
+                                   clips: document.clips, entering: entering, progress: progress)
         let shown = document.shownRect
         guard !shown.isNull else { return }
         func dim(_ items: [Annotation]) {
             AnnotationRenderer.drawSpotlights(items, darkness: document.spotlightDarkness, imageRect: shown, in: ctx)
         }
-        if progress < 1, visible.last?.shape.isSpotlight == true {
+        if let entering, visible.contains(where: { $0.id == entering && $0.shape.isSpotlight }) {
             // Crossfade the two shared dim masks. Existing holes stay open throughout.
             ctx.saveGState()
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.setAlpha(1 - progress)
-            dim(Array(visible.dropLast()))
+            dim(visible.filter { $0.id != entering })
             ctx.setBlendMode(.plusLighter)
             ctx.setAlpha(progress)
             dim(visible)

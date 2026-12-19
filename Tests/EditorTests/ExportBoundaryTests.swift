@@ -167,7 +167,7 @@ private func near(_ p: RGBA8, _ hex: UInt32, tolerance: Int = 24) -> Bool {
     }
 }
 
-@Test @MainActor func animationSheetDefaultsAndRedactionNotice() throws {
+@Test @MainActor func animationSheetDefaultsWithARedaction() throws {
     let editor = makeEditor(Exports())
     let sheet = AnimationSheet(editor: editor)
     let content = try #require(sheet.contentView)
@@ -177,7 +177,9 @@ private func near(_ p: RGBA8, _ hex: UInt32, tolerance: Int = 24) -> Bool {
     #expect(content.subviews.compactMap { $0 as? SLCheckbox }.first?.isOn == true)
     editor.apply(.add(Annotation(id: UUID(), shape: .conceal(CGRect(x: 30, y: 20, width: 60, height: 30),
                                                           mode: .blur, regions: []), style: .default)))
-    let notice = AnimationSheet(editor: editor)
-    let labels = try #require(notice.contentView).subviews.compactMap { $0 as? SLLabel }
-    #expect(labels.contains { $0.text.contains("Rasterize") && $0.frame.height >= $0.intrinsicContentSize.height })
+    // Redactions show from the first frame, so there's nothing to warn about.
+    let withRedaction = AnimationSheet(editor: editor)
+    let labels = try #require(withRedaction.contentView).subviews.compactMap { $0 as? SLLabel }
+    #expect(labels.contains { $0.text.contains("each annotation in order") && $0.frame.height >= $0.intrinsicContentSize.height })
+    #expect(!labels.contains { $0.text.contains("Rasterize") })
 }

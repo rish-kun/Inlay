@@ -43,11 +43,7 @@ final class AnimationSheet: NSPanel {
         place(speed, 92, 167)
         place(zoom, 92, 131)
         status.maxWidth = 340
-        if editor.editorDocument.annotations.contains(where: { $0.shape.isConceal }) {
-            status.text = "The opening shows what’s under redactions. Use Image ▸ Rasterize first to keep those pixels hidden."
-        } else if editor.preferences.redaction.beforeOutput {
-            status.text = "Automatic redaction applies to Copy and Save only. The animation shows the original screenshot."
-        } else if editor.editorDocument.annotations.isEmpty {
+        if editor.editorDocument.annotations.isEmpty {
             status.text = "With no annotations, the animation holds on the screenshot after the optional zoom."
         } else {
             status.text = "The screenshot appears first, then each annotation in order."
@@ -79,6 +75,13 @@ final class AnimationSheet: NSPanel {
     private func chooseDestination() {
         guard let editor, job == nil, attachedSheet == nil else { return }
         let type: AnimationExporter.Format = format.selectedIndex == 0 ? .mp4 : .gif
+        // Settings ▸ Privacy's "Redact before Copy or Save" applies here too: what it finds is
+        // covered first, and covers show from the animation's first frame.
+        editor.redactingFirst { [weak self] in self?.showSavePanel(type) }
+    }
+
+    private func showSavePanel(_ type: AnimationExporter.Format) {
+        guard let editor, job == nil, attachedSheet == nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [type == .mp4 ? .mpeg4Movie : .gif]
         panel.nameFieldStringValue = editor.actions.fileName() + "." + type.rawValue

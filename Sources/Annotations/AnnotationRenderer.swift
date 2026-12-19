@@ -133,20 +133,21 @@ public enum AnnotationRenderer {
     /// from the base plus everything drawn below it, exactly as the canvas shows it. An
     /// annotation with a rect in `clips` (a crop cut it) is drawn only inside it.
     public static func drawAll(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat, context: RenderContext,
-                               cache: ConcealCache = ConcealCache(), clips: [UUID: CGRect] = [:], lastProgress: CGFloat = 1) {
+                               cache: ConcealCache = ConcealCache(), clips: [UUID: CGRect] = [:],
+                               entering: UUID? = nil, progress: CGFloat = 1) {
         for (i, a) in annotations.enumerated() where !a.shape.isSpotlight {
             let clip = clips[a.id]
-            let entering = i == annotations.count - 1 && lastProgress < 1
-            if entering || clip != nil { ctx.saveGState() }
+            let isEntering = progress < 1 && a.id == entering && !a.shape.isConceal
+            if isEntering || clip != nil { ctx.saveGState() }
             if let clip { ctx.clip(to: clip) }
             var item = a
             var group = false
-            if entering {
+            if isEntering {
                 switch a.shape {
                 case .arrow, .line, .freehand:
-                    item.shape = a.shape.drawn(to: lastProgress)
-                case .highlight, .conceal, .image:
-                    ctx.setAlpha(lastProgress) // the highlight multiplies directly into the picture
+                    item.shape = a.shape.drawn(to: progress)
+                case .highlight, .image:
+                    ctx.setAlpha(progress) // the highlight multiplies directly into the picture
                 default:
                     let initial: CGFloat = switch a.shape {
                     case .counter: 0.55
@@ -155,19 +156,19 @@ public enum AnnotationRenderer {
                     }
                     if initial < 1 {
                         let box = AnnotationGeometry.bounds(a, scale: scale)
-                        let k = initial + (1 - initial) * lastProgress
+                        let k = initial + (1 - initial) * progress
                         ctx.translateBy(x: box.midX * (1 - k), y: box.midY * (1 - k))
                         ctx.scaleBy(x: k, y: k)
                     }
                     // Fade the label and its pill (or the fill and stroke) as a single picture.
-                    ctx.setAlpha(lastProgress)
+                    ctx.setAlpha(progress)
                     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
                     group = true
                 }
             }
             defer {
                 if group { ctx.endTransparencyLayer() }
-                if entering || clip != nil { ctx.restoreGState() }
+                if isEntering || clip != nil { ctx.restoreGState() }
             }
             if a.shape.isConceal {
                 if let patch = Conceal.render(a, below: Array(annotations[..<i]), context: context, scale: scale, cache: cache) {

@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.4.2",
   "protocol": 1,
-  "schema_hash": "ee111954e6c964b7",
+  "schema_hash": "b85a5d74a70f1a7a",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -6377,7 +6377,7 @@
     {
       "name": "animate",
       "wire": "animate",
-      "summary": "Export a screenshot as a short MP4 or looping GIF. Annotations appear in order. The opening shows the original pixels, including anything under a blur or redaction.",
+      "summary": "Export a screenshot as a short MP4 or looping GIF. Annotations appear in order; blurs and redactions are there from the first frame.",
       "positionals": [],
       "flags": [
         {

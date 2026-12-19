@@ -1,7 +1,8 @@
 import CoreGraphics
 
 /// Seconds in, a camera in unscaled export pixels and a prefix of the document out.
-/// Only the last visible annotation can be partway through its entrance.
+/// Only the last visible annotation can be partway through its entrance. `visible` counts the
+/// annotations that take turns: every one but the concealments, which are always shown.
 public struct AnimationPlan: Sendable {
     public enum Speed: Sendable { case relaxed, normal, quick }
 
@@ -28,7 +29,9 @@ public struct AnimationPlan: Sendable {
     public init(document: EditorDocument, zoom: Bool = true, speed: Speed = .normal) {
         canvas = CGRect(origin: .zero, size: document.canvasSize)
         target = zoom ? Self.focus(document, canvas) : canvas
-        count = document.annotations.count
+        // Concealments show from the first frame (see Exporter.drawAnnotations), so only the
+        // rest take turns.
+        count = document.annotations.filter { !$0.shape.isConceal }.count
         let pace: Double = switch speed { case .relaxed: 1.4; case .normal: 1; case .quick: 0.65 }
         beat = 0.35 * pace
         start = beat + (zoom ? 0.45 * pace : 0)
