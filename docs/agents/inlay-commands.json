@@ -2,7 +2,7 @@
   "name": "inlay",
   "version": "0.4.2",
   "protocol": 1,
-  "schema_hash": "65f2c586569c7dca",
+  "schema_hash": "eebc156f1c760e67",
   "usage": "inlay <noun> <verb> [positionals] [--flags]",
   "conventions": {
     "output": "One JSON object on stdout: {\"ok\":true,\"result\":{…}} or {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}. Errors also print one line on stderr. --pretty indents; --text prints a short summary instead.",
@@ -6709,6 +6709,7 @@
             "thumbnail-hide",
             "thumbnail-auto-close",
             "capture-sound",
+            "haptic-feedback",
             "save-format",
             "save-folder",
             "file-name-template",
@@ -6775,6 +6776,7 @@
             "thumbnail-hide",
             "thumbnail-auto-close",
             "capture-sound",
+            "haptic-feedback",
             "save-format",
             "save-folder",
             "file-name-template",
@@ -7067,6 +7069,13 @@
       "wire": "capture_sound",
       "default": false,
       "summary": "Play the screen-capture sound."
+    },
+    {
+      "name": "haptic-feedback",
+      "type": "bool",
+      "wire": "haptic_feedback",
+      "default": true,
+      "summary": "Tap the trackpad when something snaps into place."
     },
     {
       "name": "save-format",

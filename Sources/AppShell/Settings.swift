@@ -67,6 +67,8 @@ public final class Settings {
     }
     /// Play the system's screen-capture sound with each capture.
     public var captureSound: Bool { get { bool("captureSound", false) } set { set(newValue, "captureSound") } }
+    /// A light trackpad tap when something snaps into place (`SLHaptics`).
+    public var hapticFeedback: Bool { get { bool("hapticFeedback", true) } set { set(newValue, "hapticFeedback") } }
     public var saveFormat: SaveFormat { get { raw("saveFormat", .auto) } set { set(newValue.rawValue, "saveFormat") } }
     public var captureCursor: CaptureCursor { get { raw("captureCursor", .exclude) } set { set(newValue.rawValue, "captureCursor") } }
     public var windowBackground: WindowBackground { get { raw("windowBackground", .transparent) } set { set(newValue.rawValue, "windowBackground") } }

@@ -145,6 +145,7 @@ enum CLISettings {
         case "thumbnail-hide": .string(s.thumbnailHide.rawValue)
         case "thumbnail-auto-close": .string(s.thumbnailAutoClose == .never ? "never" : "\(s.thumbnailAutoClose.rawValue)s")
         case "capture-sound": .bool(s.captureSound)
+        case "haptic-feedback": .bool(s.hapticFeedback)
         case "save-format": .string(s.saveFormat.rawValue)
         case "save-folder": .string(s.saveFolder.path)
         case "file-name-template": .string(s.fileNameTemplate)
@@ -194,6 +195,7 @@ enum CLISettings {
             guard let value = ThumbnailAutoClose(rawValue: seconds) else { throw .usage("thumbnail-auto-close can't be \(v.serialized()).") }
             s.thumbnailAutoClose = value
         case "capture-sound": s.captureSound = v.bool!
+        case "haptic-feedback": s.hapticFeedback = v.bool!
         case "save-format": s.saveFormat = try raw(SaveFormat.init(rawValue:))
         case "save-folder":
             let path = (v.string! as NSString).expandingTildeInPath

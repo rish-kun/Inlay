@@ -33,6 +33,8 @@ final class StatusMenu {
         var guideRows: () -> [SLMenuPanel.Row] = { [] }
         /// Store Images…: screenshots made into App Store and social images.
         var storeImages: () -> Void = {}
+        /// Welcome Guide…: the first-run guide again, from its start.
+        var welcomeGuide: () -> Void = {}
     }
 
     init(settings: Settings, perform: @escaping (CaptureKind) -> Void, commands: Commands) {
@@ -153,6 +155,7 @@ final class StatusMenu {
         ] + commands.guideRows() + history + compareRows() + pinRows() + [
             .separator,
             .item(title: "Settings…", shortcut: "⌘,", checked: nil) { [weak self] in self?.commands.showSettings() },
+            .item(title: "Welcome Guide…", shortcut: nil, checked: nil) { [weak self] in self?.commands.welcomeGuide() },
             .item(title: "Launch at Login", shortcut: nil, checked: settings.launchAtLogin) { [weak self] in
                 guard let self else { return }
                 let on = !settings.launchAtLogin
